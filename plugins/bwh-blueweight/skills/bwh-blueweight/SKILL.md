@@ -1,6 +1,7 @@
 ---
 name: bwh-blueweight
 description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡）、BlueWeight 卡片时使用。
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**)
 ---
 
 # bwh-blueweight
