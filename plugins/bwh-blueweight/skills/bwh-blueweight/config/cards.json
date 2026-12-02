@@ -1,0 +1,60 @@
+{
+  "project_code": "BLUEWEIGHT",
+  "note": "整盒卡统一编号：BWH-BLUEWEIGHT-两位序号，按制作顺序排，不再区分内核卡和灵活卡（开发说明 v1.1 第 4 节，2026-12-03 负责人决定）。识别卡片时只认本文件，编号不区分大小写。title_on_card 是卡面标题区印的字（卡面文字稿 v0.2），读不到编号时按它找卡；文字稿里还没有的卡没有这个字段。本文件不含任何健康数值。",
+  "cards": [
+    {
+      "key": "startup",
+      "id": "BWH-BLUEWEIGHT-00",
+      "name": "启动卡",
+      "title_on_card": "BlueWeight · 开始使用",
+      "aliases": ["开始使用"],
+      "phase": "本期"
+    },
+    {
+      "key": "identity",
+      "id": "BWH-BLUEWEIGHT-01",
+      "name": "身份卡",
+      "title_on_card": "身份卡",
+      "aliases": ["档案卡"],
+      "phase": "本期"
+    },
+    {
+      "key": "nutrition",
+      "id": "BWH-BLUEWEIGHT-02",
+      "name": "营养卡",
+      "title_on_card": "营养卡",
+      "aliases": [],
+      "phase": "本期"
+    },
+    {
+      "key": "deep_blue",
+      "id": "BWH-BLUEWEIGHT-03",
+      "name": "深蓝卡",
+      "title_on_card": "深蓝",
+      "aliases": ["深蓝"],
+      "phase": "本期"
+    },
+    {
+      "key": "light_blue",
+      "id": "BWH-BLUEWEIGHT-04",
+      "name": "浅蓝卡",
+      "title_on_card": "浅蓝",
+      "aliases": ["浅蓝"],
+      "phase": "本期"
+    },
+    {
+      "key": "medication",
+      "id": "BWH-BLUEWEIGHT-05",
+      "name": "药物卡",
+      "aliases": [],
+      "phase": "本期只定规则"
+    },
+    {
+      "key": "exercise",
+      "id": "BWH-BLUEWEIGHT-06",
+      "name": "运动记录卡",
+      "aliases": [],
+      "phase": "下一期"
+    }
+  ]
+}

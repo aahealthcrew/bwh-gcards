@@ -1,0 +1,14 @@
+{
+  "name": "bwh-gcards",
+  "description": "BWH 健康卡片（BlueWeight）的插件市场",
+  "owner": {
+    "name": "aahealthcrew"
+  },
+  "plugins": [
+    {
+      "name": "bwh-blueweight",
+      "source": "./plugins/bwh-blueweight",
+      "description": "BlueWeight 健康卡片技能：拍卡片，记录饮食和产品打卡，得到饮食建议"
+    }
+  ]
+}
