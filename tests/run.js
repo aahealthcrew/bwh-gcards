@@ -580,26 +580,44 @@ test('身份卡：没档案时查询返回空、不建目录；补选填和从�
   fs.mkdirSync(fakeCfg);
   const wNo = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
   assert.strictEqual(wNo.允许规则已配, false);
-  assert.ok(wNo.建议允许规则.startsWith('Bash(node "') && wNo.建议允许规则.endsWith('bw.js" *)'));
+  assert.strictEqual(wNo.建议允许规则.length, 2, '建议规则应当是两条：一条运行 bw.js，一条读卡片细则');
+  const [bashRule, readRule] = wNo.建议允许规则;
+  assert.ok(bashRule.startsWith('Bash(node "') && bashRule.endsWith('/scripts/bw.js" *)'), bashRule);
+  assert.ok(readRule.startsWith('Read(') && readRule.endsWith('/skills/bwh-blueweight/**)'), readRule);
+  assert.strictEqual(wNo.已配规则, undefined, '一条都没配时不输出「已配规则」');
   assert.strictEqual(fs.existsSync(path.join(fakeCfg, 'settings.json')), false, 'where 不得创建 settings.json');
+  const cfgFile = path.join(fakeCfg, 'settings.json');
+  const setAllow = (allow) => fs.writeFileSync(cfgFile, JSON.stringify({ permissions: { allow } }), 'utf8');
+  const skillPosix = SKILL_DIR.replace(/\\/g, '/');
 
   // 无关规则不误判
-  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(git status *)'] } }), 'utf8');
+  setAllow(['Bash(git status *)', 'Read(~/Documents/**)']);
   assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, false);
 
-  // 写入建议允许规则后检测为已配
-  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), JSON.stringify({ permissions: { allow: [wNo.建议允许规则] } }), 'utf8');
+  // 只配了其中一条：不算配齐，报出已配的那条
+  setAllow([bashRule]);
+  const wHalf = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wHalf.允许规则已配, false);
+  assert.deepStrictEqual(wHalf.已配规则, [bashRule]);
+
+  // 两条都配了：已配
+  setAllow(['Bash(git status *)', bashRule, readRule]);
   const wYes = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
   assert.strictEqual(wYes.允许规则已配, true);
-  assert.deepStrictEqual(wYes.已配规则, [wNo.建议允许规则]);
+  assert.deepStrictEqual(wYes.已配规则, [bashRule, readRule]);
 
-  // 带反斜杠的等价规则也能识别
-  const winRule = wNo.建议允许规则.replace(/\//g, '\\');
-  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), JSON.stringify({ permissions: { allow: [winRule] } }), 'utf8');
+  // 等价写法也认得：Bash 路径用反斜杠；Read 规则写完整路径；Read 规则覆盖更大的目录
+  setAllow([bashRule.replace(/\//g, '\\'), `Read(${skillPosix}/**)`]);
+  assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, true);
+  setAllow([bashRule, 'Read(~/Desktop/bwh-gcards/**)']);
   assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, true);
 
+  // Read 规则不带 ** 时不当作已配（不保证能放行目录里的文件）
+  setAllow([bashRule, `Read(${skillPosix})`]);
+  assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, false);
+
   // settings.json 损坏时不抛错，报未配并附提示
-  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), '{坏了', 'utf8');
+  fs.writeFileSync(cfgFile, '{坏了', 'utf8');
   const wBad = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
   assert.strictEqual(wBad.允许规则已配, false);
   assert.ok(wBad.设置读取提示);

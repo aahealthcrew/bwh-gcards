@@ -39,45 +39,112 @@ function readAll(dataDir) {
   return { inspect, all, raw: loaded.records, problems: loaded.problems, files: loaded.文件, 提示: tip };
 }
 
-// 检测用户级 ~/.claude/settings.json 是否已有放行当前 bw.js 的 Bash 允许规则（只读，不建不改文件）
+// ---------- 用户级允许规则的检测（只读：不建文件、不改文件） ----------
+// 背景（第 4、5 步实测）：SKILL.md 的 allowed-tools 只在调用技能的那一轮生效，不跨用户回合。
+// 多轮对话里，之后回合要运行 bw.js（Bash）和读卡片细则（Read），靠用户级 settings.json 的
+// permissions.allow 放行。这里只回答「配了没有、建议配什么」，写不写由用户决定。
+
+const HOME_POSIX = os.homedir().replace(/\\/g, '/');
+const IS_WIN = process.platform === 'win32';
+
 function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function ruleMatchesScript(rule, normScript) {
-  if (typeof rule !== 'string') return false;
-  const trimmed = rule.trim();
-  const m = /^Bash\(([\s\S]+)\)$/.exec(trimmed);
+// 路径通配符转成正则片段：** 跨目录，* 只匹配一段之内，? 匹配单个字符（按 gitignore 的习惯）
+function globToRegexSource(pattern) {
+  const marked = pattern.replace(/\*\*/g, '\u0000');
+  let out = '';
+  for (let i = 0; i < marked.length; i++) {
+    const ch = marked[i];
+    if (ch === '\u0000') {
+      if (i === 0 && marked[i + 1] === '/') {
+        out += '(?:.*/)?';
+        i++;
+      } else if (marked[i - 1] === '/' && marked[i + 1] === '/') {
+        out = out.slice(0, -1) + '(?:/.*)?/';
+        i++;
+      } else {
+        out += '.*';
+      }
+    } else if (ch === '*') {
+      out += '[^/]*';
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += escapeRegex(ch);
+    }
+  }
+  return out;
+}
+
+// 把 Read 规则里的路径写成统一形式：正斜杠、~/ 换成主目录、去掉开头的 //、相对路径按主目录补全
+function normalizeRulePath(p) {
+  let s = p.trim().replace(/\\/g, '/');
+  if (s.startsWith('~/')) return HOME_POSIX + s.slice(1);
+  if (s.startsWith('//')) s = s.slice(1);
+  if (!s.startsWith('/') && !/^[A-Za-z]:\//.test(s)) s = HOME_POSIX + '/' + s;
+  return s.replace(/\/+$/, '');
+}
+
+function ruleBody(rule, tool) {
+  if (typeof rule !== 'string') return null;
+  const m = new RegExp('^' + tool + '\\((\\S[\\s\\S]*)\\)$', 'i').exec(rule.trim());
+  return m ? m[1].trim() : null;
+}
+
+// Bash(node "<bw.js 路径>" *)：路径可以带通配符（市场安装的路径里版本号目录写成 *）
+function bashRuleMatches(rule, normScript) {
+  const body = ruleBody(rule, 'Bash');
+  if (!body) return false;
+  const m = /^node\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*\*$/.exec(body.replace(/\\/g, '/'));
   if (!m) return false;
-  const inner = m[1].trim().replace(/\\/g, '/');
-  const cmd = /^node\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*\*$/.exec(inner);
-  if (!cmd) return false;
-  const pattern = cmd[1] || cmd[2] || cmd[3];
-  const regexStr = '^' + pattern.split('*').map(escapeRegex).join('[^/]*') + '$';
-  const flags = process.platform === 'win32' ? 'i' : '';
-  return new RegExp(regexStr, flags).test(normScript);
+  return new RegExp('^' + globToRegexSource(normalizeRulePath(m[1] || m[2] || m[3])) + '$', IS_WIN ? 'i' : '').test(normScript);
+}
+
+// Read(<技能目录>/**)：只认以 ** 结尾的写法；不带 ** 的目录规则不保证能放行目录里的文件
+function readRuleMatches(rule, normDir) {
+  const body = ruleBody(rule, 'Read');
+  if (!body) return false;
+  const pattern = body.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!pattern.endsWith('**')) return false;
+  return new RegExp('^' + globToRegexSource(normalizeRulePath(pattern)) + '$', IS_WIN ? 'i' : '').test(normDir + '/x');
+}
+
+// 建议的两条规则原文。市场安装的路径里版本号目录换成 *，以后升级插件不用重配。
+// Bash 规则里的路径要和模型实际敲的命令一致，所以写完整路径；Read 规则在主目录下时写成 ~/ 开头。
+function suggestedRules(skillDir) {
+  const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
+  const marketRe = /(\/bwh-blueweight\/)[^/]+(\/skills\/bwh-blueweight)/i;
+  const dir = normScript.replace(marketRe, '$1*$2').replace(/\/scripts\/bw\.js$/, '');
+  const homePrefix = HOME_POSIX + '/';
+  const underHome = IS_WIN ? dir.toLowerCase().startsWith(homePrefix.toLowerCase()) : dir.startsWith(homePrefix);
+  const shown = underHome ? '~' + dir.slice(HOME_POSIX.length) : dir;
+  return [`Bash(node "${dir}/scripts/bw.js" *)`, `Read(${shown}/**)`];
 }
 
 function inspectAllowRule(skillDir) {
   const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
-  const marketRe = /(\/bwh-blueweight\/)[^/]+(\/skills\/bwh-blueweight\/scripts\/bw\.js)$/i;
-  const ruleScript = marketRe.test(normScript) ? normScript.replace(marketRe, '$1*$2') : normScript;
-  const suggested = `Bash(node "${ruleScript}" *)`;
+  const normDir = path.join(skillDir).replace(/\\/g, '/');
+  const suggested = suggestedRules(skillDir);
 
   const configDir = process.env.CLAUDE_CONFIG_DIR
     ? path.resolve(process.env.CLAUDE_CONFIG_DIR)
     : path.join(os.homedir(), '.claude');
   const settingsFile = path.join(configDir, 'settings.json');
+  const base = { 设置文件: settingsFile, 建议规则: suggested, 已配规则: [], 提示: null };
   if (!fs.existsSync(settingsFile)) {
-    return { 设置文件: settingsFile, 已配: false, 建议规则: suggested, 已配规则: [], 提示: null };
+    return Object.assign(base, { 已配: false });
   }
   const parsed = readJson(settingsFile);
-  if (!parsed.ok || !parsed.json || typeof parsed.json !== 'object') {
-    return { 设置文件: settingsFile, 已配: false, 建议规则: suggested, 已配规则: [], 提示: '用户级设置文件读不出来（JSON 格式不对）' };
+  if (!parsed.ok || !parsed.json || typeof parsed.json !== 'object' || Array.isArray(parsed.json)) {
+    return Object.assign(base, { 已配: false, 提示: '用户级设置文件读不出来（JSON 格式不对）' });
   }
-  const allow = parsed.json.permissions && Array.isArray(parsed.json.permissions.allow) ? parsed.json.permissions.allow : [];
-  const matched = allow.filter((r) => ruleMatchesScript(r, normScript));
-  return { 设置文件: settingsFile, 已配: matched.length > 0, 建议规则: suggested, 已配规则: matched, 提示: null };
+  const perms = parsed.json.permissions;
+  const allow = perms && Array.isArray(perms.allow) ? perms.allow : [];
+  const hasBash = allow.some((r) => bashRuleMatches(r, normScript));
+  const hasRead = allow.some((r) => readRuleMatches(r, normDir));
+  return Object.assign(base, { 已配: hasBash && hasRead, 已配规则: allow.filter((r) => bashRuleMatches(r, normScript) || readRuleMatches(r, normDir)) });
 }
 
 function whereCmd(ctx, opts) {
