@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+'use strict';
+// BWH BlueWeight 数据层的唯一入口。
+// 用法：node bw.js <子命令> [--参数名 值 ...]
+// 每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。
+// 读写用户数据只通过本脚本；数据目录在哪，只由 lib/datadir.js 决定。
+
+const path = require('path');
+const SKILL_DIR = path.resolve(__dirname, '..');
+const a = require('./lib/args');
+const datadir = require('./lib/datadir');
+const schemaMod = require('./lib/schema');
+const write = require('./lib/write');
+const compute = require('./lib/compute');
+
+// 子命令一经发布就不再改名（待确认-16 的答复）。权限一栏：「写」的命令会在数据目录不存在时建立它。
+const COMMANDS = {
+  help: { run: helpCmd, 权限: '无', 说明: '列出全部命令' },
+  where: { run: compute.whereCmd, 权限: '只读', 说明: '数据目录在哪、在不在、版本对不对' },
+  init: { run: compute.initCmd, 权限: '写', 说明: '建立数据目录（已存在就只核对版本）' },
+  'photo time': { run: compute.photoTimeCmd, 权限: '只读', 说明: '读一张照片的拍摄时间（EXIF），只读不复制' },
+  'profile set': { run: write.profileSet, 权限: '写', 说明: '建档或修改档案：追加一条完整的档案' },
+  'profile get': { run: compute.profileGet, 权限: '只读', 说明: '当前档案' },
+  'meal add': { run: write.mealAdd, 权限: '写', 说明: '记一餐（可以带照片）' },
+  'day complete': { run: write.dayComplete, 权限: '写', 说明: '记下用户对某一天「记全了没有」的确认' },
+  'product add': { run: write.productAdd, 权限: '写', 说明: '记一份产品服用（拍一张产品卡 = 一份）' },
+  'supplement add': { run: write.supplementAdd, 权限: '写', 说明: '记一种用户自己在吃的补剂' },
+  'suggest add': { run: write.suggestAdd, 权限: '写', 说明: '记一条建议' },
+  'suggest status': { run: write.suggestStatus, 权限: '写', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },
+  'suggest list': { run: suggestList, 权限: '只读', 说明: '列出建议和各自的当前状态' },
+  correct: { run: write.correctRecord, 权限: '写', 说明: '更正一条记录：追加新的一条，旧的不动' },
+  list: { run: compute.listCmd, 权限: '只读', 说明: '列出记录' },
+  get: { run: compute.getCmd, 权限: '只读', 说明: '按编号看一条记录' },
+  ledger: { run: compute.ledgerCmd, 权限: '只读', 说明: '某一天的当日账本（只算不写）' },
+  'check-ul': { run: compute.checkUlCmd, 权限: '只读', 说明: '某一天的 UL 核对（只算不写；UL 是占位时全部「暂未覆盖」）' },
+  week: { run: compute.weekCmd, 权限: '只读', 说明: '周报（只算不写）' },
+  month: { run: compute.monthCmd, 权限: '只读', 说明: '月报（只算不写）' },
+  view: { run: compute.viewCmd, 权限: '写', 说明: '重新生成派生文件和离线查看页' },
+  validate: { run: compute.validateCmd, 权限: '只读', 说明: '校验 data/ 里的全部记录' }
+};
+
+// 带连字符的写法，和上面等价
+const ALIASES = {
+  'photo-time': 'photo time',
+  'profile-set': 'profile set',
+  'profile-get': 'profile get',
+  'meal-add': 'meal add',
+  'day-complete': 'day complete',
+  'product-add': 'product add',
+  'supplement-add': 'supplement add',
+  'suggest-add': 'suggest add',
+  'suggest-status': 'suggest status',
+  'suggest-list': 'suggest list'
+};
+
+function suggestList(ctx, opts) {
+  return compute.listCmd(ctx, Object.assign({}, opts, { 类型: ['建议'] }));
+}
+
+function helpCmd() {
+  return {
+    说明: '每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。参数都写成 --参数名 值；值里有空格或特殊符号时用单引号包住。不要走标准输入传数据。用户数据只由本脚本读写。',
+    数据目录: '数据目录的位置由 lib/datadir.js 决定：--data-dir（只给测试用）→ 环境变量 BWH_DATA_DIR → ~/.bwh/settings.json 的 data_dir → 插件里的默认值 ~/BWH健康记录',
+    命令: Object.keys(COMMANDS).map((name) => ({ 命令: name, 权限: COMMANDS[name].权限, 说明: COMMANDS[name].说明 })),
+    详情: 'scripts/README.md'
+  };
+}
+
+// 认出参数开头的命令名。返回 { name, rest }；name 为 null 表示不认识
+function resolveCommand(pos) {
+  if (pos.length > 1) {
+    const two = `${pos[0]} ${pos[1]}`;
+    if (COMMANDS[two]) return { name: two, rest: pos.slice(2) };
+    if (ALIASES[two]) return { name: ALIASES[two], rest: pos.slice(2) };
+  }
+  if (COMMANDS[pos[0]]) return { name: pos[0], rest: pos.slice(1) };
+  if (ALIASES[pos[0]]) return { name: ALIASES[pos[0]], rest: pos.slice(1) };
+  return { name: null, rest: pos };
+}
+
+function emit(obj, code) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+  process.exitCode = code;
+}
+
+function main() {
+  const parsed = a.parseArgv(process.argv.slice(2));
+  const opts = parsed.opts;
+  if (a.has(opts, 'help') || !parsed.pos.length) {
+    emit({ ok: true, data: helpCmd() }, 0);
+    return;
+  }
+  const cmd = resolveCommand(parsed.pos);
+  if (!cmd.name) {
+    throw new datadir.DataError('unknown_command', '不认识的命令：' + parsed.pos.join(' '), { 命令: parsed.pos.join(' '), 可用命令: Object.keys(COMMANDS) });
+  }
+  if (cmd.rest.length) {
+    throw new datadir.DataError('unknown_command', '命令后面多了一段「' + cmd.rest.join(' ') + '」；参数都要写成 --参数名 值', { 命令: cmd.name, 多出来的: cmd.rest });
+  }
+  const def = COMMANDS[cmd.name];
+  const schema = schemaMod.loadSchema(SKILL_DIR);
+  if (schema.版本 !== datadir.DATA_VERSION) {
+    throw new datadir.DataError('internal_version_mismatch', 'config/schema.json 的版本和数据层支持的不一致', { schema: schema.版本, 数据层: datadir.DATA_VERSION });
+  }
+  let dataDir = null;
+  let dataDirSource = null;
+  if (def.权限 !== '无') {
+    const resolved = datadir.resolveDataDir(opts, SKILL_DIR);
+    dataDir = resolved.dir;
+    dataDirSource = resolved.来源;
+  }
+  const ctx = { skillDir: SKILL_DIR, schema, dataDir, dataDirSource };
+  emit({ ok: true, data: def.run(ctx, opts) }, 0);
+}
+
+try {
+  main();
+} catch (e) {
+  if (e instanceof datadir.DataError) {
+    emit({ ok: false, error: { code: e.code, message: e.message, 详情: e.details } }, 1);
+  } else {
+    if (process.env.BWH_DEBUG && e && e.stack) process.stderr.write(e.stack + '\n');
+    emit({ ok: false, error: { code: 'internal_error', message: e && e.message ? String(e.message) : String(e) } }, 2);
+  }
+}

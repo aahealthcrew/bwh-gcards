@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BWH 记录</title>
+<style>
+  :root { color-scheme: light; --line: #d9dee5; --ink: #1f2933; --soft: #5b6773; --bg: #f6f7f9; --card: #ffffff; --accent: #1f5f8b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif; }
+  header { padding: 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 18px; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--soft); font-size: 13px; }
+  main { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 16px; align-items: start; }
+  nav { position: sticky; top: 16px; }
+  nav input { width: 100%; padding: 6px 8px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  nav button { display: block; width: 100%; text-align: left; padding: 6px 8px; margin-bottom: 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+  nav button:hover { background: #eef2f6; }
+  nav button[aria-current="true"] { background: #e3edf5; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 20px 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f0f3f6; font-weight: 600; }
+  .muted { color: var(--soft); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2f6; font-size: 12px; margin-right: 4px; }
+  .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .photos img { width: 160px; height: 160px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #eee; }
+  .empty { color: var(--soft); }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; } nav { position: static; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>BWH 健康记录</h1>
+  <p id="meta"></p>
+</header>
+<main>
+  <nav>
+    <input id="search" type="search" placeholder="搜索食物或建议" aria-label="搜索">
+    <div id="days"></div>
+  </nav>
+  <div id="content">
+    <section id="weeks-section">
+      <h2>周对比</h2>
+      <div id="weeks"></div>
+    </section>
+    <section id="day-section">
+      <h2 id="day-title"></h2>
+      <div id="day"></div>
+    </section>
+  </div>
+</main>
+<script type="application/json" id="bwh-data">/*__BWH_DATA__*/null</script>
+<script>
+(function () {
+  'use strict';
+  var D;
+  try {
+    D = JSON.parse(document.getElementById('bwh-data').textContent);
+  } catch (e) {
+    document.getElementById('meta').textContent = '页面里的数据读不出来。请让智能体重新运行 view 命令生成这一页。';
+    return;
+  }
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function show(v) { return v === null || v === undefined ? '暂未覆盖' : String(v); }
+  function photoSrc(rel) { return String(rel).split('/').map(encodeURIComponent).join('/'); }
+  function clock(iso) { return typeof iso === 'string' && iso.length >= 16 ? iso.slice(11, 16) : ''; }
+
+  var dates = D.日期列表 || [];
+  var current = null;
+
+  function renderNav(keyword) {
+    var box = $('days');
+    box.textContent = '';
+    var shown = 0;
+    dates.slice().reverse().forEach(function (date) {
+      var text = JSON.stringify([(D.账本 || {})[date] || {}, (D.建议 || {})[date] || [], (D.已更正 || {})[date] || []]);
+      if (keyword && text.indexOf(keyword) < 0) return;
+      shown += 1;
+      var b = el('button', null, date);
+      b.type = 'button';
+      if (date === current) b.setAttribute('aria-current', 'true');
+      b.addEventListener('click', function () { renderDay(date); });
+      box.appendChild(b);
+    });
+    if (!shown) box.appendChild(el('p', 'empty', keyword ? '没有匹配的日期' : '还没有记录'));
+  }
+
+  function renderWeeks() {
+    var box = $('weeks');
+    box.textContent = '';
+    var weeks = D.周对比 || [];
+    if (!weeks.length) { box.appendChild(el('p', 'empty', '还没有整周的数据')); return; }
+    var table = el('table');
+    var head = el('tr');
+    ['周', '完整天数', '平均能量', '平均蛋白', '平均碳水', '平均脂肪', '平均膳食纤维', '深蓝已服用', '浅蓝已服用', '建议提出', '建议已服用'].forEach(function (h) { head.appendChild(el('th', null, h)); });
+    table.appendChild(head);
+    weeks.forEach(function (w) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, w.起 + ' 至 ' + w.止));
+      tr.appendChild(el('td', null, String(w.完整天数)));
+      ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'].forEach(function (n) { tr.appendChild(el('td', null, show((w.平均 || {})[n]))); });
+      tr.appendChild(el('td', null, show((w.实际服用份数 || {}).深蓝)));
+      tr.appendChild(el('td', null, show((w.实际服用份数 || {}).浅蓝)));
+      tr.appendChild(el('td', null, show((w.建议 || {}).提出)));
+      tr.appendChild(el('td', null, show((w.建议 || {}).已服用)));
+      table.appendChild(tr);
+    });
+    box.appendChild(table);
+    box.appendChild(el('p', 'muted', '平均值的分母是用户确认完整的天数；实际服用只统计拍过的产品卡。参数是占位的项显示「暂未覆盖」。'));
+  }
+
+  function mealTable(meals) {
+    var table = el('table');
+    var head = el('tr');
+    ['时间', '餐次', '识别', '能量', '蛋白', '碳水', '脂肪', '膳食纤维', '来源'].forEach(function (h) { head.appendChild(el('th', null, h)); });
+    table.appendChild(head);
+    meals.forEach(function (m) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, clock(m.发生时间)));
+      tr.appendChild(el('td', null, m.餐次));
+      var food = el('td');
+      food.appendChild(el('div', null, m.识别));
+      var photos = el('div', 'photos');
+      (m.照片 || []).forEach(function (rel) {
+        var img = el('img');
+        img.src = photoSrc(rel);
+        img.alt = m.餐次 + '的照片';
+        img.loading = 'lazy';
+        photos.appendChild(img);
+      });
+      food.appendChild(photos);
+      tr.appendChild(food);
+      ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'].forEach(function (n) {
+        tr.appendChild(el('td', null, m.估算标注 === '估算' ? '约 ' + show((m.估算 || {})[n]) : show((m.估算 || {})[n])));
+      });
+      tr.appendChild(el('td', 'muted', show(m.来源) + ' / ' + show(m.时间来源)));
+      table.appendChild(tr);
+    });
+    return table;
+  }
+
+  function renderDay(date) {
+    current = date;
+    renderNav($('search').value.trim());
+    $('day-title').textContent = date || '';
+    var box = $('day');
+    box.textContent = '';
+    if (!date) { box.appendChild(el('p', 'empty', '还没有记录')); return; }
+    var ledger = (D.账本 || {})[date] || {};
+    var meals = ((ledger.已摄入 || {}).各餐) || [];
+
+    box.appendChild(el('h3', null, '各餐（估算）'));
+    if (meals.length) box.appendChild(mealTable(meals)); else box.appendChild(el('p', 'empty', '这一天没有饮食记录'));
+
+    var intake = (ledger.已摄入 || {}).合计 || {};
+    var sum = el('table');
+    ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'].forEach(function (n) {
+      var tr = el('tr');
+      tr.appendChild(el('th', null, '已摄入合计 · ' + n));
+      tr.appendChild(el('td', null, show(intake[n])));
+      sum.appendChild(tr);
+    });
+    box.appendChild(el('h3', null, '当日账本'));
+    box.appendChild(sum);
+    var flags = el('p');
+    flags.appendChild(el('span', 'tag', '完整：' + (ledger.完整 === true ? '用户已确认' : ledger.完整 === false ? '用户确认不完整' : '未确认')));
+    var counts = ledger.产品 || {};
+    ['已服用', '已建议', '计划'].forEach(function (k) {
+      var c = counts[k] || {};
+      flags.appendChild(el('span', 'tag', '产品·' + k + '：深蓝 ' + show(c.深蓝) + '，浅蓝 ' + show(c.浅蓝)));
+    });
+    box.appendChild(flags);
+    if ((ledger.暂未覆盖 || []).length) {
+      box.appendChild(el('p', 'muted', '暂未覆盖（参数还是占位）：' + ledger.暂未覆盖.join('、')));
+    }
+
+    var servings = (D.产品服用 || {})[date] || [];
+    box.appendChild(el('h3', null, '产品打卡'));
+    if (servings.length) {
+      var st = el('table');
+      servings.forEach(function (p) {
+        var tr = el('tr');
+        tr.appendChild(el('td', null, clock(p.发生时间)));
+        tr.appendChild(el('td', null, p.产品 + ' ' + show(p.份数) + ' 份'));
+        tr.appendChild(el('td', 'muted', p.服用方式 === '对上建议' ? '对上了当天的建议' : '自行服用'));
+        st.appendChild(tr);
+      });
+      box.appendChild(st);
+    } else box.appendChild(el('p', 'empty', '这一天没有产品打卡'));
+
+    var suggestions = (D.建议 || {})[date] || [];
+    box.appendChild(el('h3', null, '建议'));
+    if (suggestions.length) {
+      var sg = el('table');
+      suggestions.forEach(function (s) {
+        var tr = el('tr');
+        tr.appendChild(el('td', null, s.范围));
+        var products = (s.产品建议 || []).map(function (x) { return x.产品 + ' ' + x.份数 + ' 份'; }).join('、');
+        tr.appendChild(el('td', null, products || '无'));
+        tr.appendChild(el('td', null, s.食物建议 || ''));
+        tr.appendChild(el('td', null, s.依据));
+        tr.appendChild(el('td', null, s.当前状态));
+        sg.appendChild(tr);
+      });
+      box.appendChild(sg);
+    } else box.appendChild(el('p', 'empty', '这一天没有建议'));
+
+    var corrected = (D.已更正 || {})[date] || [];
+    if (corrected.length) {
+      box.appendChild(el('h3', null, '已更正的历史记录（不参与计算）'));
+      var ct = el('table');
+      var chead = el('tr');
+      ['状态', '时间', '类型', '原内容摘要', '原编号', '被更正为'].forEach(function (h) { chead.appendChild(el('th', null, h)); });
+      ct.appendChild(chead);
+      corrected.forEach(function (c) {
+        var tr = el('tr');
+        var st = el('td');
+        st.appendChild(el('span', 'tag', c.当前状态 || '已更正'));
+        tr.appendChild(st);
+        tr.appendChild(el('td', null, clock(c.发生时间)));
+        tr.appendChild(el('td', null, c.类型));
+        var summary = '';
+        if (c.类型 === '饮食') summary = (c.餐次 || '') + '：' + (c.识别 || '');
+        else if (c.类型 === '产品服用') summary = (c.产品 || '') + ' ' + show(c.份数) + ' 份';
+        else if (c.类型 === '建议') summary = (c.范围 || '') + (c.食物建议 ? '：' + c.食物建议 : '');
+        else if (c.类型 === '日确认') summary = c.完整 ? '确认完整' : '确认不完整';
+        tr.appendChild(el('td', 'muted', summary));
+        tr.appendChild(el('td', 'muted', c.id));
+        tr.appendChild(el('td', 'muted', c.被更正为 || ''));
+        ct.appendChild(tr);
+      });
+      box.appendChild(ct);
+    }
+  }
+
+  $('search').addEventListener('input', function () { renderNav($('search').value.trim()); });
+  var profile = D.档案 || null;
+  $('meta').textContent = (profile && profile.昵称 ? profile.昵称 + ' · ' : '') + (dates.length ? '共 ' + dates.length + ' 天有记录' : '还没有记录') + (D.计算基准时间 ? ' · 数据截止 ' + D.计算基准时间 : '') + ' · 本页离线可用，数据只存在这台电脑上';
+  renderWeeks();
+  renderDay(dates.length ? dates[dates.length - 1] : null);
+})();
+</script>
+</body>
+</html>

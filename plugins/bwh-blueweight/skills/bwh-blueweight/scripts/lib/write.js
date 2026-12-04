@@ -1,0 +1,627 @@
+'use strict';
+// 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正。
+// 规则：所有写入先校验 schema.json，通过再复制照片和追加 JSONL；旧行从不改写。
+
+const fs = require('fs');
+const path = require('path');
+const { DataError, ensureDataDir } = require('./datadir');
+const store = require('./store');
+const { validateRecord } = require('./schema');
+const photos = require('./photos');
+const q = require('./query');
+const { nowIso, dayStart, makeId } = require('./time');
+const a = require('./args');
+
+const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
+const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
+
+const PROFILE_STR = ['昵称', '性别', '运动习惯', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明'];
+const PROFILE_INT = ['出生年份', '平时一天几餐'];
+const PROFILE_NUM = ['身高', '当前体重', '腰围', '目标体重'];
+const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐'];
+const ALLERGY_BOOL = ['乳', '乳糖不耐受', '大豆'];
+
+function fileOf(dataDir, schema, type) {
+  return path.join(dataDir, 'data', schema.记录[type].文件);
+}
+
+function makeCommon(schema, type, fields) {
+  const recTime = fields.记录时间 || nowIso();
+  return {
+    id: makeId(schema.记录[type].id前缀, recTime),
+    类型: type,
+    发生时间: fields.发生时间,
+    记录时间: recTime,
+    时间来源: fields.时间来源 === undefined ? null : fields.时间来源,
+    状态: fields.状态,
+    更正自: fields.更正自 === undefined ? null : fields.更正自,
+    照片: fields.照片 || [],
+    子项目: 'BLUEWEIGHT',
+    schema: schema.版本
+  };
+}
+
+function assertValid(schema, type, rec) {
+  const errors = validateRecord(schema, type, rec);
+  if (errors.length) {
+    throw new DataError('schema_invalid', '记录不符合 schema.json，没有写入', { 类型: type, 错误: errors });
+  }
+}
+
+// 饮食和产品服用记录的发生时间（开发说明 v1.1 第 6.8 节的顺序：用户说明 → 照片拍摄时间 → 问一句 → 推定）。
+// 传了 --发生时间：必须同时传 --时间来源。没传：有照片就从照片的 EXIF 读，来源记「照片时间」。
+// 都没有就拒绝写入：让智能体去问用户，或者确认后按「推定」写。
+function resolveEventTime(opts, photoFiles) {
+  if (a.has(opts, '发生时间')) {
+    const dt = a.parseDtArg(a.one(opts, '发生时间'), '--发生时间');
+    if (!a.has(opts, '时间来源')) {
+      throw new DataError('missing_arg', '传了 --发生时间，必须同时传 --时间来源（用户说明 / 照片时间 / 推定）', { 参数: '时间来源' });
+    }
+    return { 发生时间: dt, 时间来源: a.one(opts, '时间来源') };
+  }
+  if (a.has(opts, '时间来源')) {
+    throw new DataError('missing_arg', '只传 --时间来源 没有用：请同时传 --发生时间；不传发生时间时，时间取自照片', { 参数: '发生时间' });
+  }
+  if (photoFiles.length) {
+    const first = photoFiles[0];
+    if (!fs.existsSync(first) || !fs.statSync(first).isFile()) {
+      throw new DataError('photo_not_found', '找不到照片文件：' + first, { 文件: first });
+    }
+    const pt = photos.photoTime(first);
+    if (pt.拍摄时间) return { 发生时间: pt.拍摄时间, 时间来源: '照片时间' };
+  }
+  throw new DataError('time_required', '不知道发生时间：没有传 --发生时间，照片里也没有拍摄时间（EXIF）。请先问用户（问到就记「用户说明」）；用户同意按餐次估时间时，用 --时间来源 推定', null);
+}
+
+// 发生时间不能是将来的日子（防止年份或月份写错）
+function assertNotFuture(dt) {
+  const day = dt.slice(0, 10);
+  const t = nowIso().slice(0, 10);
+  if (day > t) {
+    throw new DataError('future_time', '发生时间在将来：' + dt + '。记录的是已经吃过 / 喝过的，请核对时间', { 发生时间: dt, 今天: t });
+  }
+}
+
+function planPhotos(dataDir, files, dt, 类别) {
+  const date = dt.slice(0, 10);
+  const hhmm = dt.slice(11, 16).replace(':', '');
+  const plans = [];
+  files.forEach((f, i) => {
+    if (!fs.existsSync(f) || !fs.statSync(f).isFile()) {
+      throw new DataError('photo_not_found', '找不到照片文件：' + f, { 文件: f });
+    }
+    plans.push(photos.planPhoto(dataDir, f, { date, hhmm, 类别 }, i));
+  });
+  return plans;
+}
+
+function commitPhotos(plans) {
+  for (const p of plans) photos.commitPhoto(p);
+}
+
+function checkMealPhotoDupes(all, plans, excludeId) {
+  const seen = new Set();
+  for (const p of plans) {
+    if (seen.has(p.sha256)) {
+      throw new DataError('duplicate_photo', '同一次写入里传了两张一模一样的照片，没有写入', { 文件: p.src, sha256: p.sha256 });
+    }
+    seen.add(p.sha256);
+  }
+  const meals = q.effective(all, '饮食');
+  for (const p of plans) {
+    for (const m of meals) {
+      if (excludeId && m.id === excludeId) continue;
+      if (Array.isArray(m.照片摘要) && m.照片摘要.includes(p.sha256)) {
+        throw new DataError('duplicate_photo', '这张餐食照片已经记过了（不重复记录）', {
+          已有记录: m.id, 餐次: m.餐次, 发生时间: m.发生时间, 文件: p.src, sha256: p.sha256
+        });
+      }
+    }
+  }
+}
+
+function chainIds(all, rec) {
+  const ids = new Set();
+  const byId = new Map();
+  for (const r of all) if (r && r.id) byId.set(r.id, r);
+  let cur = rec;
+  for (let i = 0; cur && i < 100; i++) {
+    ids.add(cur.id);
+    cur = typeof cur.更正自 === 'string' ? byId.get(cur.更正自) : null;
+  }
+  return ids;
+}
+
+function applyProfileFlags(target, opts) {
+  let changed = false;
+  for (const k of PROFILE_STR) {
+    if (a.has(opts, k)) { target[k] = a.one(opts, k); changed = true; }
+  }
+  for (const k of PROFILE_INT) {
+    if (a.has(opts, k)) { target[k] = a.parseIntStrict(a.one(opts, k), '--' + k); changed = true; }
+  }
+  for (const k of PROFILE_NUM) {
+    if (a.has(opts, k)) { target[k] = a.parseNum(a.one(opts, k), '--' + k); changed = true; }
+  }
+  for (const k of PROFILE_BOOL) {
+    if (a.has(opts, k)) { target[k] = a.parseBool(a.one(opts, k), '--' + k); changed = true; }
+  }
+  const hasAllergy = ALLERGY_BOOL.some((k) => a.has(opts, '过敏-' + k)) || a.has(opts, '过敏-其他');
+  if (hasAllergy) {
+    if (!target.过敏 || typeof target.过敏 !== 'object') target.过敏 = {};
+    else target.过敏 = Object.assign({}, target.过敏);
+    for (const k of ALLERGY_BOOL) {
+      if (a.has(opts, '过敏-' + k)) { target.过敏[k] = a.parseBool(a.one(opts, '过敏-' + k), '--过敏-' + k); changed = true; }
+    }
+    if (a.has(opts, '过敏-其他')) { target.过敏.其他 = a.one(opts, '过敏-其他'); changed = true; }
+  }
+  return changed;
+}
+
+// ---------- 1. profile set ----------
+function profileSet(ctx, opts) {
+  a.checkAllowed(opts, [...PROFILE_STR, ...PROFILE_INT, ...PROFILE_NUM, ...PROFILE_BOOL, '过敏-乳', '过敏-乳糖不耐受', '过敏-大豆', '过敏-其他', '发生时间', '照片', '照片类别', '不继承']);
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+  const prev = a.flagBool(opts, '不继承', false) ? null : q.currentProfile(all);
+
+  const body = {};
+  if (prev) {
+    for (const k of Object.keys(ctx.schema.记录.档案.专有字段)) {
+      if (prev[k] !== undefined && k !== '变更说明') {
+        body[k] = k === '过敏' ? Object.assign({}, prev[k]) : prev[k];
+      }
+    }
+  }
+  const changed = applyProfileFlags(body, opts);
+  if (prev && !changed && !a.has(opts, '照片')) {
+    throw new DataError('nothing_changed', '没有传任何要改的档案字段', null);
+  }
+  const now = nowIso();
+  const dt = a.has(opts, '发生时间') ? a.parseDtArg(a.one(opts, '发生时间'), '--发生时间') : now;
+  const photoFiles = a.many(opts, '照片');
+  const plans = planPhotos(info.dir, photoFiles, dt, a.one(opts, '照片类别') || '其他卡');
+  const rec = Object.assign(makeCommon(ctx.schema, '档案', { 发生时间: dt, 记录时间: now, 时间来源: null, 状态: '有效', 照片: plans.map((p) => p.相对路径) }), body);
+  assertValid(ctx.schema, '档案', rec);
+  commitPhotos(plans);
+  store.append(fileOf(info.dir, ctx.schema, '档案'), [rec]);
+  return { 记录: rec, 继承自: prev ? prev.id : null, 文件: 'data/' + ctx.schema.记录.档案.文件 };
+}
+
+// ---------- 2. meal add ----------
+function mealAdd(ctx, opts) {
+  a.checkAllowed(opts, ['餐次', '识别', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源']);
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+
+  const 餐次 = a.reqStr(opts, '餐次');
+  const 识别 = a.reqStr(opts, '识别');
+  const 来源 = a.reqStr(opts, '来源');
+  const 提交方式 = a.one(opts, '提交方式') || '单餐';
+  const 分类 = {};
+  for (const c of CATEGORIES) 分类[c] = a.has(opts, c) ? a.parseNum(a.one(opts, c), '--' + c) : 0;
+  const 估算 = {};
+  for (const n of NUTRIENTS) 估算[n] = a.reqNum(opts, n);
+
+  const photoFiles = a.many(opts, '照片');
+  const timeInfo = resolveEventTime(opts, photoFiles);
+  assertNotFuture(timeInfo.发生时间);
+  const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || 餐次);
+  checkMealPhotoDupes(all, plans, null);
+
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '饮食', { 发生时间: timeInfo.发生时间, 时间来源: timeInfo.时间来源, 状态: '有效', 照片: plans.map((p) => p.相对路径) }),
+    { 餐次, 识别, 分类, 估算, 估算标注: '估算', 来源, 提交方式, 照片摘要: plans.map((p) => p.sha256) }
+  );
+  if (a.has(opts, '点评')) rec.点评 = a.one(opts, '点评');
+
+  assertValid(ctx.schema, '饮食', rec);
+  commitPhotos(plans);
+  store.append(fileOf(info.dir, ctx.schema, '饮食'), [rec]);
+  return { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 };
+}
+
+// ---------- 3. day complete ----------
+function dayComplete(ctx, opts) {
+  a.checkAllowed(opts, ['日期', '完整', '时间来源']);
+  const info = ensureDataDir(ctx.dataDir);
+  const date = a.reqDate(opts, '日期');
+  if (date > nowIso().slice(0, 10)) {
+    throw new DataError('future_date', '这一天还没到，不能确认它记全了没有：' + date, { 日期: date });
+  }
+  const 完整 = a.flagBool(opts, '完整', true);
+  const 时间来源 = a.one(opts, '时间来源') || '用户说明';
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '日确认', { 发生时间: dayStart(date), 时间来源, 状态: '有效', 照片: [] }),
+    { 完整 }
+  );
+  assertValid(ctx.schema, '日确认', rec);
+  store.append(fileOf(info.dir, ctx.schema, '日确认'), [rec]);
+  return { 记录: rec, 日期: date, 文件: 'data/' + ctx.schema.记录.日确认.文件 };
+}
+
+// ---------- 4. product add ----------
+function productAdd(ctx, opts) {
+  a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '时间来源']);
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+
+  const 产品 = a.reqStr(opts, '产品');
+  const photoFiles = a.many(opts, '照片');
+  const timeInfo = resolveEventTime(opts, photoFiles);
+  assertNotFuture(timeInfo.发生时间);
+  const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || (产品 + '卡'));
+
+  let sug = null;
+  let statusChange = null;
+  let remaining = null;
+  if (a.has(opts, '关联建议')) {
+    const sugId = a.one(opts, '关联建议');
+    sug = q.findById(all, sugId);
+    if (!sug) throw new DataError('suggestion_not_found', '找不到这条建议：' + sugId, { id: sugId });
+    if (sug.类型 !== '建议') throw new DataError('invalid_arg', '这条记录不是建议：' + sugId, { id: sugId, 类型: sug.类型 });
+    if (sug.当前状态 === '已更正') {
+      const latest = q.currentOf(all, sugId);
+      throw new DataError('already_corrected', '这条建议已经被更正过了，请关联最新编号', { 旧编号: sugId, 新编号: latest ? latest.id : null });
+    }
+    if (sug.当前状态 !== '已建议' && sug.当前状态 !== '计划') {
+      throw new DataError('suggestion_not_active', '这条建议当前状态是「' + sug.当前状态 + '」，不能再关联打卡', { id: sug.id, 当前状态: sug.当前状态 });
+    }
+    if (!(sug.产品建议 || []).some((x) => x.产品 === 产品)) {
+      throw new DataError('product_mismatch', '这条建议里没有推荐「' + 产品 + '」', { id: sug.id, 产品建议: sug.产品建议 });
+    }
+  }
+
+  const now = nowIso();
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '产品服用', { 发生时间: timeInfo.发生时间, 记录时间: now, 时间来源: timeInfo.时间来源, 状态: '有效', 照片: plans.map((p) => p.相对路径) }),
+    { 产品, 份数: 1, 关联建议编号: sug ? sug.id : null, 服用方式: sug ? '对上建议' : '自行服用' }
+  );
+  assertValid(ctx.schema, '产品服用', rec);
+
+  if (sug) {
+    const ids = chainIds(all, sug);
+    const taken = {};
+    for (const p of q.effective(all, '产品服用')) {
+      if (typeof p.关联建议编号 === 'string' && ids.has(p.关联建议编号)) taken[p.产品] = (taken[p.产品] || 0) + 1;
+    }
+    taken[产品] = (taken[产品] || 0) + 1;
+    const rem = {};
+    let done = true;
+    for (const item of sug.产品建议 || []) {
+      const left = Math.max(0, item.份数 - (taken[item.产品] || 0));
+      if (left > 0) { rem[item.产品] = left; done = false; }
+    }
+    if (done) {
+      statusChange = Object.assign(
+        makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+        { 建议编号: sug.id, 新状态: '已服用', 替代它的建议编号: null, 原因: '已按建议打卡（' + rec.id + '）' }
+      );
+      assertValid(ctx.schema, '建议状态变更', statusChange);
+    } else {
+      remaining = rem;
+    }
+  }
+
+  commitPhotos(plans);
+  store.append(fileOf(info.dir, ctx.schema, '产品服用'), [rec]);
+  if (statusChange) store.append(fileOf(info.dir, ctx.schema, '建议状态变更'), [statusChange]);
+
+  return {
+    记录: rec,
+    建议状态变更: statusChange,
+    该建议尚余份数: remaining,
+    文件: 'data/' + ctx.schema.记录.产品服用.文件
+  };
+}
+
+// ---------- 5. supplement add ----------
+function supplementAdd(ctx, opts) {
+  a.checkAllowed(opts, ['名称', '成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '来源', '照片', '照片类别', '时间来源']);
+  const info = ensureDataDir(ctx.dataDir);
+  const 名称 = a.reqStr(opts, '名称');
+  const 主要成分 = a.many(opts, '成分').map((raw) => {
+    const [n, amount, unit] = a.parseTriple(raw, '--成分');
+    return { 名称: n, 每份含量: amount, 单位: unit };
+  });
+  const 每日用量 = a.reqNum(opts, '每日用量');
+  const 用量单位 = a.reqStr(opts, '用量单位');
+  const 开始日期 = a.reqDate(opts, '开始日期');
+  const 停用日期 = a.has(opts, '停用日期') ? a.parseDateArg(a.one(opts, '停用日期'), '--停用日期') : null;
+  if (停用日期 !== null && 停用日期 < 开始日期) {
+    throw new DataError('invalid_arg', '停用日期不能早于开始日期', { 开始日期, 停用日期 });
+  }
+  const 来源 = a.reqStr(opts, '来源');
+  const 时间来源 = a.one(opts, '时间来源') || '用户说明';
+  const dt = dayStart(开始日期);
+  const photoFiles = a.many(opts, '照片');
+  const plans = planPhotos(info.dir, photoFiles, dt, a.one(opts, '照片类别') || '其他卡');
+
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '补剂', { 发生时间: dt, 时间来源, 状态: '有效', 照片: plans.map((p) => p.相对路径) }),
+    { 名称, 主要成分, 每日用量, 用量单位, 开始日期, 停用日期, 来源 }
+  );
+  if (a.has(opts, '服用时间')) rec.服用时间 = a.one(opts, '服用时间');
+
+  assertValid(ctx.schema, '补剂', rec);
+  commitPhotos(plans);
+  store.append(fileOf(info.dir, ctx.schema, '补剂'), [rec]);
+  return { 记录: rec, 文件: 'data/' + ctx.schema.记录.补剂.文件 };
+}
+
+// ---------- 6. suggest add ----------
+function parseGapOpts(opts) {
+  const gap = {};
+  for (const raw of a.many(opts, '缺口')) {
+    const [k, v] = a.parsePair(raw, '--缺口');
+    gap[k] = a.parseNum(v, '--缺口.' + k);
+  }
+  return gap;
+}
+
+function parseProductAdviceOpts(opts) {
+  const list = [];
+  const seen = new Set();
+  for (const raw of a.many(opts, '产品建议')) {
+    const [prod, count] = a.parsePair(raw, '--产品建议');
+    if (seen.has(prod)) {
+      throw new DataError('invalid_arg', '同一条建议里同款产品只写一项、把份数合在一起：' + prod, { 产品: prod });
+    }
+    seen.add(prod);
+    list.push({ 产品: prod, 份数: a.parseIntStrict(count, '--产品建议.' + prod) });
+  }
+  return list;
+}
+
+function suggestAdd(ctx, opts) {
+  a.checkAllowed(opts, ['归属日期', '范围', '状态', '缺口', '食物建议', '产品建议', '依据', '发生时间', '替代', '替换计划']);
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+
+  const 归属日期 = a.reqDate(opts, '归属日期');
+  const 范围 = a.reqStr(opts, '范围');
+  const 状态 = a.one(opts, '状态') || '已建议';
+  const 缺口 = parseGapOpts(opts);
+  const 食物建议 = a.has(opts, '食物建议') ? a.one(opts, '食物建议') : null;
+  const 产品建议 = parseProductAdviceOpts(opts);
+  const 依据 = a.reqStr(opts, '依据');
+  const replacePlan = a.flagBool(opts, '替换计划', false);
+  const now = nowIso();
+  const dt = a.has(opts, '发生时间') ? a.parseDtArg(a.one(opts, '发生时间'), '--发生时间') : now;
+
+  // 找同一天要被替代的旧建议，同时保护已经标为「计划」的建议不被自动替代（开发说明 v1.1 第 10.4 节）
+  const toReplaceMap = new Map();
+  for (const id of a.many(opts, '替代')) {
+    const old = q.findById(all, id);
+    if (!old) throw new DataError('suggestion_not_found', '找不到要替代的建议：' + id, { id });
+    if (old.类型 !== '建议') throw new DataError('invalid_arg', '这条记录不是建议：' + id, { id });
+    if (old.当前状态 !== '已建议' && old.当前状态 !== '计划') {
+      throw new DataError('suggestion_not_active', '这条建议当前状态是「' + old.当前状态 + '」，不能再被替代', { id, 当前状态: old.当前状态 });
+    }
+    if (old.当前状态 === '计划' && !replacePlan) {
+      throw new DataError('plan_exists', '这条建议已经标为「计划」，不会自动替代；要改请用户确认后带 --替换计划', { 已有计划: old.id });
+    }
+    toReplaceMap.set(old.id, old);
+  }
+
+  const newProds = new Set(产品建议.map((x) => x.产品));
+  if (newProds.size > 0) {
+    for (const old of q.activeSuggestionsOn(all, 归属日期)) {
+      if (toReplaceMap.has(old.id)) continue;
+      const oldProds = old.产品建议 || [];
+      if (!oldProds.some((x) => newProds.has(x.产品))) continue;
+      if (old.当前状态 === '计划') {
+        if (!replacePlan) {
+          throw new DataError('plan_exists', '这一天已经有标为「计划」的同款产品建议，不会自动替代；要改请用户确认后带 --替换计划，或先取消旧计划', {
+            已有计划: old.id, 归属日期, 产品建议: old.产品建议
+          });
+        }
+        toReplaceMap.set(old.id, old);
+      } else {
+        toReplaceMap.set(old.id, old);
+      }
+    }
+  }
+
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '建议', { 发生时间: dt, 记录时间: now, 时间来源: null, 状态, 照片: [] }),
+    { 归属日期, 范围, 缺口, 食物建议, 产品建议, 依据 }
+  );
+  assertValid(ctx.schema, '建议', rec);
+
+  const changes = [];
+  for (const old of toReplaceMap.values()) {
+    const ch = Object.assign(
+      makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+      { 建议编号: old.id, 新状态: '被替代', 替代它的建议编号: rec.id, 原因: old.当前状态 === '计划' ? '用户确认替换原计划' : '同日新建议替代' }
+    );
+    assertValid(ctx.schema, '建议状态变更', ch);
+    changes.push(ch);
+  }
+
+  store.append(fileOf(info.dir, ctx.schema, '建议'), [rec, ...changes]);
+  return { 记录: rec, 替代了: changes.map((c) => c.建议编号), 状态变更记录: changes, 文件: 'data/' + ctx.schema.记录.建议.文件 };
+}
+
+// ---------- 7. suggest status ----------
+function suggestStatus(ctx, opts) {
+  a.checkAllowed(opts, ['id', '新状态', '替代编号', '原因']);
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+
+  const sugId = a.reqStr(opts, 'id');
+  const 新状态 = a.reqStr(opts, '新状态');
+  const sug = q.findById(all, sugId);
+  if (!sug) throw new DataError('suggestion_not_found', '找不到这条建议：' + sugId, { id: sugId });
+  if (sug.类型 !== '建议') throw new DataError('invalid_arg', '这条记录不是建议：' + sugId, { id: sugId, 类型: sug.类型 });
+  if (sug.当前状态 === '已更正') {
+    const latest = q.currentOf(all, sugId);
+    throw new DataError('already_corrected', '这条建议已经被更正过了，请改最新编号的状态', { 旧编号: sugId, 新编号: latest ? latest.id : null });
+  }
+  if (sug.当前状态 !== '已建议' && sug.当前状态 !== '计划') {
+    throw new DataError('suggestion_not_active', '这条建议当前状态已经是「' + sug.当前状态 + '」，不能再改状态', { id: sug.id, 当前状态: sug.当前状态 });
+  }
+  const 替代编号 = a.has(opts, '替代编号') ? a.one(opts, '替代编号') : null;
+  if (新状态 === '被替代' && !替代编号) {
+    throw new DataError('missing_arg', '新状态是「被替代」时必须传 --替代编号', { 参数: '替代编号' });
+  }
+  if (替代编号) {
+    const rep = q.findById(all, 替代编号);
+    if (!rep || rep.类型 !== '建议') throw new DataError('suggestion_not_found', '找不到替代它的建议：' + 替代编号, { 替代编号 });
+  }
+  const now = nowIso();
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+    { 建议编号: sug.id, 新状态, 替代它的建议编号: 替代编号 }
+  );
+  if (a.has(opts, '原因')) rec.原因 = a.one(opts, '原因');
+  assertValid(ctx.schema, '建议状态变更', rec);
+  store.append(fileOf(info.dir, ctx.schema, '建议状态变更'), [rec]);
+  return { 记录: rec, 原建议: sug.id, 文件: 'data/' + ctx.schema.记录.建议状态变更.文件 };
+}
+
+// ---------- 8. correct ----------
+function correctRecord(ctx, opts) {
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+
+  const oldId = a.reqStr(opts, 'id');
+  const old = q.findById(all, oldId);
+  if (!old) throw new DataError('record_not_found', '找不到这条记录：' + oldId, { id: oldId });
+  if (old.当前状态 === '已更正') {
+    const latest = q.currentOf(all, oldId);
+    throw new DataError('already_corrected', '这条记录已经被更正过了，请直接更正最新的那条', { 旧编号: oldId, 新编号: latest ? latest.id : null });
+  }
+
+  const type = old.类型;
+  const spec = ctx.schema.记录[type];
+  if (!spec) throw new DataError('schema_invalid', '不认识的记录类型：' + type, { 类型: type });
+
+  const allowedByType = {
+    档案: [...PROFILE_STR, ...PROFILE_INT, ...PROFILE_NUM, ...PROFILE_BOOL, '过敏-乳', '过敏-乳糖不耐受', '过敏-大豆', '过敏-其他', '发生时间', '照片', '照片类别', '清空照片'],
+    饮食: ['餐次', '识别', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    日确认: ['完整', '日期', '时间来源'],
+    产品服用: ['产品', '关联建议', '取消关联建议', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    补剂: ['名称', '成分', '清空成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '清空停用日期', '来源', '时间来源', '照片', '照片类别', '清空照片'],
+    建议: ['归属日期', '范围', '状态', '缺口', '清空缺口', '食物建议', '清空食物建议', '产品建议', '清空产品建议', '依据', '发生时间'],
+    建议状态变更: ['新状态', '替代编号', '清空替代编号', '原因']
+  };
+  a.checkAllowed(opts, ['id', ...(allowedByType[type] || [])]);
+
+  // 拷贝原记录的 schema 字段，去掉读取时加上去的内部字段
+  const rec = {};
+  for (const k of [...Object.keys(ctx.schema.共有字段), ...Object.keys(spec.专有字段)]) {
+    if (old[k] !== undefined) rec[k] = JSON.parse(JSON.stringify(old[k]));
+  }
+  let changed = false;
+
+  if (a.has(opts, '发生时间')) { rec.发生时间 = a.parseDtArg(a.one(opts, '发生时间'), '--发生时间'); changed = true; }
+  if (a.has(opts, '时间来源')) { rec.时间来源 = a.one(opts, '时间来源'); changed = true; }
+
+  if (type === '档案') {
+    if (applyProfileFlags(rec, opts)) changed = true;
+  } else if (type === '饮食') {
+    for (const k of ['餐次', '识别', '来源', '提交方式', '点评']) {
+      if (a.has(opts, k)) { rec[k] = a.one(opts, k); changed = true; }
+    }
+    for (const c of CATEGORIES) {
+      if (a.has(opts, c)) { rec.分类[c] = a.parseNum(a.one(opts, c), '--' + c); changed = true; }
+    }
+    for (const n of NUTRIENTS) {
+      if (a.has(opts, n)) { rec.估算[n] = a.parseNum(a.one(opts, n), '--' + n); changed = true; }
+    }
+  } else if (type === '日确认') {
+    if (a.has(opts, '完整')) { rec.完整 = a.parseBool(a.one(opts, '完整'), '--完整'); changed = true; }
+    if (a.has(opts, '日期')) { rec.发生时间 = dayStart(a.parseDateArg(a.one(opts, '日期'), '--日期')); changed = true; }
+  } else if (type === '产品服用') {
+    if (a.has(opts, '产品')) { rec.产品 = a.one(opts, '产品'); changed = true; }
+    if (a.flagBool(opts, '取消关联建议', false)) {
+      rec.关联建议编号 = null;
+      rec.服用方式 = '自行服用';
+      changed = true;
+    } else if (a.has(opts, '关联建议')) {
+      const sugId = a.one(opts, '关联建议');
+      const sug = q.findById(all, sugId);
+      if (!sug || sug.类型 !== '建议') throw new DataError('suggestion_not_found', '找不到这条建议：' + sugId, { id: sugId });
+      rec.关联建议编号 = sug.id;
+      rec.服用方式 = '对上建议';
+      changed = true;
+    }
+  } else if (type === '补剂') {
+    for (const k of ['名称', '用量单位', '服用时间', '来源']) {
+      if (a.has(opts, k)) { rec[k] = a.one(opts, k); changed = true; }
+    }
+    if (a.has(opts, '每日用量')) { rec.每日用量 = a.parseNum(a.one(opts, '每日用量'), '--每日用量'); changed = true; }
+    if (a.has(opts, '开始日期')) { rec.开始日期 = a.parseDateArg(a.one(opts, '开始日期'), '--开始日期'); rec.发生时间 = dayStart(rec.开始日期); changed = true; }
+    if (a.flagBool(opts, '清空停用日期', false)) { rec.停用日期 = null; changed = true; }
+    else if (a.has(opts, '停用日期')) { rec.停用日期 = a.parseDateArg(a.one(opts, '停用日期'), '--停用日期'); changed = true; }
+    if (rec.停用日期 !== null && rec.停用日期 < rec.开始日期) {
+      throw new DataError('invalid_arg', '停用日期不能早于开始日期', { 开始日期: rec.开始日期, 停用日期: rec.停用日期 });
+    }
+    if (a.flagBool(opts, '清空成分', false)) { rec.主要成分 = []; changed = true; }
+    if (a.has(opts, '成分')) {
+      rec.主要成分 = a.many(opts, '成分').map((raw) => {
+        const [n, amount, unit] = a.parseTriple(raw, '--成分');
+        return { 名称: n, 每份含量: amount, 单位: unit };
+      });
+      changed = true;
+    }
+  } else if (type === '建议') {
+    if (a.has(opts, '归属日期')) { rec.归属日期 = a.parseDateArg(a.one(opts, '归属日期'), '--归属日期'); changed = true; }
+    if (a.has(opts, '范围')) { rec.范围 = a.one(opts, '范围'); changed = true; }
+    if (a.has(opts, '状态')) { rec.状态 = a.one(opts, '状态'); changed = true; }
+    if (a.flagBool(opts, '清空食物建议', false)) { rec.食物建议 = null; changed = true; }
+    else if (a.has(opts, '食物建议')) { rec.食物建议 = a.one(opts, '食物建议'); changed = true; }
+    if (a.has(opts, '依据')) { rec.依据 = a.one(opts, '依据'); changed = true; }
+    if (a.flagBool(opts, '清空缺口', false)) { rec.缺口 = {}; changed = true; }
+    if (a.has(opts, '缺口')) { rec.缺口 = parseGapOpts(opts); changed = true; }
+    if (a.flagBool(opts, '清空产品建议', false)) { rec.产品建议 = []; changed = true; }
+    if (a.has(opts, '产品建议')) { rec.产品建议 = parseProductAdviceOpts(opts); changed = true; }
+  } else if (type === '建议状态变更') {
+    if (a.has(opts, '新状态')) { rec.新状态 = a.one(opts, '新状态'); changed = true; }
+    if (a.flagBool(opts, '清空替代编号', false)) { rec.替代它的建议编号 = null; changed = true; }
+    else if (a.has(opts, '替代编号')) { rec.替代它的建议编号 = a.one(opts, '替代编号'); changed = true; }
+    if (a.has(opts, '原因')) { rec.原因 = a.one(opts, '原因'); changed = true; }
+  }
+
+  let plans = [];
+  if (a.flagBool(opts, '清空照片', false)) {
+    rec.照片 = [];
+    if (type === '饮食') rec.照片摘要 = [];
+    changed = true;
+  } else if (a.has(opts, '照片')) {
+    const defaultCat = type === '饮食' ? rec.餐次 : type === '产品服用' ? (rec.产品 + '卡') : '其他卡';
+    plans = planPhotos(info.dir, a.many(opts, '照片'), rec.发生时间, a.one(opts, '照片类别') || defaultCat);
+    if (type === '饮食') checkMealPhotoDupes(all, plans, old.id);
+    rec.照片 = plans.map((p) => p.相对路径);
+    if (type === '饮食') rec.照片摘要 = plans.map((p) => p.sha256);
+    changed = true;
+  }
+
+  if (!changed) throw new DataError('nothing_changed', '没有传任何要更正的字段', { id: oldId });
+
+  const now = nowIso();
+  rec.id = makeId(spec.id前缀, now);
+  rec.记录时间 = now;
+  rec.更正自 = old.id;
+  rec.schema = ctx.schema.版本;
+
+  assertValid(ctx.schema, type, rec);
+  commitPhotos(plans);
+  store.append(fileOf(info.dir, ctx.schema, type), [rec]);
+  const res = { 记录: rec, 更正自: old.id, 文件: 'data/' + spec.文件 };
+  // 改了时间、餐次或产品，但沿用了原来的照片：照片文件名是按原来那次记录起的，这里不改名
+  const keptPhotos = rec.照片.length - plans.length;
+  if (keptPhotos > 0 && (rec.发生时间 !== old.发生时间 || rec.餐次 !== old.餐次 || rec.产品 !== old.产品)) {
+    res.提示 = '沿用的 ' + keptPhotos + ' 张原照片还在原来的路径和文件名下，没有移动或改名（文件名里的时间和类别是更正前的）。';
+  }
+  return res;
+}
+
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord };
