@@ -4,6 +4,10 @@
 // 用法：node bw.js <子命令> [--参数名 值 ...]
 // 每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。
 // 读写用户数据只通过本脚本；数据目录在哪，只由 lib/datadir.js 决定。
+// 分期（开发说明 v1.3 第 1、10.6 节）：下面 COMMANDS 里的「期」一栏，首期 = 对话直接用的命令，首期辅助 = 不对应卡片、
+// 首期随时可用的命令，第二期 = 已经写好、测试能过、留着不删的命令，标「第二期，首期不调用」。
+// 第二期命令：ledger、check-ul、week、month、suggest add / status / list、supplement add；
+// 整个模块属于第二期的文件：lib/ledger.js、lib/ul.js。
 
 const path = require('path');
 const SKILL_DIR = path.resolve(__dirname, '..');
@@ -15,28 +19,30 @@ const compute = require('./lib/compute');
 
 // 子命令一经发布就不再改名（待确认-16 的答复）。权限一栏：「写」的命令会在数据目录不存在时建立它。
 const COMMANDS = {
-  help: { run: helpCmd, 权限: '无', 说明: '列出全部命令' },
-  where: { run: compute.whereCmd, 权限: '只读', 说明: '数据目录在哪、在不在、版本对不对' },
-  init: { run: compute.initCmd, 权限: '写', 说明: '建立数据目录（已存在就只核对版本）' },
-  'photo time': { run: compute.photoTimeCmd, 权限: '只读', 说明: '读一张照片的拍摄时间（EXIF），只读不复制' },
-  'profile set': { run: write.profileSet, 权限: '写', 说明: '建档或修改档案：追加一条完整的档案' },
-  'profile get': { run: compute.profileGet, 权限: '只读', 说明: '当前档案' },
-  'meal add': { run: write.mealAdd, 权限: '写', 说明: '记一餐（可以带照片）' },
-  'day complete': { run: write.dayComplete, 权限: '写', 说明: '记下用户对某一天「记全了没有」的确认' },
-  'product add': { run: write.productAdd, 权限: '写', 说明: '记一份产品服用（拍一张产品卡 = 一份）' },
-  'supplement add': { run: write.supplementAdd, 权限: '写', 说明: '记一种用户自己在吃的补剂' },
-  'suggest add': { run: write.suggestAdd, 权限: '写', 说明: '记一条建议' },
-  'suggest status': { run: write.suggestStatus, 权限: '写', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },
-  'suggest list': { run: suggestList, 权限: '只读', 说明: '列出建议和各自的当前状态' },
-  correct: { run: write.correctRecord, 权限: '写', 说明: '更正一条记录：追加新的一条，旧的不动' },
-  list: { run: compute.listCmd, 权限: '只读', 说明: '列出记录' },
-  get: { run: compute.getCmd, 权限: '只读', 说明: '按编号看一条记录' },
-  ledger: { run: compute.ledgerCmd, 权限: '只读', 说明: '某一天的当日账本（只算不写）' },
-  'check-ul': { run: compute.checkUlCmd, 权限: '只读', 说明: '某一天的 UL 核对（只算不写；UL 是占位时全部「暂未覆盖」）' },
-  week: { run: compute.weekCmd, 权限: '只读', 说明: '周报（只算不写）' },
-  month: { run: compute.monthCmd, 权限: '只读', 说明: '月报（只算不写）' },
-  view: { run: compute.viewCmd, 权限: '写', 说明: '重新生成派生文件和离线查看页' },
-  validate: { run: compute.validateCmd, 权限: '只读', 说明: '校验 data/ 里的全部记录' }
+  help: { run: helpCmd, 权限: '无', 期: '首期辅助', 说明: '列出全部命令' },
+  where: { run: compute.whereCmd, 权限: '只读', 期: '首期辅助', 说明: '数据目录在哪、在不在、版本对不对' },
+  init: { run: compute.initCmd, 权限: '写', 期: '首期辅助', 说明: '建立数据目录（已存在就只核对版本）' },
+  'photo time': { run: compute.photoTimeCmd, 权限: '只读', 期: '首期辅助', 说明: '读一张照片的拍摄时间（EXIF），只读不复制' },
+  'profile set': { run: write.profileSet, 权限: '写', 期: '首期', 说明: '建档或修改档案：追加一条完整的档案' },
+  'profile get': { run: compute.profileGet, 权限: '只读', 期: '首期', 说明: '当前档案' },
+  'meal add': { run: write.mealAdd, 权限: '写', 期: '首期', 说明: '记一餐（可以带照片）' },
+  'day complete': { run: write.dayComplete, 权限: '写', 期: '首期', 说明: '记下用户对某一天「记全了没有」的确认' },
+  'product add': { run: write.productAdd, 权限: '写', 期: '首期', 说明: '记一份产品服用（拍一张产品卡 = 一份）' },
+  // 第二期，首期不调用
+  'supplement add': { run: write.supplementAdd, 权限: '写', 期: '第二期', 说明: '记一种用户自己在吃的补剂' },
+  'suggest add': { run: write.suggestAdd, 权限: '写', 期: '第二期', 说明: '记一条建议' },
+  'suggest status': { run: write.suggestStatus, 权限: '写', 期: '第二期', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },
+  'suggest list': { run: suggestList, 权限: '只读', 期: '第二期', 说明: '列出建议和各自的当前状态' },
+  correct: { run: write.correctRecord, 权限: '写', 期: '首期', 说明: '更正一条记录：追加新的一条，旧的不动' },
+  list: { run: compute.listCmd, 权限: '只读', 期: '首期辅助', 说明: '列出记录' },
+  get: { run: compute.getCmd, 权限: '只读', 期: '首期辅助', 说明: '按编号看一条记录' },
+  // 第二期，首期不调用
+  ledger: { run: compute.ledgerCmd, 权限: '只读', 期: '第二期', 说明: '某一天的当日账本（只算不写）' },
+  'check-ul': { run: compute.checkUlCmd, 权限: '只读', 期: '第二期', 说明: '某一天的 UL 核对（只算不写；UL 是占位时全部「暂未覆盖」）' },
+  week: { run: compute.weekCmd, 权限: '只读', 期: '第二期', 说明: '周报（只算不写）' },
+  month: { run: compute.monthCmd, 权限: '只读', 期: '第二期', 说明: '月报（只算不写）' },
+  view: { run: compute.viewCmd, 权限: '写', 期: '首期', 说明: '重新生成派生文件和离线查看页' },
+  validate: { run: compute.validateCmd, 权限: '只读', 期: '首期', 说明: '校验 data/ 里的全部记录' }
 };
 
 // 带连字符的写法，和上面等价
@@ -58,10 +64,13 @@ function suggestList(ctx, opts) {
 }
 
 function helpCmd() {
+  // 第二期命令：已经写好，但第二期才启用。列出来是让人知道有这些命令，首期的对话不调用。
+  const second = Object.keys(COMMANDS).filter((name) => COMMANDS[name].期 === '第二期');
   return {
     说明: '每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。参数都写成 --参数名 值；值里有空格或特殊符号时用单引号包住。不要走标准输入传数据。用户数据只由本脚本读写。',
+    分期: '「期」为第二期的命令已经写好，但第二期才启用，首期不调用：' + second.join('、'),
     数据目录: '数据目录的位置由 lib/datadir.js 决定：--data-dir（只给测试用）→ 环境变量 BWH_DATA_DIR → ~/.bwh/settings.json 的 data_dir → 插件里的默认值 ~/BWH健康记录',
-    命令: Object.keys(COMMANDS).map((name) => ({ 命令: name, 权限: COMMANDS[name].权限, 说明: COMMANDS[name].说明 })),
+    命令: Object.keys(COMMANDS).map((name) => ({ 命令: name, 期: COMMANDS[name].期, 权限: COMMANDS[name].权限, 说明: COMMANDS[name].说明 })),
     详情: 'scripts/README.md'
   };
 }

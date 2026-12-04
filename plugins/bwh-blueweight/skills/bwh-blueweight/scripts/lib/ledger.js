@@ -1,6 +1,8 @@
 'use strict';
 // 当日账本、周报、月报。只从 data/ 算，不读派生文件。
 // 参数是占位时，用到它的那一行输出 null，参数名记进「暂未覆盖」，不报错。
+// 分期：本模块整个属于第二期（开发说明 v1.3 第 1 节）——第二期，首期不调用。代码已经写好、测试能过，留着不删。
+// 首期还会间接用到它：lib/view.js 生成查看页时调用 buildDay、buildPeriod 等，所以不能卸下这个模块。
 
 const q = require('./query');
 const { eachDay } = require('./time');

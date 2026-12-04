@@ -1,0 +1,151 @@
+'use strict';
+// 测试公用的小工具。测试里用的数都是假数，没有健康含义。
+// 数据一律写在系统临时目录里（目录名以 bwh-test- 开头），测完删掉，不碰真实的数据目录。只用 Node 自带模块。
+// 运行：node tests/run.js（首期）；node tests/第二期/run.js（第二期）。
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const SKILL_DIR = path.join(REPO_ROOT, 'plugins', 'bwh-blueweight', 'skills', 'bwh-blueweight');
+const BW = path.join(SKILL_DIR, 'scripts', 'bw.js');
+// 测试里固定的「现在」
+const NOW = '2026-12-04T10:00:00+08:00';
+
+function runBw(args, envExtra) {
+  const env = Object.assign({}, process.env, { BWH_NOW: NOW }, envExtra || {});
+  delete env.BWH_DATA_DIR;
+  if (envExtra && envExtra.BWH_DATA_DIR) env.BWH_DATA_DIR = envExtra.BWH_DATA_DIR;
+  const r = spawnSync(process.execPath, [BW, ...args], { encoding: 'utf8', env });
+  let json = null;
+  try {
+    json = JSON.parse((r.stdout || '').trim());
+  } catch (e) {
+    throw new Error(`命令输出不是合法 JSON（退出码 ${r.status}）:\nstdout=${r.stdout}\nstderr=${r.stderr}`);
+  }
+  return { status: r.status, json, stdout: r.stdout, stderr: r.stderr };
+}
+
+function ok(args, envExtra) {
+  const r = runBw(args, envExtra);
+  assert.strictEqual(r.status, 0, `应当成功，却退出 ${r.status}: ${r.stdout}`);
+  assert.strictEqual(r.json.ok, true, `ok 应当为 true: ${r.stdout}`);
+  return r.json.data;
+}
+
+function fail(args, expectedCode, envExtra) {
+  const r = runBw(args, envExtra);
+  assert.notStrictEqual(r.status, 0, `应当失败，却返回退出码 0: ${r.stdout}`);
+  assert.strictEqual(r.json.ok, false, `ok 应当为 false: ${r.stdout}`);
+  if (expectedCode) {
+    assert.strictEqual(r.json.error.code, expectedCode, `错误码应当是 ${expectedCode}，实际是 ${r.json.error.code} (${r.json.error.message})`);
+  }
+  return r.json.error;
+}
+
+// 构造一张极小的合法 JPEG。exifDt 形如 '2026:12:03 12:34:56' 时写进标准 EXIF DateTimeOriginal；不传则没有 EXIF。
+function makeJpeg(exifDt, extraTag) {
+  const parts = [Buffer.from([0xff, 0xd8])];
+  if (exifDt) {
+    const dtBuf = Buffer.from(exifDt + '\0', 'ascii'); // 20 字节
+    // TIFF 头 (8) + IFD0 (2 + 12 + 4 = 18) + ExifIFD (2 + 12 + 4 = 18) + DateTimeOriginal 字符串 (20) = 64 字节
+    const tiff = Buffer.alloc(64);
+    tiff.write('II', 0, 'ascii');
+    tiff.writeUInt16LE(42, 2);
+    tiff.writeUInt32LE(8, 4);        // IFD0 偏移
+    tiff.writeUInt16LE(1, 8);        // IFD0 条数
+    tiff.writeUInt16LE(0x8769, 10);  // ExifIFDPointer
+    tiff.writeUInt16LE(4, 12);       // LONG
+    tiff.writeUInt32LE(1, 14);
+    tiff.writeUInt32LE(26, 18);      // ExifIFD 偏移
+    tiff.writeUInt32LE(0, 22);       // 下一个 IFD = 0
+    tiff.writeUInt16LE(1, 26);       // ExifIFD 条数
+    tiff.writeUInt16LE(0x9003, 28);  // DateTimeOriginal
+    tiff.writeUInt16LE(2, 30);       // ASCII
+    tiff.writeUInt32LE(dtBuf.length, 32);
+    tiff.writeUInt32LE(44, 36);      // 值偏移
+    tiff.writeUInt32LE(0, 40);
+    dtBuf.copy(tiff, 44);
+    const payload = Buffer.concat([Buffer.from('Exif\0\0', 'ascii'), tiff]);
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(payload.length + 2, 0);
+    parts.push(Buffer.from([0xff, 0xe1]), len, payload);
+  }
+  // 用注释段放区分字节，让不同测试图有不同的 sha256
+  if (extraTag) {
+    const com = Buffer.from(extraTag, 'utf8');
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(com.length + 2, 0);
+    parts.push(Buffer.from([0xff, 0xfe]), len, com);
+  }
+  parts.push(Buffer.from([0xff, 0xd9]));
+  return Buffer.concat(parts);
+}
+
+// 把一个目录读成 { 相对路径: 文本 }，用来比较两次生成的结果是否逐字一致
+function readTree(dir) {
+  const out = {};
+  function walk(cur, rel) {
+    for (const name of fs.readdirSync(cur).sort()) {
+      const full = path.join(cur, name);
+      const key = rel ? `${rel}/${name}` : name;
+      if (fs.statSync(full).isDirectory()) walk(full, key);
+      else out[key] = fs.readFileSync(full, 'utf8');
+    }
+  }
+  walk(dir, '');
+  return out;
+}
+
+// 读技能目录里的一个文件（文本）
+function readSkill(rel) {
+  return fs.readFileSync(path.join(SKILL_DIR, rel), 'utf8');
+}
+
+// 一组测试。test() 给每个用例一个空的临时目录，用完删掉；done() 打印合计，有失败时退出码 1。
+function suite(title) {
+  let passed = 0;
+  let failed = 0;
+  const failures = [];
+  process.stdout.write(title + '\n');
+  return {
+    test(name, fn) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwh-test-'));
+      try {
+        fn(root);
+        passed += 1;
+        process.stdout.write(`  PASS  ${name}\n`);
+      } catch (e) {
+        failed += 1;
+        failures.push({ name, error: e });
+        process.stdout.write(`  FAIL  ${name}\n        ${e.message}\n`);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+    done() {
+      process.stdout.write(`\n合计：${passed} 通过，${failed} 失败\n`);
+      if (failed > 0) {
+        for (const f of failures) process.stderr.write(`\n--- ${f.name} ---\n${f.error.stack}\n`);
+        process.exit(1);
+      }
+    }
+  };
+}
+
+// 一份必填项齐全的档案（假数）
+function profileBaseArgs(dir) {
+  return [
+    'profile', 'set', '--data-dir', dir,
+    '--昵称', '测试甲', '--性别', '未填', '--出生年份', '2000',
+    '--身高', '10', '--当前体重', '5', '--腰围', '4',
+    '--运动习惯', '示例活动', '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false',
+    '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '4', '--期望时间', '示例周期'
+  ];
+}
+
+module.exports = { assert, fs, os, path, REPO_ROOT, SKILL_DIR, BW, NOW, runBw, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs };

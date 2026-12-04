@@ -1,6 +1,8 @@
 'use strict';
 // 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正。
 // 规则：所有写入先校验 schema.json，通过再复制照片和追加 JSONL；旧行从不改写。
+// 分期（开发说明 v1.3 第 1、10.6 节）：supplementAdd、suggestAdd、suggestStatus 是第二期命令（第二期，首期不调用），
+// 代码已经写好、测试能过，留着不删；其余是首期的写入命令。
 
 const fs = require('fs');
 const path = require('path');
@@ -318,7 +320,7 @@ function productAdd(ctx, opts) {
   };
 }
 
-// ---------- 5. supplement add ----------
+// ---------- 5. supplement add（第二期，首期不调用） ----------
 function supplementAdd(ctx, opts) {
   a.checkAllowed(opts, ['名称', '成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '来源', '照片', '照片类别', '时间来源']);
   const info = ensureDataDir(ctx.dataDir);
@@ -352,7 +354,7 @@ function supplementAdd(ctx, opts) {
   return { 记录: rec, 文件: 'data/' + ctx.schema.记录.补剂.文件 };
 }
 
-// ---------- 6. suggest add ----------
+// ---------- 6. suggest add（第二期，首期不调用） ----------
 function parseGapOpts(opts) {
   const gap = {};
   for (const raw of a.many(opts, '缺口')) {
@@ -447,7 +449,7 @@ function suggestAdd(ctx, opts) {
   return { 记录: rec, 替代了: changes.map((c) => c.建议编号), 状态变更记录: changes, 文件: 'data/' + ctx.schema.记录.建议.文件 };
 }
 
-// ---------- 7. suggest status ----------
+// ---------- 7. suggest status（第二期，首期不调用） ----------
 function suggestStatus(ctx, opts) {
   a.checkAllowed(opts, ['id', '新状态', '替代编号', '原因']);
   const info = ensureDataDir(ctx.dataDir);

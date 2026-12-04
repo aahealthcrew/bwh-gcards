@@ -1,6 +1,8 @@
 'use strict';
 // 只读、计算、派生和校验命令：where / init / photo time / profile get / list / get / ledger / check-ul / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
+// 分期（开发说明 v1.3 第 1、10.6 节）：ledgerCmd、checkUlCmd、weekCmd、monthCmd 是第二期命令（第二期，首期不调用），
+// 代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
 
 const fs = require('fs');
 const path = require('path');
@@ -112,6 +114,8 @@ function getCmd(ctx, opts) {
   return out;
 }
 
+// ---------- 以下四个是第二期命令：第二期，首期不调用 ----------
+
 function ledgerCmd(ctx, opts) {
   a.checkAllowed(opts, ['日期']);
   const date = a.has(opts, '日期') ? a.parseDateArg(a.one(opts, '日期'), '--日期') : today();
@@ -168,6 +172,8 @@ function monthCmd(ctx, opts) {
   if (state.提示) res.提示 = state.提示;
   return res;
 }
+
+// ---------- 以上四个是第二期命令；以下是首期命令 ----------
 
 function viewCmd(ctx, opts) {
   a.checkAllowed(opts, []);
