@@ -110,6 +110,30 @@ test('建议：同日同款产品替代、计划保护、多份关联打卡、�
   assert.strictEqual(valRes.有效记录数, 13);
 });
 
+// 撤销和第二期的关系（负责人 2026-12-05 对第 5 步报告待确认第 6 条的答复）：
+// 对上了建议的那一份暂不支持撤销（撤销以后建议的份数怎么对上，第二期再定）；自己拍卡记的那一份撤销以后，周报、月报都不再算它。
+test('撤销：对上建议的那一份不能撤销；撤销以后周报、月报不再算这一份', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const sug = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:1', '--产品建议', '深蓝:2', '--依据', '示例依据'], { BWH_NOW: '2026-12-03T12:30:00+08:00' });
+  const linked = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--关联建议', sug.记录.id, '--发生时间', '2026-12-03T14:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-03T14:00:00+08:00' });
+  const e = fail(['correct', '--data-dir', dir, '--id', linked.记录.id, '--撤销', 'true'], 'undo_unsupported');
+  assert.strictEqual(e.详情.关联建议编号, sug.记录.id);
+  assert.strictEqual(ok(['get', '--data-dir', dir, '--id', linked.记录.id]).记录.当前状态, '有效');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用.深蓝, 1);
+
+  // 自己拍卡记的两份：撤销一份，当日账本、周报、月报都不再算它
+  ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--发生时间', '2026-12-03T15:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-03T15:00:00+08:00' });
+  const p2 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--发生时间', '2026-12-03T15:30:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-03T15:30:00+08:00' });
+  ok(['correct', '--data-dir', dir, '--id', p2.记录.id, '--撤销', 'true'], { BWH_NOW: '2026-12-03T16:00:00+08:00' });
+  assert.deepStrictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用, { 深蓝: 1, 浅蓝: 1 });
+  assert.deepStrictEqual(ok(['week', '--data-dir', dir, '--日期', '2026-12-03']).实际服用份数, { 深蓝: 1, 浅蓝: 1 });
+  assert.deepStrictEqual(ok(['month', '--data-dir', dir, '--月份', '2026-12']).实际服用份数, { 深蓝: 1, 浅蓝: 1 });
+  const val = ok(['validate', '--data-dir', dir]);
+  assert.strictEqual(val.记录总数, 5); // 建议 1 + 产品服用 3 + 撤销 1
+  assert.strictEqual(val.已撤销条数, 1);
+  assert.strictEqual(val.有效记录数, 4);
+});
+
 test('同一批记录换不同写入顺序，当日账本相同', (root) => {
   const dirA = path.join(root, '顺序甲');
   const dirB = path.join(root, '顺序乙');

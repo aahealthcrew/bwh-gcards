@@ -17,10 +17,12 @@ const schemaMod = require('./lib/schema');
 const write = require('./lib/write');
 const compute = require('./lib/compute');
 
-// 子命令一经发布就不再改名（待确认-16 的答复）。权限一栏：「写」的命令会在数据目录不存在时建立它。
+// 子命令一经发布就不再改名（待确认-16 的答复）。权限一栏：「写」的命令会在数据目录不存在时建立它；
+// 「写设置」的命令不碰数据目录，只改用户级设置文件（rules add：用户同意后追加两条允许规则，写前备份）。
 const COMMANDS = {
   help: { run: helpCmd, 权限: '无', 期: '首期辅助', 说明: '列出全部命令' },
   where: { run: compute.whereCmd, 权限: '只读', 期: '首期辅助', 说明: '数据目录在哪、在不在、版本对不对' },
+  'rules add': { run: compute.rulesAddCmd, 权限: '写设置', 期: '首期辅助', 说明: '用户同意后，把两条允许规则追加进用户级设置（只追加这两条，写前备份，不输出设置文件的内容）' },
   init: { run: compute.initCmd, 权限: '写', 期: '首期辅助', 说明: '建立数据目录（已存在就只核对版本）' },
   'photo time': { run: compute.photoTimeCmd, 权限: '只读', 期: '首期辅助', 说明: '读一张照片的拍摄时间（EXIF），只读不复制' },
   'profile set': { run: write.profileSet, 权限: '写', 期: '首期', 说明: '建档或修改档案：追加一条完整的档案' },
@@ -33,7 +35,7 @@ const COMMANDS = {
   'suggest add': { run: write.suggestAdd, 权限: '写', 期: '第二期', 说明: '记一条建议' },
   'suggest status': { run: write.suggestStatus, 权限: '写', 期: '第二期', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },
   'suggest list': { run: suggestList, 权限: '只读', 期: '第二期', 说明: '列出建议和各自的当前状态' },
-  correct: { run: write.correctRecord, 权限: '写', 期: '首期', 说明: '更正一条记录：追加新的一条，旧的不动' },
+  correct: { run: write.correctRecord, 权限: '写', 期: '首期', 说明: '更正一条记录：追加新的一条，旧的不动。带 --撤销 true 时是撤销：追加一条撤销记录，旧的不动，读取时不再计入' },
   list: { run: compute.listCmd, 权限: '只读', 期: '首期辅助', 说明: '列出记录' },
   get: { run: compute.getCmd, 权限: '只读', 期: '首期辅助', 说明: '按编号看一条记录' },
   // 第二期，首期不调用
@@ -56,7 +58,8 @@ const ALIASES = {
   'supplement-add': 'supplement add',
   'suggest-add': 'suggest add',
   'suggest-status': 'suggest status',
-  'suggest-list': 'suggest list'
+  'suggest-list': 'suggest list',
+  'rules-add': 'rules add'
 };
 
 function suggestList(ctx, opts) {
@@ -113,7 +116,7 @@ function main() {
   }
   let dataDir = null;
   let dataDirSource = null;
-  if (def.权限 !== '无') {
+  if (def.权限 === '只读' || def.权限 === '写') {
     const resolved = datadir.resolveDataDir(opts, SKILL_DIR);
     dataDir = resolved.dir;
     dataDirSource = resolved.来源;

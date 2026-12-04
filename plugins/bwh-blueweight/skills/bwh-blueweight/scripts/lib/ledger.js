@@ -125,16 +125,16 @@ function buildGoal(all, params) {
   };
 }
 
-// 需要账本的日期：有饮食、日确认、产品服用记录的日子，加上有建议归属的日子
+// 需要账本的日期：有饮食、日确认、产品服用记录的日子，加上有建议归属的日子。已被更正或撤销的记录不算，撤销记录自己也不算
 function ledgerDays(all) {
   const s = new Set();
   for (const r of all) {
-    if (!r || r.当前状态 === '已更正') continue;
+    if (!r || !q.isLive(r)) continue;
     if (r.类型 === '建议') {
       if (typeof r.归属日期 === 'string') s.add(r.归属日期);
       continue;
     }
-    if (r.类型 === '建议状态变更' || r.类型 === '档案' || r.类型 === '补剂') continue;
+    if (r.类型 === '建议状态变更' || r.类型 === '档案' || r.类型 === '补剂' || r.类型 === '撤销') continue;
     const d = q.dayOf(r);
     if (d) s.add(d);
   }

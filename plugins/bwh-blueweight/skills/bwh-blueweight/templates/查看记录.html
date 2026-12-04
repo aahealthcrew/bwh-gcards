@@ -82,7 +82,7 @@
     box.textContent = '';
     var shown = 0;
     dates.slice().reverse().forEach(function (date) {
-      var text = JSON.stringify([(D.账本 || {})[date] || {}, (D.建议 || {})[date] || [], (D.已更正 || {})[date] || []]);
+      var text = JSON.stringify([(D.账本 || {})[date] || {}, (D.建议 || {})[date] || [], (D.已更正 || {})[date] || [], (D.已撤销 || {})[date] || []]);
       if (keyword && text.indexOf(keyword) < 0) return;
       shown += 1;
       var b = el('button', null, date);
@@ -215,13 +215,15 @@
     } else box.appendChild(el('p', 'empty', '这一天没有建议'));
 
     var corrected = (D.已更正 || {})[date] || [];
-    if (corrected.length) {
-      box.appendChild(el('h3', null, '已更正的历史记录（不参与计算）'));
+    var undone = (D.已撤销 || {})[date] || [];
+    if (corrected.length || undone.length) {
+      var historyTitle = corrected.length && undone.length ? '已更正 / 已撤销的历史记录（不参与计算）' : undone.length ? '已撤销的历史记录（不参与计算）' : '已更正的历史记录（不参与计算）';
+      box.appendChild(el('h3', null, historyTitle));
       var ct = el('table');
       var chead = el('tr');
-      ['状态', '时间', '类型', '原内容摘要', '原编号', '被更正为'].forEach(function (h) { chead.appendChild(el('th', null, h)); });
+      ['状态', '时间', '类型', '原内容摘要', '原编号', '被更正为 / 撤销记录'].forEach(function (h) { chead.appendChild(el('th', null, h)); });
       ct.appendChild(chead);
-      corrected.forEach(function (c) {
+      corrected.concat(undone).forEach(function (c) {
         var tr = el('tr');
         var st = el('td');
         st.appendChild(el('span', 'tag', c.当前状态 || '已更正'));
@@ -235,7 +237,7 @@
         else if (c.类型 === '日确认') summary = c.完整 ? '确认完整' : '确认不完整';
         tr.appendChild(el('td', 'muted', summary));
         tr.appendChild(el('td', 'muted', c.id));
-        tr.appendChild(el('td', 'muted', c.被更正为 || ''));
+        tr.appendChild(el('td', 'muted', c.被更正为 || c.撤销记录 || ''));
         ct.appendChild(tr);
       });
       box.appendChild(ct);

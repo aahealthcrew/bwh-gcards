@@ -40,14 +40,17 @@ function pickSuggestion(s) {
   return { id: s.id, 范围: s.范围, 缺口: s.缺口 === undefined ? null : s.缺口, 食物建议: s.食物建议 === undefined ? null : s.食物建议, 产品建议: s.产品建议 === undefined ? [] : s.产品建议, 依据: s.依据, 当前状态: s.当前状态 };
 }
 
+// 查看页「历史记录」表里的一行：已被更正的（带更正后的编号），或已被撤销的（带撤销记录的编号）
 function pickCorrected(r, replacementByOld) {
+  const undone = r.当前状态 === '已撤销';
   const item = {
     id: r.id,
     类型: r.类型,
     发生时间: r.发生时间,
     记录时间: r.记录时间,
-    当前状态: '已更正',
-    被更正为: replacementByOld.get(r.id) || null
+    当前状态: undone ? '已撤销' : '已更正',
+    被更正为: undone ? null : replacementByOld.get(r.id) || null,
+    撤销记录: undone ? r.撤销记录 || null : null
   };
   if (r.类型 === '饮食') {
     item.餐次 = r.餐次;
@@ -74,21 +77,23 @@ function pageData(all, params, asOf, problems) {
       replacementByOld.set(r.更正自, r.id);
     }
   }
-  // 日期列表 = 有有效记录的日子 + 只剩已更正记录的日子（后者在查看页上只显示更正历史）
+  // 日期列表 = 有有效记录的日子 + 只剩已更正 / 已撤销记录的日子（后者在查看页上只显示历史记录）
   const ledgerDayList = ledger.ledgerDays(all);
   const daySet = new Set(ledgerDayList);
   const correctedByDay = {};
+  const undoneByDay = {};
   for (const r of all) {
-    if (!r || r.当前状态 !== '已更正') continue;
-    if (r.类型 === '档案' || r.类型 === '补剂' || r.类型 === '建议状态变更') continue;
+    if (!r || (r.当前状态 !== '已更正' && r.当前状态 !== '已撤销')) continue;
+    if (r.类型 === '档案' || r.类型 === '补剂' || r.类型 === '建议状态变更' || r.类型 === '撤销') continue;
     const d = r.类型 === '建议' ? r.归属日期 : q.dayOf(r);
     if (!d) continue;
     daySet.add(d);
-    if (!correctedByDay[d]) correctedByDay[d] = [];
-    correctedByDay[d].push(pickCorrected(r, replacementByOld));
+    const bucket = r.当前状态 === '已撤销' ? undoneByDay : correctedByDay;
+    if (!bucket[d]) bucket[d] = [];
+    bucket[d].push(pickCorrected(r, replacementByOld));
   }
   const days = [...daySet].sort();
-  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 产品服用: {}, 已更正: {}, 周对比: [] };
+  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 产品服用: {}, 已更正: {}, 已撤销: {}, 周对比: [] };
   const profile = q.currentProfile(all);
   if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 档案记录: profile.id };
   // 周报只按有有效记录的日子来分周；只剩更正记录的日子不单独拉出一周
@@ -99,6 +104,7 @@ function pageData(all, params, asOf, problems) {
     page.建议[d] = q.suggestionsOn(all, d).map(pickSuggestion);
     page.产品服用[d] = q.productsOn(all, d).map((p) => ({ id: p.id, 发生时间: p.发生时间, 产品: p.产品, 份数: p.份数 === undefined ? null : p.份数, 服用方式: p.服用方式 === undefined ? null : p.服用方式 }));
     page.已更正[d] = correctedByDay[d] || [];
+    page.已撤销[d] = undoneByDay[d] || [];
   }
   for (const key of [...weeks.keys()].sort()) {
     page.周对比.push(ledger.buildPeriod(all, '周', weeks.get(key).起, weeks.get(key).止));

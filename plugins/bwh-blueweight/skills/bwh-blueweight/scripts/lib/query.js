@@ -1,12 +1,18 @@
 'use strict';
-// 读 data/ 并认定每条记录的当前状态。「已更正」和建议的后续状态都是读取时算出来的，文件里的行从不改。
+// 读 data/ 并认定每条记录的当前状态。「已更正」「已撤销」和建议的后续状态都是读取时算出来的，文件里的行从不改。
 //   已更正：有新记录的「更正自」指向它。
+//   已撤销：有一条还起作用的「撤销」记录的「撤销的记录」指向它（那条撤销记录自己没有被更正，也没有被撤销）。
 //   建议的当前状态：按时间取最新一条「建议状态变更」的新状态；没有变更记录就是写入时的状态。
 
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
 const { DATA_FILES } = require('./datadir');
+
+// 读取时推导出来的两种「不再起作用」的状态：被更正掉了，或者被撤销了
+function isLive(r) {
+  return Boolean(r) && r.当前状态 !== '已更正' && r.当前状态 !== '已撤销';
+}
 
 // 读 data/ 下五个文件。返回 { 文件, records, problems }
 function loadData(dataDir) {
@@ -36,12 +42,25 @@ function compareTime(a, b) {
 function withStatus(records) {
   const byId = new Map();
   const successors = new Map();
+  const undoRefs = new Map(); // 被哪些「撤销」记录指向：id → [撤销记录]
   for (const r of records) {
     if (!r || typeof r !== 'object') continue;
     if (typeof r.id === 'string') byId.set(r.id, r);
     if (typeof r.更正自 === 'string') {
       if (!successors.has(r.更正自)) successors.set(r.更正自, []);
       successors.get(r.更正自).push(r);
+    }
+    if (r.类型 === '撤销' && typeof r.撤销的记录 === 'string') {
+      if (!undoRefs.has(r.撤销的记录)) undoRefs.set(r.撤销的记录, []);
+      undoRefs.get(r.撤销的记录).push(r);
+    }
+  }
+  // 还起作用的撤销记录：自己没有被更正，也没有被撤销。它指向的那条记录就是「已撤销」，附上这条撤销记录的编号
+  const liveUndoByTarget = new Map();
+  for (const list of undoRefs.values()) {
+    for (const u of list) {
+      const itselfOff = (typeof u.id === 'string' && successors.has(u.id)) || (typeof u.id === 'string' && undoRefs.has(u.id));
+      if (!itselfOff && !liveUndoByTarget.has(u.撤销的记录)) liveUndoByTarget.set(u.撤销的记录, u);
     }
   }
   const changes = new Map();
@@ -59,6 +78,11 @@ function withStatus(records) {
     const out = Object.assign({}, r);
     if (typeof r.id === 'string' && successors.has(r.id)) {
       out.当前状态 = '已更正';
+      return out;
+    }
+    if (typeof r.id === 'string' && liveUndoByTarget.has(r.id)) {
+      out.当前状态 = '已撤销';
+      out.撤销记录 = liveUndoByTarget.get(r.id).id;
       return out;
     }
     if (r.类型 === '建议') {
@@ -95,9 +119,9 @@ function currentOf(all, id) {
   return r;
 }
 
-// 按类型取有效记录（没有更正过的），顺序照文件里的顺序
+// 按类型取有效记录（没有被更正掉，也没有被撤销），顺序照文件里的顺序
 function effective(all, type) {
-  return all.filter((r) => r.类型 === type && r.当前状态 !== '已更正');
+  return all.filter((r) => r.类型 === type && isLive(r));
 }
 
 function dayOf(r) {
@@ -147,12 +171,12 @@ function currentProfile(all) {
   return list.length ? list[list.length - 1] : null;
 }
 
-// 有记录的所有日期，升序
+// 有记录的所有日期，升序。已被更正或撤销的记录不算；撤销记录自己也不算
 function allDays(all) {
   const s = new Set();
   for (const r of all) {
-    if (r.当前状态 === '已更正') continue;
-    if (r.类型 === '建议' || r.类型 === '建议状态变更') continue;
+    if (!isLive(r)) continue;
+    if (r.类型 === '建议' || r.类型 === '建议状态变更' || r.类型 === '撤销') continue;
     const d = dayOf(r);
     if (r.类型 !== '档案' && r.类型 !== '补剂' && d) s.add(d);
   }
@@ -182,4 +206,4 @@ function hasRecords(dataDir) {
   return false;
 }
 
-module.exports = { loadData, withStatus, effective, currentOf, dayOf, mealsOn, productsOn, suggestionsOn, activeSuggestionsOn, dayConfirmation, supplementsOn, currentProfile, allDays, asOf, findById, hasRecords, compareTime };
+module.exports = { loadData, withStatus, isLive, effective, currentOf, dayOf, mealsOn, productsOn, suggestionsOn, activeSuggestionsOn, dayConfirmation, supplementsOn, currentProfile, allDays, asOf, findById, hasRecords, compareTime };

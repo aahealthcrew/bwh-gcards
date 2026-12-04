@@ -1,12 +1,14 @@
 'use strict';
-// 只读、计算、派生和校验命令：where / init / photo time / profile get / list / get / ledger / check-ul / week / month / view / validate。
+// 只读、计算、派生和校验命令：where / rules add / init / photo time / profile get / list / get / ledger / check-ul / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
+// rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
 // 分期（开发说明 v1.3 第 1、10.6 节）：ledgerCmd、checkUlCmd、weekCmd、monthCmd 是第二期命令（第二期，首期不调用），
 // 代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const util = require('util');
 const { DataError, DATA_VERSION, DATA_FILES, ensureDataDir, inspectDataDir, compareVersion, readJson } = require('./datadir');
 const { validateRecord } = require('./schema');
 const photos = require('./photos');
@@ -39,10 +41,10 @@ function readAll(dataDir) {
   return { inspect, all, raw: loaded.records, problems: loaded.problems, files: loaded.文件, 提示: tip };
 }
 
-// ---------- 用户级允许规则的检测（只读：不建文件、不改文件） ----------
+// ---------- 用户级允许规则：检测（只读）与追加（rules add） ----------
 // 背景（第 4、5 步实测）：SKILL.md 的 allowed-tools 只在调用技能的那一轮生效，不跨用户回合。
 // 多轮对话里，之后回合要运行 bw.js（Bash）和读卡片细则（Read），靠用户级 settings.json 的
-// permissions.allow 放行。这里只回答「配了没有、建议配什么」，写不写由用户决定。
+// permissions.allow 放行。where 只回答「配了没有、建议配什么」；rules add 在用户同意后把这两条规则追加进去。
 
 const HOME_POSIX = os.homedir().replace(/\\/g, '/');
 const IS_WIN = process.platform === 'win32';
@@ -123,15 +125,31 @@ function suggestedRules(skillDir) {
   return [`Bash(node "${dir}/scripts/bw.js" *)`, `Read(${shown}/**)`];
 }
 
+// 用户级设置文件的位置：CLAUDE_CONFIG_DIR/settings.json；没有这个环境变量时是 ~/.claude/settings.json（和 Claude Code 读的是同一个文件）
+function settingsFilePath() {
+  const configDir = process.env.CLAUDE_CONFIG_DIR
+    ? path.resolve(process.env.CLAUDE_CONFIG_DIR)
+    : path.join(os.homedir(), '.claude');
+  return path.join(configDir, 'settings.json');
+}
+
+// 两条建议规则各自有没有被 allow 里现成的规则放行（写法可以不同，作用相同就算）。返回 [运行 bw.js 的那条, 读细则的那条]。
+// where 的检测和 rules add 的「原本就有」都用这一个判断，两处口径一致。
+function coveredFlags(skillDir, allow) {
+  const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
+  const normDir = path.join(skillDir).replace(/\\/g, '/');
+  return [
+    allow.some((r) => bashRuleMatches(r, normScript)),
+    allow.some((r) => readRuleMatches(r, normDir))
+  ];
+}
+
 function inspectAllowRule(skillDir) {
   const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
   const normDir = path.join(skillDir).replace(/\\/g, '/');
   const suggested = suggestedRules(skillDir);
 
-  const configDir = process.env.CLAUDE_CONFIG_DIR
-    ? path.resolve(process.env.CLAUDE_CONFIG_DIR)
-    : path.join(os.homedir(), '.claude');
-  const settingsFile = path.join(configDir, 'settings.json');
+  const settingsFile = settingsFilePath();
   const base = { 设置文件: settingsFile, 建议规则: suggested, 已配规则: [], 提示: null };
   if (!fs.existsSync(settingsFile)) {
     return Object.assign(base, { 已配: false });
@@ -142,8 +160,7 @@ function inspectAllowRule(skillDir) {
   }
   const perms = parsed.json.permissions;
   const allow = perms && Array.isArray(perms.allow) ? perms.allow : [];
-  const hasBash = allow.some((r) => bashRuleMatches(r, normScript));
-  const hasRead = allow.some((r) => readRuleMatches(r, normDir));
+  const [hasBash, hasRead] = coveredFlags(skillDir, allow);
   return Object.assign(base, { 已配: hasBash && hasRead, 已配规则: allow.filter((r) => bashRuleMatches(r, normScript) || readRuleMatches(r, normDir)) });
 }
 
@@ -167,6 +184,295 @@ function whereCmd(ctx, opts) {
   if (perm.已配规则.length) out.已配规则 = perm.已配规则;
   if (perm.提示) out.设置读取提示 = perm.提示;
   return out;
+}
+
+// ---------- rules add：往用户级设置文件的 permissions.allow 追加两条建议规则 ----------
+// 负责人 2026-12-05 对第 5 步报告待确认第 4 条的答复：规则改由脚本写入，只追加两条规则、写前备份、不把设置文件的内容输出给模型。
+// 做法：
+//   1. 读出用户级设置文件，按严格 JSON 解析；解析不了（带注释、多余逗号等）或结构不对，一律拒绝，文件不动。
+//   2. 只在原文本里插入缺的那几条规则，别的一个字符不动（缩进、换行、键的顺序、别的内容都原样保留）。
+//   3. 写之前先把原文件原样复制成备份（settings.json.bak-时间）；落盘前核对「新文件 = 原内容 + 追加的规则」，核对不过就不写。
+//   4. 返回里只有设置文件的位置、追加了哪几条、原本就有哪几条、备份在哪；不返回文件里的任何别的内容。
+
+function settingsInvalid(file, why, text, err) {
+  const details = { 文件: file };
+  // JSON.parse 的报错信息里带着原文片段，不能原样往外发：只取出出错的位置，换算成行列
+  const posMatch = err ? /\bposition (\d+)/.exec(String(err.message)) : null;
+  if (posMatch && typeof text === 'string') {
+    const pos = Number(posMatch[1]);
+    const before = text.slice(0, pos);
+    details.行 = before.split('\n').length;
+    details.列 = pos - before.lastIndexOf('\n');
+  }
+  return new DataError('settings_invalid', '用户级设置文件' + why + '，没有改动。请手动把这两条规则加进它的 permissions.allow', details);
+}
+
+function backupStamp(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+// 走一遍严格 JSON 文本，记下每个容器（对象、数组）的位置。下标都是 JS 字符串下标。
+// 返回 { root, found }：found 是 Map，键是路径（各层的键用 \u0000 连接），值是 { kind, start, end, firstChildStart, lastChildEnd }。
+// 文本不是严格 JSON 时抛错（调用方已经用 JSON.parse 校验过，走到抛错说明这里看错了结构）。
+function locateJsonContainers(text) {
+  const found = new Map();
+  let i = 0;
+  const bad = () => { throw new Error('not strict JSON'); };
+  const ws = () => { while (i < text.length && ' \t\r\n'.includes(text[i])) i += 1; };
+  const str = () => {
+    i += 1;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '"') { i += 1; return; } // 返回时 i 已经越过收尾的引号
+      if (ch === '\\') { i += 2; continue; }
+      if (ch < ' ') bad();
+      i += 1;
+    }
+    bad();
+  };
+  function value(keyPath) {
+    ws();
+    const start = i;
+    const open = text[i];
+    if (open === '{' || open === '[') {
+      const close = open === '{' ? '}' : ']';
+      const node = { kind: open === '{' ? 'object' : 'array', start, end: -1, firstChildStart: null, lastChildEnd: null };
+      // 同名的键出现两次时后一个为准，和 JSON.parse 一致
+      found.set(keyPath.join('\u0000'), node);
+      i += 1;
+      ws();
+      if (text[i] === close) { i += 1; node.end = i; return node; }
+      for (;;) {
+        ws();
+        let childPath = keyPath.concat('[]'); // 数组元素不单独记
+        if (open === '{') {
+          if (text[i] !== '"') bad();
+          const keyStart = i;
+          str();
+          const key = JSON.parse(text.slice(keyStart, i));
+          ws();
+          if (text[i] !== ':') bad();
+          i += 1;
+          ws();
+          childPath = keyPath.concat(key);
+        }
+        const child = value(childPath);
+        if (node.firstChildStart === null) node.firstChildStart = child.start;
+        node.lastChildEnd = child.end;
+        ws();
+        if (text[i] === ',') { i += 1; continue; }
+        if (text[i] === close) { i += 1; break; }
+        bad();
+      }
+      node.end = i;
+      return node;
+    }
+    if (open === '"') { str(); return { kind: 'string', start, end: i }; }
+    const rest = text.slice(i);
+    if (/^(?:true|false|null)/.test(rest)) { i += rest.search(/[^a-z]/); return { kind: 'literal', start, end: i }; }
+    const num = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(rest);
+    if (!num) bad();
+    i += num[0].length;
+    return { kind: 'literal', start, end: i };
+  }
+  const root = value([]);
+  ws();
+  if (i !== text.length) bad();
+  return { root, found };
+}
+
+// 文件的排版：单行紧凑写法（整个文件没有换行）、用哪种换行、一层缩进多宽
+function detectFormat(text) {
+  const indents = [...text.matchAll(/\r?\n([ \t]+)\S/g)].map((m) => m[1]);
+  return { compact: !/\r?\n/.test(text), nl: text.includes('\r\n') ? '\r\n' : '\n', unit: indents.length ? indents.reduce((a, b) => (b.length < a.length ? b : a)) : '  ' };
+}
+
+// idx 所在那一行开头的空白
+function lineIndent(text, idx) {
+  const lineStart = text.lastIndexOf('\n', idx) + 1;
+  return /^[ \t]*/.exec(text.slice(lineStart))[0];
+}
+
+function onSameLine(text, a, b) {
+  return text.lastIndexOf('\n', a) === text.lastIndexOf('\n', b);
+}
+
+// 新加的那一段怎么写：多行文件按文件的缩进一层层缩进去，单行写法不留空白
+function renderFresh(value, indent, fmt) {
+  if (fmt.compact) return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return '[' + value.map((s) => fmt.nl + indent + fmt.unit + JSON.stringify(s)).join(',') + fmt.nl + indent + ']';
+  }
+  const entries = Object.entries(value);
+  if (!entries.length) return '{}';
+  return '{' + entries.map(([k, v]) => fmt.nl + indent + fmt.unit + JSON.stringify(k) + ': ' + renderFresh(v, indent + fmt.unit, fmt)).join(',') + fmt.nl + indent + '}';
+}
+
+// 往对象 node 里加一个成员 key: value。只在插入点加了字符，返回新的全文
+function insertMember(text, node, key, value, fmt) {
+  if (node.lastChildEnd !== null) {
+    const inline = fmt.compact || onSameLine(text, node.start, node.firstChildStart);
+    const at = node.lastChildEnd;
+    const member = JSON.stringify(key) + ': ' + (inline ? JSON.stringify(value) : renderFresh(value, lineIndent(text, node.firstChildStart), fmt));
+    return text.slice(0, at) + ',' + (inline ? (fmt.compact ? '' : ' ') : fmt.nl) + member + text.slice(at);
+  }
+  const at = node.start + 1;
+  if (fmt.compact) return text.slice(0, at) + JSON.stringify(key) + ': ' + JSON.stringify(value) + text.slice(at);
+  const closeIndent = lineIndent(text, node.start);
+  const inner = text.slice(node.start + 1, node.end - 1);
+  const closing = /\r?\n/.test(inner) ? '' : fmt.nl + closeIndent;
+  return text.slice(0, at) + fmt.nl + JSON.stringify(key) + ': ' + renderFresh(value, closeIndent + fmt.unit, fmt) + closing + text.slice(at);
+}
+
+// 往数组 node 的末尾追加 items（字符串）
+function appendToArray(text, node, items, fmt) {
+  const quoted = items.map((s) => JSON.stringify(s));
+  if (node.lastChildEnd !== null) {
+    const inline = fmt.compact || onSameLine(text, node.start, node.firstChildStart);
+    const at = node.lastChildEnd;
+    if (inline) return text.slice(0, at) + ',' + (fmt.compact ? '' : ' ') + quoted.join(fmt.compact ? ',' : ', ') + text.slice(at);
+    const ind = lineIndent(text, node.firstChildStart);
+    return text.slice(0, at) + ',' + quoted.map((s) => fmt.nl + ind + s).join(',') + text.slice(at);
+  }
+  const at = node.start + 1;
+  if (fmt.compact) return text.slice(0, at) + quoted.join(',') + text.slice(at);
+  const closeIndent = lineIndent(text, node.start);
+  const inner = text.slice(node.start + 1, node.end - 1);
+  const closing = /\r?\n/.test(inner) ? '' : fmt.nl + closeIndent;
+  return text.slice(0, at) + fmt.nl + quoted.map((s) => closeIndent + fmt.unit + s).join(',' + fmt.nl) + closing + text.slice(at);
+}
+
+function rulesAddCmd(ctx, opts) {
+  a.checkAllowed(opts, []);
+  const file = settingsFilePath();
+  // 设置文件是个链接时（比如指向别处的配置仓库），改的是链接指向的那个文件，不把链接换成普通文件
+  const lst = fs.lstatSync(file, { throwIfNoEntry: false });
+  const isLink = Boolean(lst && lst.isSymbolicLink());
+  const existed = fs.existsSync(file);
+  let target = file;
+  if (isLink) {
+    if (!existed) throw new DataError('settings_invalid', '用户级设置文件是个链接，但它指向的文件不存在，没有改动', { 文件: file });
+    target = fs.realpathSync.native(file);
+  }
+  const shown = isLink ? { 设置文件: file, 实际文件: target } : { 设置文件: file };
+  const rules = suggestedRules(ctx.skillDir);
+  let original = null;
+  let text = '';
+  let bom = false;
+  if (existed) {
+    if (!fs.statSync(target).isFile()) throw new DataError('settings_invalid', '用户级设置文件的位置不是一个文件，没有改动', { 文件: file });
+    original = fs.readFileSync(target);
+    try {
+      // ignoreBOM: true 让开头的 BOM 留在字符串里，由下面自己认出来（默认写法会悄悄把它去掉，写回时就丢了）
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original);
+    } catch (e) {
+      throw settingsInvalid(file, '不是 UTF-8 编码', null, null);
+    }
+    bom = text.charCodeAt(0) === 0xfeff;
+    if (bom) text = text.slice(1);
+  }
+
+  let obj = {};
+  if (text.trim() !== '') {
+    try {
+      obj = JSON.parse(text);
+    } catch (e) {
+      throw settingsInvalid(file, '不是合法的 JSON（可能带有注释或多余的逗号）', text, e);
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw settingsInvalid(file, '最外层不是一个对象', null, null);
+  const perms = obj.permissions;
+  const allow = perms ? perms.allow : undefined;
+  if (perms !== undefined && (perms === null || typeof perms !== 'object' || Array.isArray(perms))) throw settingsInvalid(file, '里的 permissions 不是对象', null, null);
+  if (allow !== undefined && (allow === null || !Array.isArray(allow))) throw settingsInvalid(file, '里的 permissions.allow 不是数组', null, null);
+
+  const covered = coveredFlags(ctx.skillDir, Array.isArray(allow) ? allow.filter((r) => typeof r === 'string') : []);
+  const missing = rules.filter((_, i) => !covered[i]);
+  const had = rules.filter((_, i) => covered[i]);
+  if (!missing.length) {
+    return Object.assign(shown, {
+      追加: [], 已有: had, 备份文件: null, 设置文件改动: false,
+      允许规则已配: inspectAllowRule(ctx.skillDir).已配,
+      提示: '这两条规则原本就在，设置文件没有改动'
+    });
+  }
+
+  let newText;
+  if (text.trim() === '') {
+    // 文件不存在，或者是空文件：写一个只有这两条规则的设置
+    newText = JSON.stringify({ permissions: { allow: missing } }, null, 2) + '\n';
+  } else {
+    let located;
+    try {
+      located = locateJsonContainers(text);
+    } catch (e) {
+      throw new DataError('settings_merge_failed', '没看懂用户级设置文件的结构，没有写入（原文件没有改动）', { 文件: file });
+    }
+    const fmt = detectFormat(text);
+    if (perms === undefined) newText = insertMember(text, located.root, 'permissions', { allow: missing }, fmt);
+    else if (allow === undefined) newText = insertMember(text, located.found.get('permissions'), 'allow', missing, fmt);
+    else newText = appendToArray(text, located.found.get('permissions\u0000allow'), missing, fmt);
+
+    // 核对两件事：① 新文件只比原文件多出插入的那一段（原来的每个字符都还在，顺序不变）；② 新文件的内容 = 原内容 + 追加的规则
+    let prefix = 0;
+    while (prefix < text.length && text[prefix] === newText[prefix]) prefix += 1;
+    let suffix = 0;
+    while (suffix < text.length - prefix && text[text.length - 1 - suffix] === newText[newText.length - 1 - suffix]) suffix += 1;
+    const expected = JSON.parse(text);
+    if (expected.permissions === undefined) expected.permissions = {};
+    if (expected.permissions.allow === undefined) expected.permissions.allow = [];
+    expected.permissions.allow = expected.permissions.allow.concat(missing);
+    let parsedNew = null;
+    try {
+      parsedNew = JSON.parse(newText);
+    } catch (e) {
+      parsedNew = null;
+    }
+    if (prefix + suffix !== text.length || parsedNew === null || !util.isDeepStrictEqual(parsedNew, expected)) {
+      throw new DataError('settings_merge_failed', '核对没通过：追加后的文件和预期不一致，没有写入（原文件没有改动）', { 文件: file });
+    }
+  }
+
+  const dir = path.dirname(target);
+  let backup = null;
+  let tmp = null;
+  try {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (existed) {
+      const stamp = backupStamp(new Date());
+      let candidate = `${target}.bak-${stamp}`;
+      for (let n = 2; fs.existsSync(candidate); n += 1) candidate = `${target}.bak-${stamp}-${n}`;
+      fs.writeFileSync(candidate, original, { flag: 'wx' });
+      if (!fs.readFileSync(candidate).equals(original)) throw new Error('backup mismatch');
+      backup = candidate;
+    }
+    tmp = path.join(dir, `${path.basename(target)}.bwh-tmp-${process.pid}`);
+    const body = [Buffer.from(newText, 'utf8')];
+    if (bom) body.unshift(Buffer.from([0xef, 0xbb, 0xbf])); // 原文件带 BOM 时照旧带上
+    const bytes = Buffer.concat(body);
+    fs.writeFileSync(tmp, bytes);
+    // 写完读回来核对：临时文件的内容就是准备写入的内容（写不全就不往下走）
+    if (!fs.readFileSync(tmp).equals(bytes)) throw new Error('E_SHORT_WRITE');
+    // 落盘前再核对一次：原文件在这期间没有被别的程序改过（是链接时，链接也还指着同一个文件）
+    if (existed ? !fs.readFileSync(target).equals(original) : fs.existsSync(file)) {
+      throw new DataError('settings_changed', '用户级设置文件在写入前被别的程序改过了，这次没有写入。请重新运行', { 文件: file, 备份文件: backup });
+    }
+    if (isLink && fs.realpathSync.native(file) !== target) {
+      throw new DataError('settings_changed', '用户级设置文件这个链接在写入前指向别处了，这次没有写入。请重新运行', { 文件: file, 备份文件: backup });
+    }
+    fs.renameSync(tmp, target);
+    tmp = null;
+  } catch (e) {
+    if (tmp) { try { fs.unlinkSync(tmp); } catch (e2) { /* 临时文件已经不在了 */ } }
+    if (e instanceof DataError) throw e;
+    throw new DataError('settings_write_failed', '用户级设置文件没有写进去' + (e && e.code ? '（' + e.code + '）' : '') + '，原文件没有改动', { 文件: file, 备份文件: backup });
+  }
+  return Object.assign(shown, {
+    追加: missing, 已有: had, 备份文件: backup,
+    设置文件改动: true, 新建了设置文件: !existed,
+    允许规则已配: inspectAllowRule(ctx.skillDir).已配
+  });
 }
 
 function initCmd(ctx, opts) {
@@ -208,7 +514,8 @@ function listCmd(ctx, opts) {
   const includeCorrected = a.flagBool(opts, '含已更正', false);
   const state = readAll(ctx.dataDir);
   let rows = state.all;
-  if (!includeCorrected) rows = rows.filter((r) => r.当前状态 !== '已更正');
+  // 平时只列还起作用的记录：已被更正的、已被撤销的都不列；要查历史时加 --含已更正，两种都列出来，看「当前状态」区分
+  if (!includeCorrected) rows = rows.filter((r) => q.isLive(r));
   if (type) rows = rows.filter((r) => r.类型 === type);
   if (date) {
     rows = rows.filter((r) => (r.类型 === '建议' ? r.归属日期 === date : q.dayOf(r) === date));
@@ -320,9 +627,10 @@ function validateCmd(ctx, opts) {
     problems.push({ 文件: 'VERSION', 问题: inspect.问题, 数据版本: inspect.version, 插件支持版本: DATA_VERSION });
   }
 
-  // 允许放在每个文件里的记录类型
+  // 允许放在每个文件里的记录类型。撤销记录没有固定的文件（和被撤销的记录放在一起），放到哪儿在下面跨记录检查里核对
   const allowedInFile = {};
   for (const [type, spec] of Object.entries(ctx.schema.记录)) {
+    if (!spec.文件) continue;
     if (!allowedInFile[spec.文件]) allowedInFile[spec.文件] = [];
     allowedInFile[spec.文件].push(type);
   }
@@ -332,6 +640,7 @@ function validateCmd(ctx, opts) {
 
   const byId = new Map();
   const correctedBy = new Map();
+  const undoneBy = new Map();
   const resolvedRoot = path.resolve(ctx.dataDir);
 
   for (const f of DATA_FILES) {
@@ -346,7 +655,7 @@ function validateCmd(ctx, opts) {
         problems.push(Object.assign({}, loc, { 问题: '不认识的记录类型：' + String(rec.类型) }));
         return;
       }
-      if (!(allowedInFile[f] || []).includes(rec.类型)) {
+      if (!(allowedInFile[f] || []).includes(rec.类型) && rec.类型 !== '撤销') {
         problems.push(Object.assign({}, loc, { 问题: `类型为「${rec.类型}」的记录不应当放在 ${f} 里` }));
       }
       const errs = validateRecord(ctx.schema, rec.类型, rec);
@@ -425,6 +734,28 @@ function validateCmd(ctx, opts) {
     }
   }
 
+  // 撤销记录的引用检查（放在上面一轮之后：要知道被撤销的那条有没有被更正过）
+  for (const { file, rec } of byId.values()) {
+    const loc = { 文件: file, id: rec.id };
+    if (typeof rec.更正自 === 'string' && rec.类型 === '撤销') {
+      problems.push(Object.assign({}, loc, { 字段: '更正自', 问题: '撤销记录不能被更正' }));
+    }
+    if (rec.类型 !== '撤销') continue;
+    const t = typeof rec.撤销的记录 === 'string' ? byId.get(rec.撤销的记录) : null;
+    if (!t) {
+      problems.push(Object.assign({}, loc, { 字段: '撤销的记录', 问题: '找不到被撤销的记录：' + String(rec.撤销的记录) }));
+      continue;
+    }
+    if (t.file !== file) problems.push(Object.assign({}, loc, { 字段: '撤销的记录', 问题: `撤销记录和它撤销的「${t.rec.类型}」记录不在同一个文件里` }));
+    if (t.rec.类型 === '撤销') problems.push(Object.assign({}, loc, { 字段: '撤销的记录', 问题: '不能用「撤销」去撤销「撤销」' }));
+    if (correctedBy.has(t.rec.id)) problems.push(Object.assign({}, loc, { 字段: '撤销的记录', 问题: `记录 ${t.rec.id} 已经被更正过了，不能再撤销` }));
+    if (undoneBy.has(t.rec.id)) {
+      problems.push(Object.assign({}, loc, { 字段: '撤销的记录', 问题: `同一条记录 ${t.rec.id} 被撤销了两次（还有 ${undoneBy.get(t.rec.id)}）` }));
+    } else {
+      undoneBy.set(t.rec.id, rec.id);
+    }
+  }
+
   const allWithStatus = q.withStatus(loaded.records);
   const correctedIds = allWithStatus.filter((r) => r && r.当前状态 === '已更正').map((r) => ({
     id: r.id,
@@ -432,15 +763,23 @@ function validateCmd(ctx, opts) {
     当前状态: '已更正',
     被更正为: correctedBy.get(r.id) || null
   }));
+  const undoneIds = allWithStatus.filter((r) => r && r.当前状态 === '已撤销').map((r) => ({
+    id: r.id,
+    类型: r.类型,
+    当前状态: '已撤销',
+    撤销记录: undoneBy.get(r.id) || null
+  }));
 
   const summary = {
     通过: problems.length === 0,
     数据目录: ctx.dataDir,
     数据版本: inspect.version,
     记录总数: total,
-    有效记录数: total - correctedIds.length,
+    有效记录数: total - correctedIds.length - undoneIds.length,
     已更正条数: correctedIds.length,
     已更正记录: correctedIds,
+    已撤销条数: undoneIds.length,
+    已撤销记录: undoneIds,
     各文件条数: counts,
     问题数: problems.length,
     问题: problems
@@ -451,4 +790,4 @@ function validateCmd(ctx, opts) {
   return summary;
 }
 
-module.exports = { whereCmd, initCmd, photoTimeCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, weekCmd, monthCmd, viewCmd, validateCmd };
+module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, weekCmd, monthCmd, viewCmd, validateCmd };

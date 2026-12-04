@@ -672,6 +672,453 @@ test('产品卡：连拍 2 张深蓝 + 1 张浅蓝记 3 份；拍错产品和时
   assert.strictEqual(val.已更正条数, 1);
 });
 
+// 产品卡流程（第 5 步续）：多拍了一张走撤销。负责人 2026-12-05 对第 5 步报告待确认第 6 条的答复：
+// 追加一条撤销记录，旧记录不动，读取时不计入。
+test('产品卡：多拍了一张走撤销——追加一条撤销记录，旧行不动，读取和统计都不再算这一份', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-05T08:00:00+08:00' });
+  const deepImg = path.join(root, '深蓝卡.jpg');
+  const lightImg = path.join(root, '浅蓝卡.jpg');
+  fs.writeFileSync(deepImg, makeJpeg('2026:12:05 09:10:00', 'deep-card'));
+  fs.writeFileSync(lightImg, makeJpeg('2026:12:05 14:30:00', 'light-card'));
+  const d1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepImg], { BWH_NOW: '2026-12-05T09:11:00+08:00' });
+  const d2 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepImg], { BWH_NOW: '2026-12-05T09:12:00+08:00' });
+  const l1 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightImg], { BWH_NOW: '2026-12-05T14:31:00+08:00' });
+
+  // 多拍了一张：撤销第 2 份深蓝。只在同一个文件后面追加一行，前面的行一个字不动
+  const file = path.join(dir, 'data', '产品服用.jsonl');
+  const beforeRaw = fs.readFileSync(file, 'utf8');
+  const undone = ok(['correct', '--data-dir', dir, '--id', d2.记录.id, '--撤销', 'true'], { BWH_NOW: '2026-12-05T14:40:00+08:00' });
+  const afterRaw = fs.readFileSync(file, 'utf8');
+  assert.strictEqual(afterRaw.startsWith(beforeRaw), true, '撤销时旧行不得改动');
+  const lines = afterRaw.split('\n').filter(Boolean);
+  assert.strictEqual(lines.length, 4, '撤销是在同一个文件里追加一行');
+  const undoLine = JSON.parse(lines[3]);
+  assert.deepStrictEqual(undoLine, undone.撤销记录);
+  assert.strictEqual(undoLine.类型, '撤销');
+  assert.ok(undoLine.id.startsWith('UNDO-'), undoLine.id);
+  assert.strictEqual(undoLine.撤销的记录, d2.记录.id);
+  assert.strictEqual(undoLine.时间来源, null);
+  assert.strictEqual(undoLine.更正自, null);
+  assert.deepStrictEqual(undoLine.照片, []);
+  // 数据文件还是原来那五个，没有为撤销另开文件
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'data')).sort(), ['产品服用.jsonl', '建议.jsonl', '补剂.jsonl', '饮食.jsonl', '档案.jsonl'].sort());
+  assert.strictEqual(undone.撤销了, d2.记录.id);
+  assert.strictEqual(undone.撤销的类型, '产品服用');
+  assert.ok(undone.提示 && undone.提示.includes('没有删除'));
+
+  // 平时列出的只有还起作用的 2 份；查历史时带上已撤销的那条
+  let rows = ok(['list', '--data-dir', dir, '--类型', '产品服用']).记录;
+  assert.deepStrictEqual(rows.map((r) => r.id), [d1.记录.id, l1.记录.id]);
+  rows = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--含已更正']).记录;
+  assert.deepStrictEqual(rows.map((r) => r.当前状态), ['有效', '已撤销', '有效']);
+  const got = ok(['get', '--data-dir', dir, '--id', d2.记录.id]);
+  assert.strictEqual(got.记录.当前状态, '已撤销');
+  assert.strictEqual(got.记录.撤销记录, undone.撤销记录.id);
+  assert.strictEqual(got.最新有效编号, undefined, '撤销没有「后继」');
+
+  // 同一条不能再撤销，也不能再更正；撤销记录自己不能撤销、不能更正
+  fail(['correct', '--data-dir', dir, '--id', d2.记录.id, '--撤销', 'true'], 'already_undone');
+  fail(['correct', '--data-dir', dir, '--id', d2.记录.id, '--产品', '浅蓝'], 'already_undone');
+  fail(['correct', '--data-dir', dir, '--id', undone.撤销记录.id, '--撤销', 'true'], 'undo_unsupported');
+  fail(['correct', '--data-dir', dir, '--id', undone.撤销记录.id], 'invalid_arg');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), afterRaw, '上面几次被拒绝的调用不得改动文件');
+
+  // 统计不再算这一份：当日账本、周报
+  assert.deepStrictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-05']).产品.已服用, { 深蓝: 1, 浅蓝: 1 });
+  assert.deepStrictEqual(ok(['week', '--data-dir', dir, '--日期', '2026-12-05']).实际服用份数, { 深蓝: 1, 浅蓝: 1 });
+
+  // validate 和查看页都标出已撤销的那条，不计入有效记录
+  const val = ok(['validate', '--data-dir', dir]);
+  assert.strictEqual(val.通过, true);
+  assert.strictEqual(val.记录总数, 5);
+  assert.strictEqual(val.已更正条数, 0);
+  assert.strictEqual(val.已撤销条数, 1);
+  assert.strictEqual(val.有效记录数, 4);
+  assert.deepStrictEqual(val.已撤销记录.map((x) => [x.id, x.类型, x.当前状态, x.撤销记录]), [[d2.记录.id, '产品服用', '已撤销', undone.撤销记录.id]]);
+  ok(['view', '--data-dir', dir]);
+  const page = viewData(dir).data;
+  assert.deepStrictEqual(page.产品服用['2026-12-05'].map((x) => x.id), [d1.记录.id, l1.记录.id]);
+  assert.deepStrictEqual(page.已更正['2026-12-05'], []);
+  assert.deepStrictEqual(page.已撤销['2026-12-05'].map((x) => [x.id, x.当前状态, x.撤销记录]), [[d2.记录.id, '已撤销', undone.撤销记录.id]]);
+  assert.ok(fs.existsSync(path.join(dir, ...d2.记录.照片[0].split('/'))), '被撤销那份的照片还在');
+
+  // 撤销错了：没有「恢复」，重新拍卡再记一份就行
+  const d3 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepImg], { BWH_NOW: '2026-12-05T14:50:00+08:00' });
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用']).记录.map((r) => r.id), [d1.记录.id, l1.记录.id, d3.记录.id]);
+  const val2 = ok(['validate', '--data-dir', dir]);
+  assert.strictEqual(val2.记录总数, 6);
+  assert.strictEqual(val2.有效记录数, 5);
+  assert.strictEqual(val2.已撤销条数, 1);
+});
+
+test('撤销的保护：数据目录不存在、找不到、已更正的旧记录、别的类型、参数不对；撤销更正后的那条；只剩已撤销记录的日子', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  // 数据目录还不存在：报找不到，不顺手建目录
+  fail(['correct', '--data-dir', dir, '--id', 'PRODUCT-20261205-090000-0000', '--撤销', 'true'], 'record_not_found');
+  assert.strictEqual(fs.existsSync(dir), false, '撤销不得顺手建数据目录');
+
+  ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-05T08:00:00+08:00' });
+  const m1 = ok(mealArgs(dir, '午餐', '午餐', [1, 1, 1, 1, 1], ['--发生时间', '2026-12-05T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-05T12:05:00+08:00' });
+  const p1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', '2026-12-05T09:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-05T09:05:00+08:00' });
+  const p2 = ok(['correct', '--data-dir', dir, '--id', p1.记录.id, '--产品', '浅蓝'], { BWH_NOW: '2026-12-05T10:00:00+08:00' });
+
+  // 找不到
+  fail(['correct', '--data-dir', dir, '--id', 'PRODUCT-20261205-090000-0000', '--撤销', 'true'], 'record_not_found');
+  // 已经更正过的旧记录：不能撤销，提示去撤销最新的那条
+  const e1 = fail(['correct', '--data-dir', dir, '--id', p1.记录.id, '--撤销', 'true'], 'already_corrected');
+  assert.strictEqual(e1.详情.新编号, p2.记录.id);
+  // 别的类型（餐食）不能撤销
+  const e2 = fail(['correct', '--data-dir', dir, '--id', m1.记录.id, '--撤销', 'true'], 'undo_unsupported');
+  assert.strictEqual(e2.详情.类型, '饮食');
+  // 参数：--撤销 只能是 true；不能和要改的字段一起传；不能不带 --id
+  fail(['correct', '--data-dir', dir, '--id', p2.记录.id, '--撤销', 'false'], 'invalid_arg');
+  fail(['correct', '--data-dir', dir, '--id', p2.记录.id, '--撤销', 'maybe'], 'invalid_arg');
+  fail(['correct', '--data-dir', dir, '--id', p2.记录.id, '--撤销', 'true', '--产品', '深蓝'], 'unknown_option');
+  fail(['correct', '--data-dir', dir, '--撤销', 'true'], 'missing_arg');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'data', '产品服用.jsonl'), 'utf8').split('\n').filter(Boolean).length, 2, '被拒绝的调用不得留下记录');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'data', '饮食.jsonl'), 'utf8').split('\n').filter(Boolean).length, 1);
+
+  // 撤销更正后的那条：整条链都不再算
+  const u = ok(['correct', '--data-dir', dir, '--id', p2.记录.id, '--撤销', 'true'], { BWH_NOW: '2026-12-05T11:00:00+08:00' });
+  assert.strictEqual(u.撤销了, p2.记录.id);
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用', '--含已更正']).记录.map((r) => r.当前状态), ['已更正', '已撤销']);
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用']).记录, []);
+  assert.deepStrictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-05']).产品.已服用, { 深蓝: 0, 浅蓝: 0 });
+  assert.deepStrictEqual(ok(['week', '--data-dir', dir, '--日期', '2026-12-05']).实际服用份数, { 深蓝: 0, 浅蓝: 0 });
+  const val = ok(['validate', '--data-dir', dir]);
+  assert.strictEqual(val.记录总数, 5); // 档案 1 + 餐食 1 + 产品服用 2 + 撤销 1
+  assert.strictEqual(val.已更正条数, 1);
+  assert.strictEqual(val.已撤销条数, 1);
+  // 撤销记录自己是一条正常起作用的记录（和建议状态变更一样），所以有效的是：档案、餐食、撤销记录
+  assert.strictEqual(val.有效记录数, 3);
+
+  // 撤销记录自己也是一条正常起作用的记录：不带类型列有效记录时会列出来；产品服用列表里没有它
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--含已更正']).记录.map((r) => r.类型), ['档案', '饮食', '产品服用', '产品服用', '撤销']);
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir]).记录.map((r) => r.类型), ['档案', '饮食', '撤销']);
+  const undoRow = ok(['list', '--data-dir', dir]).记录[2];
+  assert.strictEqual(undoRow.撤销的记录, p2.记录.id);
+  assert.strictEqual(undoRow.当前状态, '有效');
+
+  // 一个日子只剩已撤销（或已更正）的记录：查看页上照样列出这一天，放进「已撤销」里只作历史，产品那栏是空的
+  const p3 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', '2026-12-04T09:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-05T11:05:00+08:00' });
+  const u3 = ok(['correct', '--data-dir', dir, '--id', p3.记录.id, '--撤销', 'true'], { BWH_NOW: '2026-12-05T11:10:00+08:00' });
+  ok(['view', '--data-dir', dir]);
+  const page = viewData(dir).data;
+  assert.deepStrictEqual(page.日期列表, ['2026-12-04', '2026-12-05']);
+  assert.deepStrictEqual(page.产品服用['2026-12-04'], []);
+  assert.deepStrictEqual(page.已撤销['2026-12-04'].map((x) => [x.id, x.当前状态, x.被更正为, x.撤销记录]), [[p3.记录.id, '已撤销', null, u3.撤销记录.id]]);
+  assert.deepStrictEqual(page.已更正['2026-12-05'].map((x) => [x.id, x.当前状态, x.被更正为]), [[p1.记录.id, '已更正', p2.记录.id]]);
+  assert.deepStrictEqual(page.已撤销['2026-12-05'].map((x) => x.id), [p2.记录.id]);
+  assert.deepStrictEqual(page.账本['2026-12-05'].产品.已服用, { 深蓝: 0, 浅蓝: 0 });
+  ok(['validate', '--data-dir', dir]);
+});
+
+// 撤销记录的错只有手改数据才会出现（脚本自己写不出这些），validate 要认得
+test('⑦ validate 认得出撤销记录的错：找不到被撤销的记录、放错文件、撤销两次、撤销「撤销」、撤销已更正的记录', (root) => {
+  const mk = (name, correct) => {
+    const d = path.join(root, name);
+    const p = ok(['product', 'add', '--data-dir', d, '--产品', '深蓝', '--发生时间', '2026-12-03T09:00:00+08:00', '--时间来源', '用户说明']);
+    const id = correct ? ok(['correct', '--data-dir', d, '--id', p.记录.id, '--产品', '浅蓝']).记录.id : p.记录.id;
+    return { d, p, id };
+  };
+  const undoLine = (target, tail) => JSON.stringify({
+    id: 'UNDO-20261203-100000-' + tail, 类型: '撤销', 发生时间: '2026-12-03T10:00:00+08:00', 记录时间: '2026-12-03T10:00:00+08:00',
+    时间来源: null, 状态: '有效', 更正自: null, 照片: [], 子项目: 'BLUEWEIGHT', schema: '1.0', 撤销的记录: target
+  }) + '\n';
+  const append = (d, f, line) => fs.appendFileSync(path.join(d, 'data', f), line, 'utf8');
+  const problem = (d, text) => fail(['validate', '--data-dir', d], 'data_invalid').详情.问题.some((p) => p.问题.includes(text));
+
+  let c = mk('找不到');
+  append(c.d, '产品服用.jsonl', undoLine('PRODUCT-20261203-000000-0000', 'aaaa'));
+  assert.ok(problem(c.d, '找不到被撤销的记录'));
+
+  c = mk('两次');
+  append(c.d, '产品服用.jsonl', undoLine(c.id, 'aaaa') + undoLine(c.id, 'bbbb'));
+  assert.ok(problem(c.d, '被撤销了两次'));
+
+  c = mk('错文件');
+  append(c.d, '档案.jsonl', undoLine(c.id, 'aaaa'));
+  assert.ok(problem(c.d, '不在同一个文件里'));
+
+  c = mk('撤撤销');
+  append(c.d, '产品服用.jsonl', undoLine(c.id, 'aaaa') + undoLine('UNDO-20261203-100000-aaaa', 'bbbb'));
+  assert.ok(problem(c.d, '不能用「撤销」去撤销「撤销」'));
+
+  c = mk('已更正', true);
+  append(c.d, '产品服用.jsonl', undoLine(c.p.记录.id, 'aaaa'));
+  assert.ok(problem(c.d, '已经被更正过了，不能再撤销'));
+});
+
+// 负责人 2026-12-05 对第 5 步报告待确认第 4 条的答复：允许规则改由脚本写入（bw rules add）——
+// 只追加两条规则、写前备份、不把设置文件的内容输出给模型。
+// 本用例全程用隔离的 CLAUDE_CONFIG_DIR（临时目录）里的假设置文件，不读、不碰真实的用户级设置文件。
+test('rules add：只追加两条规则、写前备份、不输出设置文件的内容；文件不是严格 JSON 或结构不对时拒绝', (root) => {
+  const crypto = require('crypto');
+  const util = require('util');
+  const SENTINEL_KEY = 'FAKE_TOKEN_FOR_TEST';
+  const SENTINEL_VAL = 'fake-value-7f3a9c-not-a-secret';
+  // 一份假设置，里面的内容和真话无关：有和规则无关的键，用来核对「别的一个字符不动」和「不输出内容」
+  const J = JSON.stringify;
+  const base = (allow) => ({
+    model: 'fake-model',
+    env: { [SENTINEL_KEY]: SENTINEL_VAL },
+    permissions: { allow, deny: ['Bash(rm *)'], ask: [] },
+    feedbackSurveyState: { lastShown: 1 }
+  });
+  const noData = path.join(root, '没有的数据目录');
+  let cfg = path.join(root, '隔离配置');
+  fs.mkdirSync(cfg);
+  const file = path.join(cfg, 'settings.json');
+  const env = () => ({ CLAUDE_CONFIG_DIR: cfg });
+  const run = () => ok(['rules', 'add'], env());
+  const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+  const reset = (text) => {
+    fs.rmSync(cfg, { recursive: true, force: true });
+    fs.mkdirSync(cfg);
+    if (text !== undefined) fs.writeFileSync(file, text, 'utf8');
+  };
+  const leakFree = (out) => {
+    const s = JSON.stringify(out);
+    for (const piece of [SENTINEL_KEY, SENTINEL_VAL, 'fake-model', 'Bash(rm *)', 'feedbackSurveyState', 'lastShown']) {
+      assert.strictEqual(s.includes(piece), false, '输出里不得带出设置文件的内容：' + piece);
+    }
+  };
+
+  const w0 = ok(['where', '--data-dir', noData], env());
+  assert.strictEqual(w0.允许规则已配, false);
+  assert.strictEqual(w0.用户级设置, file);
+  const [bashRule, readRule] = w0.建议允许规则;
+  assert.strictEqual(fs.existsSync(file), false);
+
+  // 1. 设置文件不存在：新建一个只有这两条规则的；没有东西可备份
+  let res = run();
+  assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+  assert.deepStrictEqual(res.已有, []);
+  assert.strictEqual(res.备份文件, null);
+  assert.strictEqual(res.新建了设置文件, true);
+  assert.strictEqual(res.设置文件改动, true);
+  assert.strictEqual(res.允许规则已配, true);
+  assert.strictEqual(res.设置文件, file);
+  leakFree(res);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), J({ permissions: { allow: [bashRule, readRule] } }, null, 2) + '\n');
+  assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
+  const wYes = ok(['where', '--data-dir', noData], env());
+  assert.strictEqual(wYes.允许规则已配, true);
+  assert.deepStrictEqual(wYes.已配规则, [bashRule, readRule]);
+
+  // 2. 再运行一次：两条都在了，什么都不写，也不产生备份
+  const sha1 = sha(file);
+  const mtime1 = fs.statSync(file).mtimeMs;
+  res = run();
+  assert.deepStrictEqual(res.追加, []);
+  assert.deepStrictEqual(res.已有, [bashRule, readRule]);
+  assert.strictEqual(res.设置文件改动, false);
+  assert.strictEqual(res.备份文件, null);
+  assert.strictEqual(res.新建了设置文件, undefined);
+  assert.ok(res.提示);
+  leakFree(res);
+  assert.strictEqual(sha(file), sha1, '两条都在时不改文件');
+  assert.strictEqual(fs.statSync(file).mtimeMs, mtime1, '两条都在时不改文件（修改时间也不变）');
+  assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
+
+  // 3. 已有的设置文件：各种排版都只在原位置插入缺的规则，别的一个字符不动；备份和原文件逐字节相同
+  const skillPosix = SKILL_DIR.replace(/\\/g, '/');
+  // addLines：多行文件里多出的行数（写成一行的空数组 [] 展开成三行：左括号、两条规则、右括号）
+  const cases = [
+    { name: '两格缩进', text: J(base(['Bash(git status *)']), null, 2) + '\n', addLines: 2 },
+    { name: '四格缩进、末尾没有换行', text: J(base([]), null, 4), addLines: 3 },
+    { name: 'Tab 缩进', text: J(base(['Bash(git status *)', 'Read(~/Documents/**)']), null, '\t') + '\n', addLines: 2 },
+    { name: 'CRLF 换行', text: J(base([]), null, 2).replace(/\n/g, '\r\n') + '\r\n', addLines: 3 },
+    { name: 'allow 是空数组', text: '{\n  "model": "fake-model",\n  "permissions": {\n    "allow": []\n  }\n}\n', addLines: 3 },
+    { name: '只缺读细则那一条（运行规则写的是反斜杠）', text: J({ permissions: { allow: [bashRule.replace(/\//g, '\\')] } }, null, 2) + '\n', addLines: 1, append: [readRule] },
+    { name: '只缺运行那一条（读规则写的是完整路径）', text: J({ permissions: { allow: [`Read(${skillPosix}/**)`] } }, null, 2) + '\n', addLines: 1, append: [bashRule] },
+    { name: '读规则覆盖更大的目录', text: J({ permissions: { allow: [bashRule, 'Read(~/Desktop/bwh-gcards/**)'] } }, null, 2) + '\n', append: [] },
+    { name: '单行紧凑', text: J(base([])), compact: true },
+    { name: '单行紧凑、只缺一条', text: J(base([bashRule])), compact: true, append: [readRule] },
+    { name: '没有 permissions', text: J({ model: 'fake-model', env: { [SENTINEL_KEY]: SENTINEL_VAL } }, null, 2) + '\n', multi: true },
+    { name: 'permissions 是空对象、写在同一行', text: '{\n  "model": "fake-model",\n  "permissions": {}\n}\n', multi: true },
+    { name: '没有 allow', text: '{\n  "model": "fake-model",\n  "permissions": {\n    "deny": [\n      "Bash(rm *)"\n    ]\n  }\n}\n', multi: true },
+    { name: '最外层是空对象', text: '{}\n', multi: true },
+    { name: '最外层是空的多行对象', text: '{\n}\n', multi: true },
+    { name: '带 BOM', text: '﻿' + J(base(['Bash(git status *)']), null, 2) + '\n', addLines: 2 },
+    { name: '最外层是空对象、Tab 缩进、CRLF', text: '{\r\n}\r\n', multi: true },
+    // 内容刁钻的文件：字符串里有括号、引号、转义；各种写法的数字；嵌套的空容器；allow 里混着不是字符串的项
+    {
+      name: '内容刁钻', multi: true, append: [bashRule],
+      text: J({
+        model: 'x{[]}:",\\\'',
+        env: { A: 'quote" and back\\slash {[]} :,', B: '\u0001\t\n\r', C: '中文 😀 é', D: 'C:\\Users\\someone\\戴尔 的电脑' },
+        n: [0, -0, -0.5, 1e-7, 12345678901234567890, 1.5e300],
+        t: [true, false, null],
+        nested: { a: { b: { c: [[], [[]], [{}], ['', '']] } } },
+        permissions: { allow: ['Read(~/Desktop/**)', 42, null, { a: 1 }, [1]], additionalDirectories: {}, defaultMode: 'default', deny: ['Bash(rm -rf *)'] }
+      }, null, 2) + '\n'
+    },
+    { name: '同名键出现两次（后一个为准）', compact: true, append: [bashRule], text: '{"permissions":{"allow":[]},"x":1,"permissions":{"allow":["Read(~/Desktop/**)"]}}\n' }
+  ];
+  for (const c of cases) {
+    reset(c.text);
+    const before = fs.readFileSync(file);
+    res = run();
+    const after = fs.readFileSync(file, 'utf8');
+    const want = c.append || [bashRule, readRule];
+    assert.deepStrictEqual(res.追加, want, c.name);
+    assert.deepStrictEqual(res.已有, [bashRule, readRule].filter((r) => !want.includes(r)), c.name);
+    assert.strictEqual(res.允许规则已配, true, c.name);
+    leakFree(res);
+    const names = fs.readdirSync(cfg).sort();
+    if (!want.length) {
+      // 两条都等价地存在：不写、不备份
+      assert.strictEqual(res.设置文件改动, false, c.name);
+      assert.strictEqual(after, c.text, c.name);
+      assert.deepStrictEqual(names, ['settings.json'], c.name);
+      continue;
+    }
+    assert.strictEqual(res.设置文件改动, true, c.name);
+    assert.strictEqual(res.新建了设置文件, false, c.name);
+    // 内容 = 原内容 + 追加的规则
+    const expected = JSON.parse(c.text.replace(/^﻿/, ''));
+    if (expected.permissions === undefined) expected.permissions = {};
+    if (expected.permissions.allow === undefined) expected.permissions.allow = [];
+    expected.permissions.allow = expected.permissions.allow.concat(want);
+    assert.ok(util.isDeepStrictEqual(JSON.parse(after.replace(/^﻿/, '')), expected), c.name + '：内容应当是原内容加上追加的规则');
+    // 只多出插入的那一段：去掉它以后和原文件逐字符相同
+    let pre = 0;
+    while (pre < c.text.length && c.text[pre] === after[pre]) pre += 1;
+    let suf = 0;
+    while (suf < c.text.length - pre && c.text[c.text.length - 1 - suf] === after[after.length - 1 - suf]) suf += 1;
+    assert.strictEqual(pre + suf, c.text.length, c.name + '：原来的字符应当都还在、顺序不变');
+    // 插入的那一段里只有：追加的规则原文，加上逗号、空白和 permissions / allow 两个键及括号
+    let stripped = after.slice(pre, after.length - suf);
+    for (const r of want) stripped = stripped.split(J(r)).join('');
+    assert.strictEqual(/^[\s,:[\]{}"a-z]*$/.test(stripped), true, c.name + '：插入的内容里有意料之外的字：' + stripped);
+    // 行数：多行文件里追加的规则各占一行；单行文件保持单行
+    const addLines = after.split('\n').length - c.text.split('\n').length;
+    if (c.compact) assert.strictEqual(addLines, 0, c.name);
+    else if (c.addLines !== undefined) assert.strictEqual(addLines, c.addLines, c.name + '：追加的规则应当各占一行，别的行不动');
+    else assert.ok(addLines > 0, c.name);
+    // 备份：恰好一个，和原文件逐字节相同
+    assert.strictEqual(names.length, 2, c.name + '：应当只多一个备份文件：' + names);
+    assert.ok(/^settings\.json\.bak-\d{8}-\d{6}(?:-\d+)?$/.test(names[1]), names[1]);
+    assert.strictEqual(res.备份文件, path.join(cfg, names[1]), c.name);
+    assert.ok(fs.readFileSync(path.join(cfg, names[1])).equals(before), c.name + '：备份应当和原文件逐字节相同');
+    // 再运行一次：不再写、不再备份
+    const shaAfter = sha(file);
+    res = run();
+    assert.strictEqual(res.设置文件改动, false, c.name);
+    assert.strictEqual(sha(file), shaAfter, c.name);
+    assert.deepStrictEqual(fs.readdirSync(cfg).sort(), names, c.name);
+  }
+
+  // 4. 空文件、只有空白的文件：写一个只有两条规则的设置；原文件照样备份
+  for (const t of ['', '  \n\r\n\t']) {
+    reset(t);
+    res = run();
+    assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+    assert.strictEqual(res.新建了设置文件, false);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { permissions: { allow: [bashRule, readRule] } });
+    const names = fs.readdirSync(cfg);
+    assert.strictEqual(names.length, 2);
+    assert.ok(fs.readFileSync(path.join(cfg, names.find((n) => n.includes('.bak-')))).equals(Buffer.from(t)));
+  }
+
+  // 5. 文件不是严格 JSON（带注释、多余逗号、损坏）：拒绝，文件不动，没有备份，报错里不带文件内容
+  for (const bad of [
+    '{\n  // 注释：不该外传的内容\n  "env": { "' + SENTINEL_KEY + '": "' + SENTINEL_VAL + '" }\n}\n',
+    '{\n  "env": { "' + SENTINEL_KEY + '": "' + SENTINEL_VAL + '" },\n}\n',
+    '{坏了',
+    '﻿{' + J(SENTINEL_KEY) + ':' + J(SENTINEL_VAL) + ',}',
+    '{"env":{"' + SENTINEL_KEY + '":"' + SENTINEL_VAL + '"},}'
+  ]) {
+    reset(bad);
+    const err = fail(['rules', 'add'], 'settings_invalid', env());
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), bad);
+    assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
+    const e = JSON.stringify(err);
+    for (const piece of [SENTINEL_VAL, SENTINEL_KEY, '不该外传的内容', '坏了']) {
+      assert.strictEqual(e.includes(piece), false, '报错里不得带出设置文件的内容：' + piece);
+    }
+    for (const k of Object.keys(err.详情)) assert.ok(['文件', '行', '列'].includes(k), '报错详情里只能有位置信息：' + k);
+  }
+
+  // 6. 不是 UTF-8、位置上不是文件、结构不对：一律拒绝
+  reset();
+  fs.writeFileSync(file, Buffer.from([0xff, 0xfe, 0x7b, 0x00]));
+  fail(['rules', 'add'], 'settings_invalid', env());
+  assert.ok(fs.readFileSync(file).equals(Buffer.from([0xff, 0xfe, 0x7b, 0x00])));
+  reset();
+  fs.mkdirSync(file);
+  fail(['rules', 'add'], 'settings_invalid', env());
+  for (const t of ['[]', '"x"', 'null', '123', '{"permissions": null}', '{"permissions": []}', '{"permissions": "x"}', '{"permissions": false}',
+    '{"permissions": {"allow": null}}', '{"permissions": {"allow": "Bash(x)"}}', '{"permissions": {"allow": {}}}']) {
+    reset(t);
+    fail(['rules', 'add'], 'settings_invalid', env());
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), t);
+    assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
+  }
+
+  // 7. 不带参数；带了不认得的参数就拒绝；--data-dir 和别的命令一样可以带，但 rules add 不去碰数据目录；连字符写法等同
+  reset();
+  fail(['rules', 'add', '--foo', 'x'], 'unknown_option', env());
+  assert.deepStrictEqual(fs.readdirSync(cfg), [], '参数不对时不写任何文件');
+  const dataDir = path.join(root, '不该出现的数据目录');
+  const envData = path.join(root, '环境指定的数据目录');
+  res = ok(['rules-add', '--data-dir', dataDir], Object.assign({}, env(), { BWH_DATA_DIR: envData }));
+  assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+  assert.strictEqual(fs.existsSync(dataDir), false, 'rules add 不得碰数据目录');
+  assert.strictEqual(fs.existsSync(envData), false, 'rules add 不得碰数据目录');
+  assert.strictEqual(fs.existsSync(noData), false);
+
+  // 8. 设置文件是个链接（比如指向别处的配置仓库）：改的是链接指向的那个文件，链接本身保留，备份放在那个文件旁边；
+  //    链接指向的文件不存在时拒绝、链接不动。建不了链接的系统上这一段跳过（会打出一行 SKIP）
+  reset();
+  const realDir = path.join(root, '链接指向的目录');
+  fs.mkdirSync(realDir);
+  const realFile = path.join(realDir, 'settings.json');
+  const realText = J(base(['Bash(git status)']), null, 2) + '\n';
+  fs.writeFileSync(realFile, realText, 'utf8');
+  let linked = true;
+  try {
+    fs.symlinkSync(realFile, file, 'file');
+  } catch (e) {
+    linked = false;
+    console.log('  SKIP  这台机器建不了文件链接（' + e.code + '），链接的情形没有测到');
+  }
+  if (linked) {
+    const rp = fs.realpathSync.native(realFile);
+    res = run();
+    assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+    assert.strictEqual(res.设置文件, file);
+    assert.strictEqual(res.实际文件, rp);
+    assert.strictEqual(fs.lstatSync(file).isSymbolicLink(), true, '链接本身要保留，不能换成普通文件');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(realFile, 'utf8')).permissions.allow, ['Bash(git status)', bashRule, readRule]);
+    assert.strictEqual(res.备份文件.startsWith(rp + '.bak-'), true, '备份放在链接指向的那个文件旁边');
+    assert.strictEqual(fs.readFileSync(res.备份文件, 'utf8'), realText);
+    assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json'], '配置目录里只多不了东西：临时文件、备份都不在这儿');
+    assert.deepStrictEqual(fs.readdirSync(realDir).filter((n) => !n.startsWith('settings.json.bak-')), ['settings.json']);
+    assert.strictEqual(ok(['where', '--data-dir', noData], env()).允许规则已配, true);
+    // 再运行一次：什么都不写，也不多出备份
+    const bakCount = fs.readdirSync(realDir).filter((n) => n.startsWith('settings.json.bak-')).length;
+    res = run();
+    assert.strictEqual(res.设置文件改动, false);
+    assert.strictEqual(res.新建了设置文件, undefined);
+    assert.strictEqual(fs.lstatSync(file).isSymbolicLink(), true);
+    assert.strictEqual(fs.readdirSync(realDir).filter((n) => n.startsWith('settings.json.bak-')).length, bakCount);
+    // 链接指向的文件不存在：拒绝，链接不动，也不在别处新建文件
+    fs.rmSync(cfg, { recursive: true, force: true });
+    fs.mkdirSync(cfg);
+    const nowhere = path.join(root, '不存在的文件.json');
+    fs.symlinkSync(nowhere, file, 'file');
+    const errLink = fail(['rules', 'add'], 'settings_invalid', env());
+    assert.strictEqual(errLink.详情.文件, file);
+    assert.strictEqual(fs.lstatSync(file).isSymbolicLink(), true);
+    assert.strictEqual(fs.existsSync(nowhere), false);
+    assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
+  }
+  assert.strictEqual(fs.existsSync(noData), false);
+});
+
 test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件、细则里写的参数名、help 里的分期', (root) => {
   const skill = readSkill('SKILL.md');
 
@@ -763,15 +1210,46 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
   assert.deepStrictEqual(byPhase('首期'), ['correct', 'day complete', 'meal add', 'product add', 'profile get', 'profile set', 'validate', 'view']);
-  assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'photo time', 'where']);
+  assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'photo time', 'rules add', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['check-ul', 'ledger', 'month', 'suggest add', 'suggest list', 'suggest status', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 22);
+  assert.strictEqual(help.命令.length, 23);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
       if (line.includes('`' + name + '`')) assert.ok(line.includes('第二期命令，首期不调用'), 'SKILL.md 这一行提到第二期命令 ' + name + '，却不是「首期不调用」那一句：' + line);
     }
   }
+
+  // 负责人 2026-12-05 对第 5 步报告的答复里，写进细则的几句话（对话层；这里防漏）
+  // 第 7 条：问目标体重的问法保持固定
+  assert.ok(readSkill('project/身份卡.md').includes('目标体重（kg）和期望时间（希望多久达到）'), 'project/身份卡.md 里问目标体重的问法应当保持固定');
+  // 第 2、4 条：两条允许规则，由脚本写入，只在用户同意后运行；不让模型自己读、改设置文件
+  const identity = readSkill('project/身份卡.md');
+  for (const s of ['`bw rules add`', '**只有用户明确同意后**，运行 `bw rules add`（不带别的参数）', '不要自己去读设置文件，也不要自己改它', '用户不同意或者暂时不配：什么都不运行']) {
+    assert.ok(identity.includes(s), 'project/身份卡.md 里缺少：「' + s + '」');
+  }
+  // 写入后只转述脚本返回的三样（追加、已有、备份文件），不对设置文件里别的规则下结论
+  // （实测里模型把「已有」是空说成了「原本没有其他允许规则」，所以这里写死）
+  for (const s of ['这次加上了哪几条（`追加`）', '没有重复写的（`已有`）', '备份文件在哪（`备份文件`', '不提、也不猜，不说「原本没有别的规则」这类话']) {
+    assert.ok(identity.includes(s), 'project/身份卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(identity.includes('先读出文件'), false, 'project/身份卡.md 不再让模型自己去读设置文件');
+  assert.strictEqual(/~\/\.claude\/settings\.json/.test(skill), false, 'SKILL.md 不写设置文件的路径');
+  assert.ok(skill.includes('只在用户明确同意后用 `bw rules add` 加允许规则'), 'SKILL.md 里缺少设置文件那一条');
+  // 入口的卡片表里，身份卡那一行列了 rules add
+  const idRow = skill.split(/\r?\n/).find((l) => l.startsWith('| 身份卡 |'));
+  assert.ok(idRow.includes('`rules add`'), 'SKILL.md 的卡片表里，身份卡那一行应当列上 rules add');
+
+  // 第 5 条：没有档案时拍产品卡，照固定的那句话引导
+  const product = readSkill('project/产品卡.md');
+  const sentence = '建好档后把这张照片再发一次就能记上';
+  assert.strictEqual(product.split(sentence).length, 2, 'project/产品卡.md 里固定引导语应当恰好出现一次');
+  assert.ok(product.includes('「' + sentence + '」'), '固定引导语应当照负责人的原话，放在引号里');
+  // 第 6 条：多拍了一张走撤销
+  for (const s of ['bw correct --id <记录编号> --撤销 true', '追加一条撤销记录，原来那条不动', '请用户把那张卡再拍一次发来']) {
+    assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
+  }
+  assert.ok(skill.includes('多拍了一张用 `correct --撤销 true`'), 'SKILL.md 里缺少撤销那一句');
 });
 
 t.done();

@@ -1,5 +1,5 @@
 'use strict';
-// 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正。
+// 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正、撤销。
 // 规则：所有写入先校验 schema.json，通过再复制照片和追加 JSONL；旧行从不改写。
 // 分期（开发说明 v1.3 第 1、10.6 节）：supplementAdd、suggestAdd、suggestStatus 是第二期命令（第二期，首期不调用），
 // 代码已经写好、测试能过，留着不删；其余是首期的写入命令。
@@ -487,8 +487,62 @@ function suggestStatus(ctx, opts) {
   return { 记录: rec, 原建议: sug.id, 文件: 'data/' + ctx.schema.记录.建议状态变更.文件 };
 }
 
-// ---------- 8. correct ----------
+// ---------- 8. correct（更正）与 correct --撤销（撤销） ----------
+// 目前只有产品服用记录可以撤销（用户说「多拍了一张」）。别的类型以后要开放时加在这里，数据格式不用改。
+const UNDOABLE_TYPES = ['产品服用'];
+
+// 撤销一条记录：追加一条「撤销」记录，和被撤销的记录放在同一个文件里；被撤销的那一行不动，读取时不再计入。
+// 负责人 2026-12-05 对第 5 步报告待确认第 6 条的答复：追加一条撤销记录，旧记录不动，读取时不计入。
+function undoRecord(ctx, opts) {
+  a.checkAllowed(opts, ['id', '撤销']);
+  // 数据目录都不存在时直接报找不到，不为了撤销去建目录
+  if (!fs.existsSync(ctx.dataDir)) throw new DataError('record_not_found', '找不到这条记录：数据目录还不存在', { 数据目录: ctx.dataDir });
+  const info = ensureDataDir(ctx.dataDir);
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+
+  const oldId = a.reqStr(opts, 'id');
+  const old = q.findById(all, oldId);
+  if (!old) throw new DataError('record_not_found', '找不到这条记录：' + oldId, { id: oldId });
+  if (old.当前状态 === '已更正') {
+    const latest = q.currentOf(all, oldId);
+    throw new DataError('already_corrected', '这条记录已经被更正过了，请撤销最新的那条', { 旧编号: oldId, 新编号: latest ? latest.id : null });
+  }
+  if (old.当前状态 === '已撤销') {
+    throw new DataError('already_undone', '这条记录已经撤销过了，不用再撤销', { 编号: oldId, 撤销记录: old.撤销记录 || null });
+  }
+  if (!UNDOABLE_TYPES.includes(old.类型)) {
+    throw new DataError('undo_unsupported', '目前只能撤销产品服用的记录，不能撤销「' + String(old.类型) + '」', { 编号: oldId, 类型: old.类型 });
+  }
+  if (typeof old.关联建议编号 === 'string') {
+    throw new DataError('undo_unsupported', '这一份对上了建议，暂不支持撤销', { 编号: oldId, 关联建议编号: old.关联建议编号 });
+  }
+
+  const now = nowIso();
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '撤销', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+    { 撤销的记录: old.id }
+  );
+  assertValid(ctx.schema, '撤销', rec);
+  const file = fileOf(info.dir, ctx.schema, old.类型);
+  store.append(file, [rec]);
+  const res = {
+    撤销记录: rec,
+    撤销了: old.id,
+    撤销的类型: old.类型,
+    文件: 'data/' + ctx.schema.记录[old.类型].文件
+  };
+  // 只追加、不删除：被撤销那份的照片还留在数据目录里
+  const photoCount = Array.isArray(old.照片) ? old.照片.length : 0;
+  if (photoCount > 0) res.提示 = '被撤销的那份记录和它的 ' + photoCount + ' 张照片都还留着，没有删除；只是以后读取、统计都不再算这一份。';
+  return res;
+}
+
 function correctRecord(ctx, opts) {
+  if (a.has(opts, '撤销')) {
+    if (a.flagBool(opts, '撤销', false)) return undoRecord(ctx, opts);
+    throw new DataError('invalid_arg', '--撤销 只能传 true；要更正记录就不要带 --撤销', { 参数: '撤销' });
+  }
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -500,6 +554,10 @@ function correctRecord(ctx, opts) {
     const latest = q.currentOf(all, oldId);
     throw new DataError('already_corrected', '这条记录已经被更正过了，请直接更正最新的那条', { 旧编号: oldId, 新编号: latest ? latest.id : null });
   }
+  if (old.当前状态 === '已撤销') {
+    throw new DataError('already_undone', '这条记录已经撤销了，不能再更正；要重新记，请重新拍卡', { 编号: oldId });
+  }
+  if (old.类型 === '撤销') throw new DataError('invalid_arg', '撤销记录不能更正', { 编号: oldId });
 
   const type = old.类型;
   const spec = ctx.schema.记录[type];

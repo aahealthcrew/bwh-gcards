@@ -152,7 +152,7 @@ function validateRecord(schema, type, rec) {
   if (!isPlainObject(rec)) return [{ 字段: '', 问题: '记录不是对象' }];
   const allFields = Object.assign({}, schema.共有字段, typeSpec.专有字段);
   checkObjectFields(schema, allFields, rec, '', errors);
-  if (rec.类型 !== undefined && rec.类型 !== type) errors.push({ 字段: '类型', 问题: `这条记录应当在 ${typeSpec.文件} 里、类型是「${type}」，现在写的是「${rec.类型}」` });
+  if (rec.类型 !== undefined && rec.类型 !== type) errors.push({ 字段: '类型', 问题: `这条记录${typeSpec.文件 ? `应当在 ${typeSpec.文件} 里、` : ''}类型是「${type}」，现在写的是「${rec.类型}」` });
   if (rec.状态 !== undefined && !allowedStatuses(schema, type).includes(rec.状态)) {
     errors.push({ 字段: '状态', 问题: type + ' 记录的状态只能写：' + allowedStatuses(schema, type).join(' / ') });
   }
