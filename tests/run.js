@@ -605,6 +605,55 @@ test('身份卡：没档案时查询返回空、不建目录；补选填和从�
   assert.ok(wBad.设置读取提示);
 });
 
+// 产品卡流程（第 5 步）：连拍 2 张深蓝 + 1 张浅蓝记 3 份；拍错走 correct，原行不动，读取以更正后为准
+test('产品卡：连拍 2 张深蓝 + 1 张浅蓝记 3 份；拍错产品和时间走 correct', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-05T08:00:00+08:00' });
+
+  const deepImg = path.join(root, '深蓝卡.jpg');
+  const lightImg = path.join(root, '浅蓝卡.jpg');
+  fs.writeFileSync(deepImg, makeJpeg('2026:12:05 09:10:00', 'deep-card'));
+  fs.writeFileSync(lightImg, makeJpeg('2026:12:05 14:30:00', 'light-card'));
+
+  // 连拍 2 张深蓝（同一张图发两次不去重）+ 1 张浅蓝
+  const d1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepImg], { BWH_NOW: '2026-12-05T09:11:00+08:00' });
+  const d2 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepImg], { BWH_NOW: '2026-12-05T09:12:00+08:00' });
+  const l1 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightImg], { BWH_NOW: '2026-12-05T14:31:00+08:00' });
+  assert.strictEqual(d1.记录.照片[0], '照片/2026-12-05/0910_深蓝卡_01.jpg');
+  assert.strictEqual(d2.记录.照片[0], '照片/2026-12-05/0910_深蓝卡_02.jpg');
+  assert.strictEqual(l1.记录.照片[0], '照片/2026-12-05/1430_浅蓝卡_01.jpg');
+
+  let rows = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-05']).记录;
+  assert.strictEqual(rows.length, 3);
+  assert.deepStrictEqual(rows.map((r) => r.产品), ['深蓝', '深蓝', '浅蓝']);
+
+  // 拍错了：把第 2 张深蓝更正为浅蓝、并改饮用时间；旧行一个字不动
+  const beforeRaw = fs.readFileSync(path.join(dir, 'data', '产品服用.jsonl'), 'utf8');
+  const fixed = ok(['correct', '--data-dir', dir, '--id', d2.记录.id, '--产品', '浅蓝', '--发生时间', '2026-12-05T10:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-05T14:35:00+08:00' });
+  const afterRaw = fs.readFileSync(path.join(dir, 'data', '产品服用.jsonl'), 'utf8');
+  assert.strictEqual(afterRaw.startsWith(beforeRaw), true, '更正产品服用时旧行不得改动');
+  assert.strictEqual(fixed.记录.更正自, d2.记录.id);
+  assert.strictEqual(fixed.记录.产品, '浅蓝');
+  assert.strictEqual(fixed.记录.时间来源, '用户说明');
+  assert.ok(fixed.提示 && fixed.提示.includes('没有移动或改名'));
+
+  // 同一条不能更正两次
+  fail(['correct', '--data-dir', dir, '--id', d2.记录.id, '--产品', '深蓝'], 'already_corrected');
+
+  // 有效列表以更正后的为准：1 份深蓝 + 2 份浅蓝
+  rows = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-05']).记录;
+  assert.strictEqual(rows.length, 3);
+  assert.strictEqual(rows.filter((r) => r.产品 === '深蓝').length, 1);
+  assert.strictEqual(rows.filter((r) => r.产品 === '浅蓝').length, 2);
+  const oldView = ok(['get', '--data-dir', dir, '--id', d2.记录.id]);
+  assert.strictEqual(oldView.记录.当前状态, '已更正');
+  assert.strictEqual(oldView.最新有效编号, fixed.记录.id);
+
+  const val = ok(['validate', '--data-dir', dir]);
+  assert.strictEqual(val.通过, true);
+  assert.strictEqual(val.已更正条数, 1);
+});
+
 test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件、细则里写的参数名、help 里的分期', (root) => {
   const skill = readSkill('SKILL.md');
 
@@ -675,7 +724,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const files = [
     { file: 'project/身份卡.md', commands: [['profile', 'set']] },
     { file: 'project/营养卡.md', commands: [['meal', 'add'], ['day', 'complete'], ['correct']] },
-    { file: 'project/产品卡.md', commands: [['product', 'add'], ['correct']] }
+    { file: 'project/产品卡.md', commands: [['product', 'add'], ['correct'], ['list']] }
   ];
   for (const { file, commands } of files) {
     const text = readSkill(file);

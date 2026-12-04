@@ -8,7 +8,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 
 BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用于所有人。用户拍卡片，本技能按卡片执行记录、评估和反馈。
 
-各张卡是否开放见下面「按卡处理」的表。**状态是「已开放」的卡按对应细则执行；状态是「未开放」的卡：不读细则，不写入数据，也不用模型自己的知识给健康建议或数值**，只回复：「这项功能还在开发中，暂未覆盖。」启动卡例外，回复：「BlueWeight 已经装好了。拍一下身份卡，我们开始建档吧；其他卡片还在开发中。」
+各张卡是否开放见下面「按卡处理」的表。**状态是「已开放」的卡按对应细则执行；状态是「未开放」的卡：不读细则，不写入数据，也不用模型自己的知识给健康建议或数值**，只回复：「这项功能还在开发中，暂未覆盖。」启动卡例外，回复：「BlueWeight 已经装好了。拍一下身份卡，我们开始建档吧；深蓝卡、浅蓝卡也可以直接拍卡打卡，其他卡片还在开发中。」
 
 ## 识别卡片
 
@@ -25,7 +25,7 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 | 启动卡 | 未开放 | `profile get` | `project/启动卡.md` |
 | 身份卡 | 已开放 | `where`、`profile get`、`profile set` | `project/身份卡.md` |
 | 营养卡 | 未开放 | `meal add`、`day complete` | `project/营养卡.md` |
-| 深蓝卡、浅蓝卡 | 未开放 | `product add` | `project/产品卡.md` |
+| 深蓝卡、浅蓝卡 | 已开放 | `profile get`、`product add`、`list`、`correct` | `project/产品卡.md` |
 | 药物卡 | 未开放（第二期实现） | 不写入 | `project/药物卡.md` |
 | 运动记录卡 | 未开放（第二期） | 无 | 无 |
 
