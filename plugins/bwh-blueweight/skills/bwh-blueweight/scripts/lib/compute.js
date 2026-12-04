@@ -5,8 +5,9 @@
 // 代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { DataError, DATA_VERSION, DATA_FILES, ensureDataDir, inspectDataDir, compareVersion } = require('./datadir');
+const { DataError, DATA_VERSION, DATA_FILES, ensureDataDir, inspectDataDir, compareVersion, readJson } = require('./datadir');
 const { validateRecord } = require('./schema');
 const photos = require('./photos');
 const q = require('./query');
@@ -38,18 +39,67 @@ function readAll(dataDir) {
   return { inspect, all, raw: loaded.records, problems: loaded.problems, files: loaded.文件, 提示: tip };
 }
 
+// 检测用户级 ~/.claude/settings.json 是否已有放行当前 bw.js 的 Bash 允许规则（只读，不建不改文件）
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function ruleMatchesScript(rule, normScript) {
+  if (typeof rule !== 'string') return false;
+  const trimmed = rule.trim();
+  const m = /^Bash\(([\s\S]+)\)$/.exec(trimmed);
+  if (!m) return false;
+  const inner = m[1].trim().replace(/\\/g, '/');
+  const cmd = /^node\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*\*$/.exec(inner);
+  if (!cmd) return false;
+  const pattern = cmd[1] || cmd[2] || cmd[3];
+  const regexStr = '^' + pattern.split('*').map(escapeRegex).join('[^/]*') + '$';
+  const flags = process.platform === 'win32' ? 'i' : '';
+  return new RegExp(regexStr, flags).test(normScript);
+}
+
+function inspectAllowRule(skillDir) {
+  const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
+  const marketRe = /(\/bwh-blueweight\/)[^/]+(\/skills\/bwh-blueweight\/scripts\/bw\.js)$/i;
+  const ruleScript = marketRe.test(normScript) ? normScript.replace(marketRe, '$1*$2') : normScript;
+  const suggested = `Bash(node "${ruleScript}" *)`;
+
+  const configDir = process.env.CLAUDE_CONFIG_DIR
+    ? path.resolve(process.env.CLAUDE_CONFIG_DIR)
+    : path.join(os.homedir(), '.claude');
+  const settingsFile = path.join(configDir, 'settings.json');
+  if (!fs.existsSync(settingsFile)) {
+    return { 设置文件: settingsFile, 已配: false, 建议规则: suggested, 已配规则: [], 提示: null };
+  }
+  const parsed = readJson(settingsFile);
+  if (!parsed.ok || !parsed.json || typeof parsed.json !== 'object') {
+    return { 设置文件: settingsFile, 已配: false, 建议规则: suggested, 已配规则: [], 提示: '用户级设置文件读不出来（JSON 格式不对）' };
+  }
+  const allow = parsed.json.permissions && Array.isArray(parsed.json.permissions.allow) ? parsed.json.permissions.allow : [];
+  const matched = allow.filter((r) => ruleMatchesScript(r, normScript));
+  return { 设置文件: settingsFile, 已配: matched.length > 0, 建议规则: suggested, 已配规则: matched, 提示: null };
+}
+
 function whereCmd(ctx, opts) {
   a.checkAllowed(opts, []);
   const inspect = inspectDataDir(ctx.dataDir);
-  return {
+  const perm = inspectAllowRule(ctx.skillDir);
+  const out = {
     数据目录: ctx.dataDir,
     来源: ctx.dataDirSource,
+    插件目录: ctx.skillDir,
     存在: inspect.存在,
     数据版本: inspect.version,
     插件支持版本: DATA_VERSION,
     可写: inspect.可写,
-    问题: inspect.问题
+    问题: inspect.问题,
+    用户级设置: perm.设置文件,
+    允许规则已配: perm.已配,
+    建议允许规则: perm.建议规则
   };
+  if (perm.已配规则.length) out.已配规则 = perm.已配规则;
+  if (perm.提示) out.设置读取提示 = perm.提示;
+  return out;
 }
 
 function initCmd(ctx, opts) {

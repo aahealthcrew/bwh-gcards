@@ -531,6 +531,80 @@ test('边界：多图序号、PNG 原图、时区归日、午夜分日、完整�
   ok(['validate', '--data-dir', dir]);
 });
 
+// 身份卡流程（第 4 步）依赖的脚本行为：没档案时查询返回空；补选填只传答了的；从头重建不沿用旧档案；身份卡照片按「其他卡」归档
+test('身份卡：没档案时查询返回空、不建目录；补选填和从头重建；身份卡照片按「其他卡」归档', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+
+  // 数据目录还不存在：查询不报错、不建目录
+  const empty = ok(['profile', 'get', '--data-dir', dir]);
+  assert.strictEqual(empty.档案, null);
+  assert.strictEqual(empty.数据目录存在, false);
+  assert.strictEqual(fs.existsSync(dir), false);
+
+  const first = ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-01T09:00:00+08:00' });
+  assert.strictEqual(first.继承自, null);
+
+  // 补选填：只传这次答了的，其余沿用第一条；带的照片按「其他卡」归档
+  const card = path.join(root, '身份卡.jpg');
+  fs.writeFileSync(card, makeJpeg(null, 'identity-card'));
+  const add = ok(['profile', 'set', '--data-dir', dir, '--有没有体脂秤', 'true', '--睡眠', '偶尔晚睡', '--变更说明', '补充选填', '--照片', card, '--照片类别', '其他卡'], { BWH_NOW: '2026-12-01T09:05:00+08:00' });
+  assert.strictEqual(add.继承自, first.记录.id);
+  assert.strictEqual(add.记录.昵称, '测试甲');
+  assert.strictEqual(add.记录.有没有体脂秤, true);
+  assert.strictEqual(add.记录.睡眠, '偶尔晚睡');
+  assert.strictEqual(add.记录.变更说明, '补充选填');
+  assert.deepStrictEqual(add.记录.照片, ['照片/2026-12-01/0905_其他卡_01.jpg']);
+  assert.strictEqual(fs.existsSync(path.join(dir, ...add.记录.照片[0].split('/'))), true);
+
+  // 从头重建：不继承，必填项不齐就被拒绝，旧档案不受影响
+  fail(['profile', 'set', '--data-dir', dir, '--不继承', 'true', '--昵称', '测试乙'], 'schema_invalid');
+  assert.strictEqual(ok(['profile', 'get', '--data-dir', dir]).档案.昵称, '测试甲');
+
+  const base = profileBaseArgs(dir);
+  base[base.indexOf('--昵称') + 1] = '测试乙';
+  const rebuild = ok([...base, '--不继承', 'true', '--变更说明', '从头重建'], { BWH_NOW: '2026-12-01T09:10:00+08:00' });
+  assert.strictEqual(rebuild.继承自, null);
+  assert.strictEqual(rebuild.记录.昵称, '测试乙');
+  assert.strictEqual(rebuild.记录.睡眠, undefined);
+  assert.strictEqual(rebuild.记录.有没有体脂秤, undefined);
+
+  // 三条快照都在，当前档案是最后一条
+  const got = ok(['profile', 'get', '--data-dir', dir, '--历史']);
+  assert.strictEqual(got.档案.昵称, '测试乙');
+  assert.strictEqual(got.历史条数, 3);
+  assert.deepStrictEqual(got.历史.map((x) => x.昵称), ['测试甲', '测试甲', '测试乙']);
+  ok(['validate', '--data-dir', dir]);
+
+  // where 检测用户级设置 ~/.claude/settings.json 的允许规则（只读，不建不改文件）
+  const fakeCfg = path.join(root, '假配置');
+  fs.mkdirSync(fakeCfg);
+  const wNo = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wNo.允许规则已配, false);
+  assert.ok(wNo.建议允许规则.startsWith('Bash(node "') && wNo.建议允许规则.endsWith('bw.js" *)'));
+  assert.strictEqual(fs.existsSync(path.join(fakeCfg, 'settings.json')), false, 'where 不得创建 settings.json');
+
+  // 无关规则不误判
+  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(git status *)'] } }), 'utf8');
+  assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, false);
+
+  // 写入建议允许规则后检测为已配
+  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), JSON.stringify({ permissions: { allow: [wNo.建议允许规则] } }), 'utf8');
+  const wYes = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wYes.允许规则已配, true);
+  assert.deepStrictEqual(wYes.已配规则, [wNo.建议允许规则]);
+
+  // 带反斜杠的等价规则也能识别
+  const winRule = wNo.建议允许规则.replace(/\//g, '\\');
+  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), JSON.stringify({ permissions: { allow: [winRule] } }), 'utf8');
+  assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, true);
+
+  // settings.json 损坏时不抛错，报未配并附提示
+  fs.writeFileSync(path.join(fakeCfg, 'settings.json'), '{坏了', 'utf8');
+  const wBad = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wBad.允许规则已配, false);
+  assert.ok(wBad.设置读取提示);
+});
+
 test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件、细则里写的参数名、help 里的分期', (root) => {
   const skill = readSkill('SKILL.md');
 
@@ -561,6 +635,9 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   ]) {
     assert.ok(skill.includes(s), 'SKILL.md 里缺少：「' + s + '」');
   }
+  // 启动卡过渡回复里不出现技术名
+  const startupLine = skill.split(/\r?\n/).find((l) => l.includes('启动卡例外'));
+  assert.ok(startupLine && !startupLine.includes('bwh-blueweight'), '启动卡过渡回复不得出现技术名 bwh-blueweight');
 
   // 卡片表和 cards.json 对得上：每张卡的名字都在表里；表里列的细则文件都存在
   const cards = JSON.parse(readSkill('config/cards.json')).cards;

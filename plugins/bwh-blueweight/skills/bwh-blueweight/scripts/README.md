@@ -53,7 +53,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" <子命令> [�
 | 命令 | 权限 | 说明与常用参数 |
 |---|---|---|
 | `help` | 无 | 列出全部命令 |
-| `where` | 只读 | 查看解析到的数据目录、来源、是否存在、VERSION 版本、是否可写；不建目录 |
+| `where` | 只读 | 查看解析到的数据目录、来源、插件目录、是否存在、VERSION 版本、是否可写，以及用户级设置里是否已配 `bw.js` 允许规则与建议规则原文；不建目录 |
 | `init` | 写 | 建立数据目录与五个空 `.jsonl` 文件、写 `VERSION`（已存在时只核对版本） |
 | `photo time` | 只读 | `--文件 <路径>`：算 sha256、读 JPEG EXIF 拍摄时间，不复制 |
 
