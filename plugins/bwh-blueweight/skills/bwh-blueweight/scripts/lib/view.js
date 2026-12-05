@@ -129,8 +129,16 @@ function summaryMarkdown(day, suggestions, servings) {
     lines.push(`  - 照片：${(m.照片 || []).length ? m.照片.join('、') : '无'}`);
   }
   lines.push('');
-  lines.push('## 已摄入合计（估算）');
+  lines.push('## 已摄入合计（估算，不含产品）');
   lines.push(ledger.NUTRIENTS.map((n) => `${n} ${show(day.已摄入.合计[n])}`).join('、'));
+  if (day.能量槽 && day.能量槽.可用 && day.含产品摄入) {
+    const got = day.含产品摄入.全天 || {};
+    lines.push('');
+    lines.push('## 含已拍卡产品（约）');
+    lines.push(`能量 ${show(got.能量)}、蛋白 ${show(got.蛋白)}、膳食纤维 ${show(got.膳食纤维)}`);
+    if (day.全天判断 && day.全天判断.已做全天判断) lines.push(`全天：能量${day.全天判断.能量}，蛋白${day.全天判断.蛋白}，纤维${day.全天判断.纤维}`);
+    else lines.push('还没确认今天记全了，不做全天产品推荐。');
+  }
   lines.push('');
   lines.push('## 产品');
   lines.push(`已服用：深蓝 ${day.产品.已服用.深蓝}、浅蓝 ${day.产品.已服用.浅蓝}；已建议：深蓝 ${day.产品.已建议.深蓝}、浅蓝 ${day.产品.已建议.浅蓝}；计划：深蓝 ${day.产品.计划.深蓝}、浅蓝 ${day.产品.计划.浅蓝}`);

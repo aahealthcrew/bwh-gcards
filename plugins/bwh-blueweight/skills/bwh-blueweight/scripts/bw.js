@@ -4,10 +4,9 @@
 // 用法：node bw.js <子命令> [--参数名 值 ...]
 // 每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。
 // 读写用户数据只通过本脚本；数据目录在哪，只由 lib/datadir.js 决定。
-// 分期（开发说明 v1.3 第 1、10.6 节）：下面 COMMANDS 里的「期」一栏，首期 = 对话直接用的命令，首期辅助 = 不对应卡片、
+// 分期（开发说明 v1.4 第 1、10.6 节）：下面 COMMANDS 里的「期」一栏，首期 = 对话直接用的命令，首期辅助 = 不对应卡片、
 // 首期随时可用的命令，第二期 = 已经写好、测试能过、留着不删的命令，标「第二期，首期不调用」。
-// 第二期命令：ledger、check-ul、week、month、suggest add / status / list、supplement add；
-// 整个模块属于第二期的文件：lib/ledger.js、lib/ul.js。
+// 第二期命令：week、month、supplement add。ledger、check-ul、suggest add / status / list 从第 6 步起归首期。
 
 const path = require('path');
 const SKILL_DIR = path.resolve(__dirname, '..');
@@ -30,17 +29,15 @@ const COMMANDS = {
   'meal add': { run: write.mealAdd, 权限: '写', 期: '首期', 说明: '记一餐（可以带照片）' },
   'day complete': { run: write.dayComplete, 权限: '写', 期: '首期', 说明: '记下用户对某一天「记全了没有」的确认' },
   'product add': { run: write.productAdd, 权限: '写', 期: '首期', 说明: '记一份产品服用（拍一张产品卡 = 一份）' },
-  // 第二期，首期不调用
   'supplement add': { run: write.supplementAdd, 权限: '写', 期: '第二期', 说明: '记一种用户自己在吃的补剂' },
-  'suggest add': { run: write.suggestAdd, 权限: '写', 期: '第二期', 说明: '记一条建议' },
-  'suggest status': { run: write.suggestStatus, 权限: '写', 期: '第二期', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },
-  'suggest list': { run: suggestList, 权限: '只读', 期: '第二期', 说明: '列出建议和各自的当前状态' },
+  'suggest add': { run: write.suggestAdd, 权限: '写', 期: '首期', 说明: '记一条建议。同日同款可以叠加，已服用加已建议达到单日上限即停' },
+  'suggest status': { run: write.suggestStatus, 权限: '写', 期: '首期', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },
+  'suggest list': { run: suggestList, 权限: '只读', 期: '首期', 说明: '列出建议和各自的当前状态' },
   correct: { run: write.correctRecord, 权限: '写', 期: '首期', 说明: '更正一条记录：追加新的一条，旧的不动。带 --撤销 true 时是撤销：追加一条撤销记录，旧的不动，读取时不再计入' },
   list: { run: compute.listCmd, 权限: '只读', 期: '首期辅助', 说明: '列出记录' },
   get: { run: compute.getCmd, 权限: '只读', 期: '首期辅助', 说明: '按编号看一条记录' },
-  // 第二期，首期不调用
-  ledger: { run: compute.ledgerCmd, 权限: '只读', 期: '第二期', 说明: '某一天的当日账本（只算不写）' },
-  'check-ul': { run: compute.checkUlCmd, 权限: '只读', 期: '第二期', 说明: '某一天的 UL 核对（只算不写；UL 是占位时全部「暂未覆盖」）' },
+  ledger: { run: compute.ledgerCmd, 权限: '只读', 期: '首期', 说明: '某一天的当日账本（只算不写）' },
+  'check-ul': { run: compute.checkUlCmd, 权限: '只读', 期: '首期', 说明: '某一天的 UL 核对（只算不写；未制定 UL 的项不比较）' },
   week: { run: compute.weekCmd, 权限: '只读', 期: '第二期', 说明: '周报（只算不写）' },
   month: { run: compute.monthCmd, 权限: '只读', 期: '第二期', 说明: '月报（只算不写）' },
   view: { run: compute.viewCmd, 权限: '写', 期: '首期', 说明: '重新生成派生文件和离线查看页' },

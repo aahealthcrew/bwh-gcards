@@ -4,9 +4,11 @@
 // 分期：本模块整个属于第二期（开发说明 v1.3 第 1 节）——第二期，首期不调用。代码已经写好、测试能过，留着不删。
 // 首期还会间接用到它：lib/view.js 生成查看页时调用 buildDay、buildPeriod 等，所以不能卸下这个模块。
 
+const path = require('path');
 const q = require('./query');
 const { eachDay } = require('./time');
 const { take, paramMeta } = require('./params');
+const targets = require('./targets');
 
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
@@ -141,17 +143,27 @@ function ledgerDays(all) {
   return [...s].sort();
 }
 
+function loadCalcSafe() {
+  try {
+    return targets.loadCalc(path.resolve(__dirname, '../..'));
+  } catch (e) {
+    return null;
+  }
+}
+
 // 某一天的当日账本。asOfValue 是「数据截止时间」，不传就取所有记录里最晚的记录时间。
+// 「目标」仍是旧占位参数那一行，保持 null，旧测试靠它。能量槽在「能量槽」字段，含产品的摄入在「含产品摄入」，不并进周报的合计。
 function buildDay(all, date, params, asOfValue) {
   const missing = new Set();
-  const targets = buildTargets(params, missing);
+  const targetsRow = buildTargets(params, missing);
   const meals = q.mealsOn(all, date);
   const counts = productCounts(all, date);
   const totals = productTotals(counts);
+  const calc = loadCalcSafe();
 
-  // 产品各营养素的合计：份数 × 每份含量。每份含量是占位时为 null。
+  // 产品各营养素的合计：份数 × 每份含量。测试用假参数文件时不回落到 calc.json。
   const content = {};
-  for (const p of PRODUCTS) content[p] = take(params, CONTENT_PARAM[p], missing);
+  for (const p of PRODUCTS) content[p] = targets.productContent(params, calc, p, missing);
   const productNutrients = {};
   for (const n of NUTRIENTS) {
     let v = 0;
@@ -166,6 +178,11 @@ function buildDay(all, date, params, asOfValue) {
     productNutrients[n] = v === null ? null : round(v);
   }
 
+  const slot = calc ? targets.computeTargets(q.currentProfile(all), calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: null };
+  const intake = targets.accumulateIntake(meals, q.productsOn(all, date), calc || {}, content);
+  const confirmed = q.dayConfirmation(all, date) === true;
+  const verdict = targets.dayVerdict(slot, intake, confirmed, calc || {}, counts.已服用);
+
   for (const n of BUDGET_PARAMS) take(params, n, missing);
 
   const nulls = {};
@@ -176,7 +193,10 @@ function buildDay(all, date, params, asOfValue) {
     计算基准时间: asOfValue === undefined ? q.asOf(all) : asOfValue,
     计算基准说明: '数据截止时间：所有记录里最晚的记录时间。派生文件只由 data/ 决定，所以重新生成得到的结果完全一样。',
     完整: q.dayConfirmation(all, date),
-    目标: targets,
+    目标: targetsRow,
+    能量槽: slot,
+    含产品摄入: intake,
+    全天判断: verdict,
     目标版本: null,
     所用条目: usedEntries(params),
     已摄入: {

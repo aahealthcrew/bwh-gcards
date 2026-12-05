@@ -13,14 +13,17 @@ const photos = require('./photos');
 const q = require('./query');
 const { nowIso, dayStart, makeId } = require('./time');
 const a = require('./args');
+const targets = require('./targets');
+const ledger = require('./ledger');
+const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 
-const PROFILE_STR = ['昵称', '性别', '运动习惯', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明'];
+const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明'];
 const PROFILE_INT = ['出生年份', '平时一天几餐'];
 const PROFILE_NUM = ['身高', '当前体重', '腰围', '目标体重'];
-const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐'];
+const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐', '便秘'];
 const ALLERGY_BOOL = ['乳', '乳糖不耐受', '大豆'];
 
 function fileOf(dataDir, schema, type) {
@@ -193,7 +196,7 @@ function profileSet(ctx, opts) {
 
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源']);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源']);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -218,6 +221,12 @@ function mealAdd(ctx, opts) {
     { 餐次, 识别, 分类, 估算, 估算标注: '估算', 来源, 提交方式, 照片摘要: plans.map((p) => p.sha256) }
   );
   if (a.has(opts, '点评')) rec.点评 = a.one(opts, '点评');
+  rec.主营养素 = targets.mainNutrient(分类);
+  if (a.has(opts, '蛋白节点')) rec.蛋白节点 = a.one(opts, '蛋白节点');
+  else {
+    const node = targets.proteinNodeOfMeal(餐次);
+    rec.蛋白节点 = node;
+  }
 
   assertValid(ctx.schema, '饮食', rec);
   commitPhotos(plans);
@@ -355,6 +364,86 @@ function supplementAdd(ctx, opts) {
 }
 
 // ---------- 6. suggest add（第二期，首期不调用） ----------
+function assertSuggestionLimits(ctx, all, date, advice, replaced) {
+  if (!advice.length) return;
+  let calc = null;
+  try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
+  if (!calc) return;
+  const counts = ledger.productCounts(all, date);
+  const used = {};
+  for (const name of targets.productNames(calc)) {
+    used[name] = (counts.已服用[name] || 0) + (counts.已建议[name] || 0);
+  }
+  for (const old of replaced.values()) {
+    if (old.当前状态 !== '已建议') continue;
+    for (const item of old.产品建议 || []) used[item.产品] = (used[item.产品] || 0) - item.份数;
+  }
+  for (const item of advice) {
+    const cap = calc.单日上限[item.产品];
+    const next = (used[item.产品] || 0) + item.份数;
+    if (typeof cap === 'number' && next > cap) {
+      throw new DataError('daily_cap', item.产品 + '这一天已服用加已建议不能超过 ' + cap + ' 份', { 产品: item.产品, 已占用: used[item.产品] || 0, 这次: item.份数, 上限: cap });
+    }
+    used[item.产品] = next;
+  }
+
+  const profile = q.currentProfile(all);
+  const allergy = profile && profile.过敏;
+  const map = calc.产品过敏 || {};
+  if (allergy) {
+    for (const item of advice) {
+      for (const key of map[item.产品] || []) {
+        if (allergy[key] === true) {
+          throw new DataError('allergy_conflict', '档案里标了「' + key + '」，不建议「' + item.产品 + '」', { 产品: item.产品, 过敏: key });
+        }
+      }
+    }
+  }
+
+  const params = loadParams(ctx.skillDir);
+  const missing = new Set();
+  const content = {};
+  let contentKnown = true;
+  for (const name of ledger.PRODUCTS) {
+    content[name] = targets.productContent(params, calc, name, missing);
+    if (content[name] === null) contentKnown = false;
+  }
+  if (contentKnown && !process.env.BWH_PARAMS_FILE) {
+    const ul = loadUl(ctx.skillDir);
+    const projected = ledger.productTotals(counts);
+    for (const old of replaced.values()) {
+      for (const item of old.产品建议 || []) projected[item.产品] = Math.max(0, (projected[item.产品] || 0) - item.份数);
+    }
+    for (const item of advice) projected[item.产品] = (projected[item.产品] || 0) + item.份数;
+    const noUl = new Set(Array.isArray(ul.未制定UL) ? ul.未制定UL : []);
+    const supplements = q.supplementsOn(all, date);
+    for (const [nutrient, spec] of Object.entries(ul.营养素 || {})) {
+      if (noUl.has(nutrient) || spec.UL === null || spec.UL === undefined) continue;
+      let total = 0;
+      for (const name of ledger.PRODUCTS) total += (projected[name] || 0) * (Number(content[name][nutrient]) || 0);
+      for (const s of supplements) {
+        const hit = (Array.isArray(s.主要成分) ? s.主要成分 : []).find((i) => i && i.名称 === nutrient);
+        if (hit) total += (Number(hit.每份含量) || 0) * (Number(s.每日用量) || 0);
+      }
+      if (total > spec.UL) {
+        throw new DataError('ul_exceeded', nutrient + '加上这次建议会超过可耐受最高摄入量', { 营养素: nutrient, 合计: total, UL: spec.UL, 单位: spec.单位 });
+      }
+    }
+  }
+
+  const slot = targets.computeTargets(profile, calc);
+  if (slot.可用 && slot.所选 && contentKnown) {
+    const meals = q.mealsOn(all, date);
+    const taken = q.productsOn(all, date);
+    const intake = targets.accumulateIntake(meals, taken, calc, content);
+    let extra = 0;
+    for (const name of ledger.PRODUCTS) extra += (used[name] - (counts.已服用[name] || 0)) * (Number(content[name] && content[name].能量) || 0);
+    if (intake.全天.能量 + extra > slot.所选.上沿) {
+      throw new DataError('band_upper', '加上这次建议会超过所选档上沿', { 已摄入能量: intake.全天.能量, 建议能量: extra, 上沿: slot.所选.上沿, 所选档: slot.所选档实际 });
+    }
+  }
+}
+
 function parseGapOpts(opts) {
   const gap = {};
   for (const raw of a.many(opts, '缺口')) {
@@ -391,6 +480,9 @@ function suggestAdd(ctx, opts) {
   const 食物建议 = a.has(opts, '食物建议') ? a.one(opts, '食物建议') : null;
   const 产品建议 = parseProductAdviceOpts(opts);
   const 依据 = a.reqStr(opts, '依据');
+  if (范围 === '全天' && 产品建议.length && q.dayConfirmation(all, 归属日期) !== true) {
+    throw new DataError('day_not_complete', '用户还没确认这一天记全了，不做全天产品推荐', { 日期: 归属日期 });
+  }
   const replacePlan = a.flagBool(opts, '替换计划', false);
   const now = nowIso();
   const dt = a.has(opts, '发生时间') ? a.parseDtArg(a.one(opts, '发生时间'), '--发生时间') : now;
@@ -423,11 +515,11 @@ function suggestAdd(ctx, opts) {
           });
         }
         toReplaceMap.set(old.id, old);
-      } else {
-        toReplaceMap.set(old.id, old);
       }
     }
   }
+
+  assertSuggestionLimits(ctx, all, 归属日期, 产品建议, toReplaceMap);
 
   const rec = Object.assign(
     makeCommon(ctx.schema, '建议', { 发生时间: dt, 记录时间: now, 时间来源: null, 状态, 照片: [] }),
@@ -565,7 +657,7 @@ function correctRecord(ctx, opts) {
 
   const allowedByType = {
     档案: [...PROFILE_STR, ...PROFILE_INT, ...PROFILE_NUM, ...PROFILE_BOOL, '过敏-乳', '过敏-乳糖不耐受', '过敏-大豆', '过敏-其他', '发生时间', '照片', '照片类别', '清空照片'],
-    饮食: ['餐次', '识别', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    饮食: ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     日确认: ['完整', '日期', '时间来源'],
     产品服用: ['产品', '关联建议', '取消关联建议', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     补剂: ['名称', '成分', '清空成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '清空停用日期', '来源', '时间来源', '照片', '照片类别', '清空照片'],
@@ -587,7 +679,7 @@ function correctRecord(ctx, opts) {
   if (type === '档案') {
     if (applyProfileFlags(rec, opts)) changed = true;
   } else if (type === '饮食') {
-    for (const k of ['餐次', '识别', '来源', '提交方式', '点评']) {
+    for (const k of ['餐次', '识别', '来源', '提交方式', '点评', '蛋白节点']) {
       if (a.has(opts, k)) { rec[k] = a.one(opts, k); changed = true; }
     }
     for (const c of CATEGORIES) {
@@ -596,6 +688,7 @@ function correctRecord(ctx, opts) {
     for (const n of NUTRIENTS) {
       if (a.has(opts, n)) { rec.估算[n] = a.parseNum(a.one(opts, n), '--' + n); changed = true; }
     }
+    if (changed) rec.主营养素 = targets.mainNutrient(rec.分类);
   } else if (type === '日确认') {
     if (a.has(opts, '完整')) { rec.完整 = a.parseBool(a.one(opts, '完整'), '--完整'); changed = true; }
     if (a.has(opts, '日期')) { rec.发生时间 = dayStart(a.parseDateArg(a.one(opts, '日期'), '--日期')); changed = true; }

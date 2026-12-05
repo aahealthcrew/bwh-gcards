@@ -51,17 +51,17 @@ test('产品卡不去重：同一张深蓝卡发 3 次、浅蓝卡 1 次，当�
   ok(['validate', '--data-dir', dir]);
 });
 
-test('建议：同日同款产品替代、计划保护、多份关联打卡、更正建议文案、纯食物建议不互相替代', (root) => {
+test('建议：同日同款可以叠加、计划保护、多份关联打卡、更正建议文案、纯食物建议不互相替代', (root) => {
   const dir = path.join(root, 'BWH健康记录');
 
-  // 同日同款产品的新建议自动替代旧建议，旧建议行不改写
+  // 负责人 2026-12-05：同日同款不再自动替代，已服用加已建议叠到单日上限为止。旧行仍不改写。
   const s1 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:1', '--产品建议', '深蓝:1', '--依据', '示例依据一'], { BWH_NOW: '2026-12-03T12:30:00+08:00' });
   const sugBefore = fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8');
-  const s2 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '全天', '--缺口', '蛋白:2', '--产品建议', '深蓝:2', '--依据', '示例依据二'], { BWH_NOW: '2026-12-03T13:00:00+08:00' });
+  const s2 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:2', '--产品建议', '深蓝:2', '--依据', '示例依据二'], { BWH_NOW: '2026-12-03T13:00:00+08:00' });
   assert.strictEqual(fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8').startsWith(sugBefore), true, '旧建议行不改写');
-  assert.deepStrictEqual(s2.替代了, [s1.记录.id]);
-  assert.strictEqual(ok(['get', '--data-dir', dir, '--id', s1.记录.id]).记录.当前状态, '被替代');
-  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已建议.深蓝, 2, '不叠加，只算最新那条');
+  assert.deepStrictEqual(s2.替代了, []);
+  assert.strictEqual(ok(['get', '--data-dir', dir, '--id', s1.记录.id]).记录.当前状态, '已建议');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已建议.深蓝, 3, '叠加：1 份加 2 份');
 
   // 多份建议关联打卡：打卡第 1 份不重复计、未完结；打卡第 2 份后自动变「已服用」
   const pr1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--关联建议', s2.记录.id, '--发生时间', '2026-12-03T14:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-03T14:00:00+08:00' });
@@ -69,8 +69,8 @@ test('建议：同日同款产品替代、计划保护、多份关联打卡、�
   assert.deepStrictEqual(pr1.该建议尚余份数, { 深蓝: 1 });
   const ldMid = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']);
   assert.strictEqual(ldMid.产品.已服用.深蓝, 1);
-  assert.strictEqual(ldMid.产品.已建议.深蓝, 1);
-  assert.strictEqual(ldMid.产品合计份数.深蓝, 2);
+  assert.strictEqual(ldMid.产品.已建议.深蓝, 2, 's2 还剩 1 份，s1 的 1 份仍在');
+  assert.strictEqual(ldMid.产品合计份数.深蓝, 3);
 
   const pr2 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--关联建议', s2.记录.id, '--发生时间', '2026-12-03T17:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-03T17:00:00+08:00' });
   assert.strictEqual(pr2.建议状态变更.新状态, '已服用');
@@ -90,7 +90,7 @@ test('建议：同日同款产品替代、计划保护、多份关联打卡、�
   ok(['suggest', 'status', '--data-dir', dir, '--id', other.记录.id, '--新状态', '已取消', '--原因', '用户取消'], { BWH_NOW: '2026-12-04T09:10:00+08:00' });
   assert.strictEqual(ok(['get', '--data-dir', dir, '--id', other.记录.id]).记录.当前状态, '已取消');
   // 用户确认替换计划
-  const rep = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-04', '--范围', '全天', '--产品建议', '深蓝:2', '--依据', '用户确认调整', '--替换计划'], { BWH_NOW: '2026-12-04T09:15:00+08:00' });
+  const rep = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-04', '--范围', '单餐', '--产品建议', '深蓝:2', '--依据', '用户确认调整', '--替换计划'], { BWH_NOW: '2026-12-04T09:15:00+08:00' });
   assert.deepStrictEqual(rep.替代了, [plan.记录.id]);
 
   // 同日纯食物建议（无产品建议）：午餐和晚餐单餐不互相自动替代
@@ -105,9 +105,9 @@ test('建议：同日同款产品替代、计划保护、多份关联打卡、�
 
   // validate 认得这些引用关系；已更正的只有 s2 那一条
   const valRes = ok(['validate', '--data-dir', dir]);
-  assert.strictEqual(valRes.记录总数, 14);
+  assert.strictEqual(valRes.记录总数, 13);
   assert.strictEqual(valRes.已更正条数, 1);
-  assert.strictEqual(valRes.有效记录数, 13);
+  assert.strictEqual(valRes.有效记录数, 12);
 });
 
 // 撤销和第二期的关系（负责人 2026-12-05 对第 5 步报告待确认第 6 条的答复）：
@@ -186,15 +186,15 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   // 占位参数下 ledger 和 check-ul 都不报错
   const ld1 = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-01']);
   assert.strictEqual(ld1.目标.能量.下限, null);
-  assert.strictEqual(ld1.产品营养合计.蛋白, null);
-  assert.ok(ld1.暂未覆盖.includes('深蓝每份含量'));
+  assert.strictEqual(ld1.产品营养合计.蛋白, 16);
+  assert.ok(!ld1.暂未覆盖.includes('深蓝每份含量'));
 
   const ul1 = ok(['check-ul', '--data-dir', dir, '--日期', '2026-12-01']);
   assert.strictEqual(ul1.说明, '这项核对没有算食物，实际摄入会更高。');
   assert.strictEqual(ul1.补剂.length, 1);
   const noUlNames = ul1.逐项.filter((x) => x.处理 === '不比较').map((x) => x.营养素).sort();
   assert.deepStrictEqual(noUlNames, ['维生素B1', '维生素B12', '维生素B2', '钾', '镁']);
-  assert.strictEqual(ul1.逐项.find((x) => x.营养素 === '钙').状态, '暂未覆盖');
+  assert.strictEqual(ul1.逐项.find((x) => x.营养素 === '钙').状态, '未超过');
   // 12-03 已停用，补剂应为空
   const ul3 = ok(['check-ul', '--data-dir', dir, '--日期', '2026-12-03']);
   assert.strictEqual(ul3.补剂.length, 0);

@@ -400,18 +400,21 @@ test('⑨ 中文路径、UTF-8 无 BOM、写 LF 读 CRLF、目录定位与版本
 });
 
 // ⑩ 营养卡回复里不出现任何数值目标；需要参数的地方回答「暂未覆盖」（对话层；这里只做静态检查）
-test('⑩（静态检查）参数全是占位，脚本给不出数值目标；细则里写着不出现数值目标', () => {
+test('⑩（静态检查）旧参数表仍是占位；UL 已按对照表填了不随年龄变化的成人值', () => {
   const params = JSON.parse(readSkill('config/params.json')).参数;
   const names = Object.keys(params);
   assert.ok(names.length > 0);
   for (const name of names) assert.strictEqual(params[name].值, null, `参数 ${name} 应当是占位`);
   const ul = JSON.parse(readSkill('config/ul.json'));
+  assert.deepStrictEqual(ul.未制定UL.slice().sort(), ['维生素B1', '维生素B12', '维生素B2', '钾', '镁']);
+  for (const name of ul.未制定UL) assert.strictEqual(ul.营养素[name].UL, null, name + ' 未制定 UL，不该填数');
   for (const [name, item] of Object.entries(ul.营养素)) {
-    assert.strictEqual(item.UL, null, `UL ${name} 应当是占位`);
-    assert.strictEqual(item.单位, null);
+    if (ul.未制定UL.includes(name)) continue;
+    assert.strictEqual(typeof item.UL, 'number', `UL ${name} 应当已填写`);
+    assert.ok(item.单位, `UL ${name} 应当有单位`);
   }
-  assert.ok(readSkill('project/营养卡.md').includes('不出现数值目标'));
   assert.ok(readSkill('SKILL.md').includes('回答「暂未覆盖」'));
+  assert.ok(readSkill('project/营养卡.md').includes('**状态：已开放。**'));
 });
 
 // ---------- 首期数据层的其他检查（不在十条里） ----------
@@ -1188,7 +1191,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const dir = path.join(root, '参数检查');
   const files = [
     { file: 'project/身份卡.md', commands: [['profile', 'set']] },
-    { file: 'project/营养卡.md', commands: [['meal', 'add'], ['day', 'complete'], ['correct']] },
+    { file: 'project/营养卡.md', commands: [['meal', 'add'], ['day', 'complete'], ['correct'], ['suggest', 'add'], ['ledger'], ['check-ul']] },
     { file: 'project/产品卡.md', commands: [['product', 'add'], ['correct'], ['list']] }
   ];
   for (const { file, commands } of files) {
@@ -1209,9 +1212,9 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // help：每个命令都带「期」，分期和开发说明 10.6 节一致
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
-  assert.deepStrictEqual(byPhase('首期'), ['correct', 'day complete', 'meal add', 'product add', 'profile get', 'profile set', 'validate', 'view']);
+  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'ledger', 'meal add', 'product add', 'profile get', 'profile set', 'suggest add', 'suggest list', 'suggest status', 'validate', 'view']);
   assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'photo time', 'rules add', 'where']);
-  assert.deepStrictEqual(byPhase('第二期'), ['check-ul', 'ledger', 'month', 'suggest add', 'suggest list', 'suggest status', 'supplement add', 'week']);
+  assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
   assert.strictEqual(help.命令.length, 23);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {

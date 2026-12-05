@@ -28,6 +28,11 @@
   .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
   .photos img { width: 160px; height: 160px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #eee; }
   .empty { color: var(--soft); }
+  .bar { position: relative; height: 10px; margin: 6px 0 2px; background: #e6ebf0; border-radius: 999px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: #8aa0b2; }
+  .bar.protein > i { background: #6f8f72; }
+  .bar.fiber > i { background: #c4a15a; }
+  .bar-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #1f2933; }
   @media (max-width: 720px) { main { grid-template-columns: 1fr; } nav { position: static; } }
 </style>
 </head>
@@ -148,6 +153,47 @@
     return table;
   }
 
+  function resourceBar(kind, value, full, mark) {
+    var row = el('div');
+    var track = el('div', 'bar ' + kind);
+    var fill = document.createElement('i');
+    var pct = full > 0 ? Math.max(0, Number(value) / full * 100) : 0;
+    fill.style.width = Math.min(pct, 100) + '%';
+    track.appendChild(fill);
+    if (mark !== null && mark !== undefined && full > 0) {
+      var tick = el('span', 'bar-mark');
+      tick.style.left = Math.min(100, Number(mark) / full * 100) + '%';
+      track.appendChild(tick);
+    }
+    row.appendChild(track);
+    return row;
+  }
+
+  function renderBars(ledger) {
+    var slot = ledger.能量槽 || {};
+    var box = el('div');
+    box.appendChild(el('h3', null, '今天的三条'));
+    if (!slot.可用) {
+      box.appendChild(el('p', 'muted', '暂未覆盖：' + ((slot.暂未覆盖 || []).join('、') || '还不能算')));
+      return box;
+    }
+    var got = ((ledger.含产品摄入 || {}).全天) || {};
+    var selected = slot.所选 || {};
+    var rows = [
+      ['能量', 'energy', got.能量, selected.上沿, selected.下沿],
+      ['蛋白', 'protein', got.蛋白, (slot.蛋白 || {}).下限, null],
+      ['膳食纤维', 'fiber', got.膳食纤维, slot.纤维下限, null]
+    ];
+    rows.forEach(function (r) {
+      var line = el('p');
+      line.appendChild(document.createTextNode(r[0] + ' 约 ' + show(r[2])));
+      box.appendChild(line);
+      if (r[3] !== null && r[3] !== undefined) box.appendChild(resourceBar(r[1], r[2], r[3], r[4]));
+    });
+    if (slot.提示) box.appendChild(el('p', null, slot.提示));
+    return box;
+  }
+
   function renderDay(date) {
     current = date;
     renderNav($('search').value.trim());
@@ -171,6 +217,7 @@
     });
     box.appendChild(el('h3', null, '当日账本'));
     box.appendChild(sum);
+    box.appendChild(renderBars(ledger));
     var flags = el('p');
     flags.appendChild(el('span', 'tag', '完整：' + (ledger.完整 === true ? '用户已确认' : ledger.完整 === false ? '用户确认不完整' : '未确认')));
     var counts = ledger.产品 || {};

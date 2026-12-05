@@ -24,12 +24,12 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 |---|---|---|---|
 | 启动卡 | 未开放 | `profile get` | `project/启动卡.md` |
 | 身份卡 | 已开放 | `where`、`rules add`、`profile get`、`profile set` | `project/身份卡.md` |
-| 营养卡 | 未开放 | `meal add`、`day complete` | `project/营养卡.md` |
+| 营养卡 | 已开放 | `meal add`、`day complete`、`ledger`、`suggest add`、`check-ul` | `project/营养卡.md` |
 | 深蓝卡、浅蓝卡 | 已开放 | `profile get`、`product add`、`list`、`correct` | `project/产品卡.md` |
 | 药物卡 | 未开放（第二期实现） | 不写入 | `project/药物卡.md` |
 | 运动记录卡 | 未开放（第二期） | 无 | 无 |
 
-表里的命令：「已开放」的卡在对话里调用，其余的等对话流程开放以后再用。记错了用 `correct`，多拍了一张用 `correct --撤销 true`（都是追加一条，旧记录不动）。用户想看记录就运行 `view`，把返回的 `查看页` 路径告诉用户。`ledger`、`check-ul`、`week`、`month`、`suggest`、`supplement` 是**第二期命令，首期不调用**。
+表里的命令：「已开放」的卡在对话里调用，其余的等对话流程开放以后再用。记错了用 `correct`，多拍了一张用 `correct --撤销 true`（都是追加一条，旧记录不动）。用户想看记录就运行 `view`，把返回的 `查看页` 路径告诉用户。`week`、`month`、`supplement add` 是**第二期命令，首期不调用**。
 
 ## 回复结构
 
@@ -47,7 +47,7 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 - **读写用户数据只通过 scripts/ 命令**，不用 Read、Edit、Write 碰用户数据目录，照片也由脚本复制进去。
 - **用户级设置文件也一样**：只在用户明确同意后用 `bw rules add` 加允许规则，不用 Read、Edit、Write 去读它、改它。
 - 数据只存本地，外发由用户自己操作。数据目录在哪由脚本决定，不用去找，也不要改插件里的 `config/settings.json`。
-- **参数一律是占位**：本技能不含任何健康数值，轮到用参数的地方回答「暂未覆盖」。
+- **参数表仍是占位**：`config/params.json` 的参数值都是 null。能量槽的数字在 `config/calc.json`，由脚本算。档案缺活动档、目标方向，或性别不是男/女时，能量槽回答「暂未覆盖」，不从自由文本的运动习惯猜测。
 
 ## 调用 bw.js
 

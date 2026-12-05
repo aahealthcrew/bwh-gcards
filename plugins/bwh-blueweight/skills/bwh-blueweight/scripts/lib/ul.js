@@ -6,7 +6,8 @@
 
 const q = require('./query');
 const ledger = require('./ledger');
-const { take } = require('./params');
+const { productContent, loadCalc } = require('./targets');
+const path = require('path');
 
 function round(x) {
   return Math.round(x * 1e4) / 1e4;
@@ -22,8 +23,9 @@ function checkUl(all, date, params, ul) {
   const totals = ledger.productTotals(productCounts);
   const supplements = q.supplementsOn(all, date);
   const missing = new Set();
+  const calc = process.env.BWH_PARAMS_FILE ? null : loadCalc(path.resolve(__dirname, '../..'));
   const content = {};
-  for (const p of ledger.PRODUCTS) content[p] = take(params, p + '每份含量', missing);
+  for (const p of ledger.PRODUCTS) content[p] = productContent(params, calc, p, missing);
   const noUl = Array.isArray(ul.未制定UL) ? ul.未制定UL : [];
 
   const rows = [];
