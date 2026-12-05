@@ -2,7 +2,8 @@
 // 派生文件（派生/ 和 查看记录.html）：只从 data/ 生成，删掉或改坏了都能原样重建。
 // 每次全部重新生成（先算好全部内容再落盘，旧的、多余的文件删掉），所以同一个数据目录每次得到的文件完全一样。
 // 分期（开发说明 v1.3 第 1 节）：首期只用查看页「按日期浏览照片、记录、产品打卡」这一部分；
-// 目标.json、账本/、周报/、摘要/ 和页面里的「周对比」是第二期的内容，现在已经写好，照旧一并生成，不删。
+// 目标.json、账本/、周报/、摘要/ 和页面里的「周对比」是第二期的内容，代码留着，不删。
+// 查看页默认不嵌入周对比。环境变量 BWH_SHOW_WEEK=1 才写入页面并保留那一块。派生/周报仍照旧生成。
 
 const fs = require('fs');
 const path = require('path');
@@ -157,11 +158,25 @@ function summaryMarkdown(day, suggestions, servings) {
   return lines.join('\n');
 }
 
+// 首期默认关。只有显式设成 1 才在查看页显示周对比。别的值（包括空）都当关。
+function showWeekCompare() {
+  return process.env.BWH_SHOW_WEEK === '1';
+}
+
+// 关掉时从生成的页面里拿掉周对比那一块。模板源文件不动，代码留着。
+function stripWeekBlocks(html) {
+  return html
+    .replace(/\s*<!--BWH_WEEK_START-->[\s\S]*?<!--BWH_WEEK_END-->/g, '')
+    .replace(/\s*\/\*BWH_WEEK_JS_START\*\/[\s\S]*?\/\*BWH_WEEK_JS_END\*\//g, '')
+    .replace(/\s*\/\*BWH_WEEK_CALL_START\*\/[\s\S]*?\/\*BWH_WEEK_CALL_END\*\//g, '');
+}
+
 // 把数据嵌进模板。< 转义成 <，数据里的文字不会把 script 标签提前关掉。
-function renderHtml(template, data) {
-  if (!template.includes(MARKER)) throw new DataError('template_broken', 'templates/查看记录.html 里找不到数据槽位', null);
+function renderHtml(template, data, showWeek) {
+  const html = showWeek ? template : stripWeekBlocks(template);
+  if (!html.includes(MARKER)) throw new DataError('template_broken', 'templates/查看记录.html 里找不到数据槽位', null);
   const json = JSON.stringify(data).replace(/</g, '\\u003c');
-  return template.replace(MARKER, () => json);
+  return html.replace(MARKER, () => json);
 }
 
 // 重新生成全部派生文件。info 是 ensureDataDir 的返回值。
@@ -194,7 +209,10 @@ function regenerate(info, all, params, template, problems) {
     written.push(`派生/周报/${name}`);
   }
 
-  const html = renderHtml(template, page);
+  const showWeek = showWeekCompare();
+  const embedded = Object.assign({}, page);
+  if (!showWeek) delete embedded.周对比;
+  const html = renderHtml(template, embedded, showWeek);
   fs.writeFileSync(path.join(info.dir, '查看记录.html'), html, 'utf8');
   written.push('查看记录.html');
 
@@ -206,4 +224,4 @@ function regenerate(info, all, params, template, problems) {
   return { 写入的文件: written, 删除的旧文件: removed, 日期数: page.日期列表.length, 周数: page.周对比.length, 计算基准时间: asOf };
 }
 
-module.exports = { pageData, summaryMarkdown, renderHtml, regenerate, syncDir, pickSuggestion };
+module.exports = { pageData, summaryMarkdown, renderHtml, regenerate, syncDir, pickSuggestion, showWeekCompare };

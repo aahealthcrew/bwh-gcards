@@ -248,7 +248,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(mo.合计.能量, 10);
 
   // 生成派生文件和查看页
-  ok(['view', '--data-dir', dir]);
+  ok(['view', '--data-dir', dir], { BWH_SHOW_WEEK: '1' });
   const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
   assert.strictEqual(/https?:\/\//i.test(html), false, '离线查看页不得包含外链');
   const m = /<script type="application\/json" id="bwh-data">([\s\S]*?)<\/script>/.exec(html);
@@ -272,7 +272,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
   fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
   // 换一个 BWH_NOW 再次运行 view，结果仍然应当一模一样（不依赖系统当前时钟）
-  ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:59:59+08:00' });
+  ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:59:59+08:00', BWH_SHOW_WEEK: '1' });
   const snapDerived2 = readTree(path.join(dir, '派生'));
   const snapHtml2 = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
   assert.deepStrictEqual(snapDerived2, snapDerived1, '重建后的派生/ 应当和删除前逐字一致');

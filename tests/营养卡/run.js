@@ -4,6 +4,7 @@
 // 运行：node tests/营养卡/run.js
 
 const h = require('../helpers');
+const fs = require('fs');
 const { assert, path, ok, fail, suite, SKILL_DIR } = h;
 const targets = require(path.join(SKILL_DIR, 'scripts', 'lib', 'targets'));
 const t = suite('BlueWeight 营养卡能量槽');
@@ -125,6 +126,20 @@ test('未确认完整日不做全天产品推荐；单日上限先到先停；�
   const skipped = ul.逐项.filter((x) => x.处理 === '不比较').map((x) => x.营养素).sort();
   assert.deepStrictEqual(skipped, ['维生素B1', '维生素B12', '维生素B2', '钾', '镁']);
   assert.ok(ul.补剂说明 && ul.补剂说明.includes('按「无」计算'));
+});
+
+test('默认查看页不出现周对比', (root) => {
+  const dir = path.join(root, '查看页');
+  ok(['init', '--data-dir', dir]);
+  ok(['view', '--data-dir', dir]);
+  const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  assert.strictEqual(html.includes('周对比'), false, '默认生成的查看页不得出现周对比');
+  assert.strictEqual(html.includes('weeks-section'), false);
+  assert.ok(html.includes('今天的三条'));
+  const m = /<script type="application\/json" id="bwh-data">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(m, '查看页应当嵌有 bwh-data');
+  const data = JSON.parse(m[1]);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(data, '周对比'), false);
 });
 
 t.done();

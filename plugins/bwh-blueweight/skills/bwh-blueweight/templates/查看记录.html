@@ -47,10 +47,12 @@
     <div id="days"></div>
   </nav>
   <div id="content">
+    <!--BWH_WEEK_START-->
     <section id="weeks-section">
       <h2>周对比</h2>
       <div id="weeks"></div>
     </section>
+    <!--BWH_WEEK_END-->
     <section id="day-section">
       <h2 id="day-title"></h2>
       <div id="day"></div>
@@ -99,6 +101,7 @@
     if (!shown) box.appendChild(el('p', 'empty', keyword ? '没有匹配的日期' : '还没有记录'));
   }
 
+  /*BWH_WEEK_JS_START*/
   function renderWeeks() {
     var box = $('weeks');
     box.textContent = '';
@@ -122,6 +125,7 @@
     box.appendChild(table);
     box.appendChild(el('p', 'muted', '平均值的分母是用户确认完整的天数；实际服用只统计拍过的产品卡。参数是占位的项显示「暂未覆盖」。'));
   }
+  /*BWH_WEEK_JS_END*/
 
   function mealTable(meals) {
     var table = el('table');
@@ -294,7 +298,9 @@
   $('search').addEventListener('input', function () { renderNav($('search').value.trim()); });
   var profile = D.档案 || null;
   $('meta').textContent = (profile && profile.昵称 ? profile.昵称 + ' · ' : '') + (dates.length ? '共 ' + dates.length + ' 天有记录' : '还没有记录') + (D.计算基准时间 ? ' · 数据截止 ' + D.计算基准时间 : '') + ' · 本页离线可用，数据只存在这台电脑上';
+  /*BWH_WEEK_CALL_START*/
   renderWeeks();
+  /*BWH_WEEK_CALL_END*/
   renderDay(dates.length ? dates[dates.length - 1] : null);
 })();
 </script>
