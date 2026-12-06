@@ -173,14 +173,12 @@ test('默认查看页不出现周对比', (root) => {
   const dir = path.join(root, '查看页');
   ok(['init', '--data-dir', dir]);
   ok(['view', '--data-dir', dir]);
-  const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
-  assert.strictEqual(html.includes('周对比'), false, '默认生成的查看页不得出现周对比');
-  assert.strictEqual(html.includes('weeks-section'), false);
-  assert.ok(html.includes('今天的三条'));
-  const m = /<script type="application\/json" id="bwh-data">([\s\S]*?)<\/script>/.exec(html);
-  assert.ok(m, '查看页应当嵌有 bwh-data');
-  const data = JSON.parse(m[1]);
-  assert.strictEqual(Object.prototype.hasOwnProperty.call(data, '周对比'), false);
+  const page = h.viewFiles(dir);
+  assert.strictEqual(page.html.includes('周对比'), false, '默认生成的查看页不得出现周对比');
+  assert.strictEqual(page.html.includes('weeks-section'), false);
+  assert.strictEqual(page.js.includes('周对比'), false, '数据文件里也没有周对比');
+  assert.ok(page.html.includes('今天的三条'));
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(page.data, '周对比'), false);
 });
 
 t.done();

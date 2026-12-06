@@ -15,6 +15,12 @@ const datadir = require('./lib/datadir');
 const schemaMod = require('./lib/schema');
 const write = require('./lib/write');
 const compute = require('./lib/compute');
+const rebuild = require('./lib/rebuild');
+
+// 写入成功以后自动重建（负责人 2026-12-06《打卡后自动更新执行指令》第 2 节）：所有写数据的命令，写入成功后在同一次调用里
+// 全量重建派生文件和查看页数据。按权限一栏判断：权限是「写」的命令都带，以后新增的写命令不用另外写代码。
+// 不带的只有下面两个，它们不记东西：init（只建目录）、view（自己就是重建）。
+const NO_AUTO_REBUILD = new Set(['init', 'view']);
 
 // 子命令一经发布就不再改名（待确认-16 的答复）。权限一栏：「写」的命令会在数据目录不存在时建立它；
 // 「写设置」的命令不碰数据目录，只改用户级设置文件（rules add：用户同意后追加两条允许规则，写前备份）。
@@ -40,7 +46,7 @@ const COMMANDS = {
   'check-ul': { run: compute.checkUlCmd, 权限: '只读', 期: '首期', 说明: '某一天的 UL 核对（只算不写；未制定 UL 的项不比较）' },
   week: { run: compute.weekCmd, 权限: '只读', 期: '第二期', 说明: '周报（只算不写）' },
   month: { run: compute.monthCmd, 权限: '只读', 期: '第二期', 说明: '月报（只算不写）' },
-  view: { run: compute.viewCmd, 权限: '写', 期: '首期', 说明: '重新生成派生文件和离线查看页' },
+  view: { run: compute.viewCmd, 权限: '写', 期: '首期', 说明: '手动兜底：重新生成派生文件和查看页数据。平时写入命令成功后已经自动重建，不必运行；查看页打不开、数据文件丢了或内容不对时运行一次，结果和自动重建一样' },
   validate: { run: compute.validateCmd, 权限: '只读', 期: '首期', 说明: '校验 data/ 里的全部记录' }
 };
 
@@ -67,7 +73,7 @@ function helpCmd() {
   // 第二期命令：已经写好，但第二期才启用。列出来是让人知道有这些命令，首期的对话不调用。
   const second = Object.keys(COMMANDS).filter((name) => COMMANDS[name].期 === '第二期');
   return {
-    说明: '每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。参数都写成 --参数名 值；值里有空格或特殊符号时用单引号包住。不要走标准输入传数据。用户数据只由本脚本读写。',
+    说明: '每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。参数都写成 --参数名 值；值里有空格或特殊符号时用单引号包住。不要走标准输入传数据。用户数据只由本脚本读写。权限为「写」的命令（init、view 除外）写入成功后自动重建派生文件和查看页数据，返回里带「查看页已更新」和「查看页」（查看页文件的路径）；「查看页已更新」是 false 时记录已经写入，回复照常，另加一句返回里「回复时加一句」的那句话。',
     分期: '「期」为第二期的命令已经写好，但第二期才启用，首期不调用：' + second.join('、'),
     数据目录: '数据目录的位置由 lib/datadir.js 决定：--data-dir（只给测试用）→ 环境变量 BWH_DATA_DIR → ~/.bwh/settings.json 的 data_dir → 插件里的默认值 ~/BWH健康记录',
     命令: Object.keys(COMMANDS).map((name) => ({ 命令: name, 期: COMMANDS[name].期, 权限: COMMANDS[name].权限, 说明: COMMANDS[name].说明 })),
@@ -119,7 +125,9 @@ function main() {
     dataDirSource = resolved.来源;
   }
   const ctx = { skillDir: SKILL_DIR, schema, dataDir, dataDirSource };
-  emit({ ok: true, data: def.run(ctx, opts) }, 0);
+  const data = def.run(ctx, opts);
+  // 写入成功才走到这里（写入失败在 def.run 里抛错）。重建失败不往外抛，只在返回里标出来：记录已经写进 data/。
+  emit({ ok: true, data: def.权限 === '写' && !NO_AUTO_REBUILD.has(cmd.name) ? Object.assign({}, data, rebuild.afterWrite(ctx)) : data }, 0);
 }
 
 try {

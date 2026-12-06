@@ -7,6 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const { spawnSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -14,6 +15,8 @@ const SKILL_DIR = path.join(REPO_ROOT, 'plugins', 'bwh-blueweight', 'skills', 'b
 const BW = path.join(SKILL_DIR, 'scripts', 'bw.js');
 // 测试里固定的「现在」
 const NOW = '2026-12-04T10:00:00+08:00';
+// 查看页分两个文件（负责人 2026-12-06《打卡后自动更新执行指令》第 3 节）：外壳 查看记录.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
+const VIEW_DATA_REL = '派生/查看页数据.js';
 
 function runBw(args, envExtra) {
   const env = Object.assign({}, process.env, { BWH_NOW: NOW }, envExtra || {});
@@ -105,6 +108,24 @@ function readSkill(rel) {
   return fs.readFileSync(path.join(SKILL_DIR, rel), 'utf8');
 }
 
+// 读出查看页的外壳、数据文件，和数据文件里的数据
+function viewFiles(dir) {
+  const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const js = fs.readFileSync(path.join(dir, ...VIEW_DATA_REL.split('/')), 'utf8');
+  return { html, js, data: parseViewData(js) };
+}
+
+// 数据文件里的数据。数据文件的写法是固定的：第一行注释，第二行 window.BWH_VIEW_DATA = {…};
+// 这里按写法取出中间的 JSON 来解析（得到的是普通对象，可以直接比较），再把整个文件当脚本编译一遍，证明浏览器能执行
+function parseViewData(js) {
+  const lines = js.split('\n');
+  assert.ok(lines[0].startsWith('//'), '数据文件第一行应当是注释');
+  const m = /^window\.BWH_VIEW_DATA = (\{.*\});$/.exec(lines[1]);
+  assert.ok(m, '数据文件第二行应当是 window.BWH_VIEW_DATA = {…};');
+  new vm.Script(js);
+  return JSON.parse(m[1]);
+}
+
 // 一组测试。test() 给每个用例一个空的临时目录，用完删掉；done() 打印合计，有失败时退出码 1。
 function suite(title) {
   let passed = 0;
@@ -148,4 +169,4 @@ function profileBaseArgs(dir) {
   ];
 }
 
-module.exports = { assert, fs, os, path, REPO_ROOT, SKILL_DIR, BW, NOW, runBw, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs };
+module.exports = { assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs };

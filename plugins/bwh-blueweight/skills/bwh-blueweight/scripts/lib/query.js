@@ -21,6 +21,8 @@ function isLive(r) {
 }
 
 // 读 data/ 下五个文件。返回 { 文件, records, problems }
+// 每条记录带上 _file（在哪个文件里）和 _line（在文件里的行号，从 1 起），只给脚本内部排序用；
+// 输出给调用方以前由 compute.js 的 cleanRecord 去掉，不写回文件。
 function loadData(dataDir) {
   const 文件 = {};
   const records = [];
@@ -29,7 +31,7 @@ function loadData(dataDir) {
     const r = store.readFile(path.join(dataDir, 'data', f));
     文件[f.replace('.jsonl', '')] = r;
     for (const p of r.problems) problems.push({ 文件: f, ...p });
-    for (const rec of r.records) records.push(Object.assign({ _file: f }, rec));
+    for (let i = 0; i < r.records.length; i++) records.push(Object.assign({ _file: f, _line: r.lineNumbers[i] }, r.records[i]));
   }
   return { 文件, records, problems };
 }
@@ -177,11 +179,48 @@ function supplementsOn(all, date) {
   return effective(all, '补剂').filter((r) => typeof r.开始日期 === 'string' && r.开始日期 <= date && (r.停用日期 === null || r.停用日期 === undefined || r.停用日期 > date));
 }
 
-// 当前档案：按发生时间排最后一条没有更正过的档案记录（更正早期的旧档案不会盖掉新档案）
+// 档案的先后（负责人 2026-12-06《打卡后自动更新执行指令》第 1 节）：按记录时间排，同一秒写的再按文件里的行号，取最后一条。
+// 编号里带随机数，以前同一秒写两条档案时取哪一条是随机的；现在只看记录时间和行号，结果确定。
+// 更正记录占被更正那一条原来的位置（记录时间和行号都用最初那一条的）：读取以更正后的为准，更正早期的档案不会盖掉后来写的。
+// 每一项是 { r, time, day }：r 是还起作用的档案记录；time 是它从什么时候起有效；day 是 time 按日界线算的那一天。
+function profileTimeline(all) {
+  const byId = new Map();
+  for (const r of all) if (r && typeof r.id === 'string') byId.set(r.id, r);
+  const rootOf = (r) => {
+    let cur = r;
+    for (let i = 0; i < 100; i++) {
+      const prev = typeof cur.更正自 === 'string' ? byId.get(cur.更正自) : null;
+      if (!prev) break;
+      cur = prev;
+    }
+    return cur;
+  };
+  return effective(all, '档案')
+    .map((r) => {
+      const root = rootOf(r);
+      return { r, time: root.记录时间, line: root._line || 0 };
+    })
+    .sort((x, y) => compareTime(x.time, y.time) || x.line - y.line || (x.r.id < y.r.id ? -1 : x.r.id > y.r.id ? 1 : 0))
+    .map((x) => ({ r: x.r, time: x.time, day: belongDate(x.time) }));
+}
+
+// 当前档案：按上面的先后排，最后一条
 function currentProfile(all) {
-  const list = effective(all, '档案')
-    .sort((x, y) => compareTime(x.发生时间, y.发生时间) || compareTime(x.记录时间, y.记录时间) || (x.id < y.id ? -1 : 1));
-  return list.length ? list[list.length - 1] : null;
+  const list = profileTimeline(all);
+  return list.length ? list[list.length - 1].r : null;
+}
+
+// 某一天有效的档案（同指令已定 Q3：改档案后，每一天的账本用那一天当时有效的档案算目标；改档案只影响改的那天及以后）。
+// 取「起效的那一天」在这一天（含）以前的最后一条。起效的那一天 = 档案写入时刻按日界线算的那一天（凌晨 4 点以前算前一天）。
+// 建档以前的日子没有「当时有效的档案」，用最早的那一条（否则补记到建档以前的日子就没有目标）。
+// timeline 是 profileTimeline(all) 的结果：一次查很多天时由调用方排一次传进来，不用每一天都重排；不传就自己排。
+function profileOn(all, date, timeline) {
+  const list = timeline || profileTimeline(all);
+  let pick = null;
+  for (const item of list) {
+    if (item.day <= date) pick = item.r;
+  }
+  return pick || (list.length ? list[0].r : null);
 }
 
 // 有记录的所有日期，升序。已被更正或撤销的记录不算；撤销记录自己也不算
@@ -219,4 +258,4 @@ function hasRecords(dataDir) {
   return false;
 }
 
-module.exports = { loadData, withStatus, isLive, effective, currentOf, dayOf, belongDay, mealsOn, productsOn, suggestionsOn, activeSuggestionsOn, dayConfirmation, supplementsOn, currentProfile, allDays, asOf, findById, hasRecords, compareTime };
+module.exports = { loadData, withStatus, isLive, effective, currentOf, dayOf, belongDay, mealsOn, productsOn, suggestionsOn, activeSuggestionsOn, dayConfirmation, supplementsOn, currentProfile, profileTimeline, profileOn, allDays, asOf, findById, hasRecords, compareTime };

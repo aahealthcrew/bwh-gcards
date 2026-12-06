@@ -247,14 +247,13 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(mo.完整天数, 2);
   assert.strictEqual(mo.合计.能量, 10);
 
-  // 生成派生文件和查看页
+  // 生成派生文件和查看页。上面每一步写入都已自动重建过（不带周对比）；这里用手动兜底 view 再生成一次，设 BWH_SHOW_WEEK=1 带上周对比
   ok(['view', '--data-dir', dir], { BWH_SHOW_WEEK: '1' });
-  const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
-  assert.strictEqual(/https?:\/\//i.test(html), false, '离线查看页不得包含外链');
-  const m = /<script type="application\/json" id="bwh-data">([\s\S]*?)<\/script>/.exec(html);
-  assert.ok(m, '查看页应当嵌有 bwh-data');
-  const embedded = JSON.parse(m[1]);
+  const first = h.viewFiles(dir);
+  assert.strictEqual(/https?:\/\//i.test(first.html), false, '离线查看页不得包含外链');
+  const embedded = first.data;
   assert.strictEqual(embedded.账本['2026-12-01'].已摄入.各餐[0].识别, '鸡肉</script>米饭');
+  assert.ok(first.html.includes('weeks-section'), '设了 BWH_SHOW_WEEK=1，外壳里留着周对比那一块');
 
   // 查看页里的周对比数字和 week 命令的输出完全一致
   assert.strictEqual(embedded.周对比.length, 1);
@@ -262,7 +261,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
 
   // 放一个多余旧文件，再删掉派生/和查看页，重新生成，完全一致
   const snapDerived1 = readTree(path.join(dir, '派生'));
-  const snapHtml1 = html;
+  const snapHtml1 = first.html;
   fs.writeFileSync(path.join(dir, '派生', '账本', '1999-01-01.json'), '{}', 'utf8');
   // 顺带验证 ledger/week 不读被改坏的派生文件
   fs.writeFileSync(path.join(dir, '派生', '账本', '2026-12-01.json'), '{"坏":true}', 'utf8');

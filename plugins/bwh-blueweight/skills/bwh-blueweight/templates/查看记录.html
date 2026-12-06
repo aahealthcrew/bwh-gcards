@@ -60,15 +60,15 @@
     </section>
   </div>
 </main>
-<script type="application/json" id="bwh-data">/*__BWH_DATA__*/null</script>
+<script src="派生/查看页数据.js" charset="utf-8"></script>
 <script>
 (function () {
   'use strict';
-  var D;
-  try {
-    D = JSON.parse(document.getElementById('bwh-data').textContent);
-  } catch (e) {
-    document.getElementById('meta').textContent = '页面里的数据读不出来。请让智能体重新运行 view 命令生成这一页。';
+  // 数据在同目录的 派生/查看页数据.js 里（上面用 script 标签从那个文件载入，赋给 window.BWH_VIEW_DATA）。每次记完东西这个文件都会换新的，按刷新就能看到。
+  // 读不到时只在页头说一句，不弹报错：数据文件丢了或被改坏都会这样，再记一条记录或者让智能体重新生成就恢复。
+  var D = window.BWH_VIEW_DATA;
+  if (!D || typeof D !== 'object') {
+    document.getElementById('meta').textContent = '页面里的数据读不出来。请在对话里告诉智能体「查看页打不开了」，它会重新生成；再记一条记录也会自动补上。';
     return;
   }
   var $ = function (id) { return document.getElementById(id); };

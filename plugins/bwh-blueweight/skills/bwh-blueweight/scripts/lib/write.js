@@ -603,7 +603,9 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     }
   }
 
-  const slot = targets.computeTargets(profile, calc);
+  // 所选档的上沿按「那一天有效的档案」算（负责人 2026-12-06《打卡后自动更新执行指令》已定 Q3，和当日账本用的同一条）；
+  // 过敏照旧按当前档案查（见 assertNoProductAllergy）。
+  const slot = targets.computeTargets(q.profileOn(all, date), calc);
   if (slot.可用 && slot.所选 && contentKnown) {
     const meals = q.mealsOn(all, date);
     const taken = q.productsOn(all, date);

@@ -6,9 +6,10 @@
 const fs = require('fs');
 const { stripBom } = require('./datadir');
 
-// 读一个 JSONL 文件。返回 { records, problems, lines, bom, exists }
+// 读一个 JSONL 文件。返回 { records, problems, lines, lineNumbers, bom, exists }
+// lineNumbers[i] 是 records[i] 在文件里的行号（从 1 起）：同一秒写下的两条记录要比先后时用（见 query.js 的档案排序）。
 function readFile(file) {
-  const out = { records: [], problems: [], lines: 0, bom: false, exists: fs.existsSync(file) };
+  const out = { records: [], problems: [], lines: 0, lineNumbers: [], bom: false, exists: fs.existsSync(file) };
   if (!out.exists) {
     out.problems.push({ 问题: '文件不存在' });
     return out;
@@ -42,6 +43,7 @@ function readFile(file) {
       return;
     }
     out.records.push(rec);
+    out.lineNumbers.push(i + 1);
   });
   return out;
 }

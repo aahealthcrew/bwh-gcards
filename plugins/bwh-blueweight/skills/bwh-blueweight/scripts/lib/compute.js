@@ -2,6 +2,7 @@
 // 只读、计算、派生和校验命令：where / rules add / init / photo time / profile get / list / get / ledger / check-ul / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
 // rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
+// view 重建派生文件和查看页（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
 // 分期（开发说明 v1.3 第 1、10.6 节）：ledgerCmd、checkUlCmd、weekCmd、monthCmd 是第二期命令（第二期，首期不调用），
 // 代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
 
@@ -16,13 +17,15 @@ const q = require('./query');
 const { loadParams, loadUl } = require('./params');
 const ledger = require('./ledger');
 const ulLib = require('./ul');
-const viewLib = require('./view');
+const rebuild = require('./rebuild');
 const { today, weekRange, monthRange } = require('./time');
 const a = require('./args');
 
+// 输出给调用方以前去掉脚本内部用的两个字段：_file（在哪个文件里）、_line（在文件里的第几行，同一秒写下的两条档案比先后时用）
 function cleanRecord(r) {
   const out = Object.assign({}, r);
   delete out._file;
+  delete out._line;
   return out;
 }
 
@@ -183,6 +186,8 @@ function whereCmd(ctx, opts) {
   };
   if (perm.已配规则.length) out.已配规则 = perm.已配规则;
   if (perm.提示) out.设置读取提示 = perm.提示;
+  // 查看页（外壳）在哪。记过东西或跑过 view 就有；还没有时是 null。数据文件在数据目录的 派生/查看页数据.js，不用打开
+  out.查看页 = fs.existsSync(path.join(ctx.dataDir, rebuild.SHELL_NAME)) ? path.join(ctx.dataDir, rebuild.SHELL_NAME) : null;
   return out;
 }
 
@@ -498,8 +503,8 @@ function profileGet(ctx, opts) {
   a.checkAllowed(opts, ['历史']);
   const showHistory = a.flagBool(opts, '历史', false);
   const state = readAll(ctx.dataDir);
-  const list = q.effective(state.all, '档案')
-    .sort((x, y) => q.compareTime(x.发生时间, y.发生时间) || q.compareTime(x.记录时间, y.记录时间) || (x.id < y.id ? -1 : 1));
+  // 先后和「当前档案」是同一个排法（query.js 的 profileTimeline：先按记录时间，同一秒写的按文件里的行号），所以 --历史 的最后一条就是当前档案
+  const list = q.profileTimeline(state.all).map((item) => item.r);
   const current = list.length ? cleanRecord(list[list.length - 1]) : null;
   const out = { 数据目录存在: state.inspect.存在, 档案: current, 历史条数: list.length };
   if (showHistory) out.历史 = list.map(cleanRecord);
@@ -600,17 +605,20 @@ function monthCmd(ctx, opts) {
 
 // ---------- 以上四个是第二期命令；以下是首期命令 ----------
 
+// 手动兜底（负责人 2026-12-06《打卡后自动更新执行指令》第 4 节）：写入命令成功以后已经自动重建，平时不必运行；
+// 查看页打不开、数据文件丢了或内容不对时运行一次。和自动重建是同一段代码（lib/rebuild.js），得到的文件逐字节一样。
 function viewCmd(ctx, opts) {
   a.checkAllowed(opts, []);
   const info = ensureDataDir(ctx.dataDir);
-  const loaded = q.loadData(info.dir);
-  const all = q.withStatus(loaded.records);
-  const params = loadParams(ctx.skillDir);
-  const template = fs.readFileSync(path.join(ctx.skillDir, 'templates', '查看记录.html'), 'utf8');
-  const res = viewLib.regenerate(info, all, params, template, loaded.problems);
+  let res;
+  try {
+    res = rebuild.rebuild(ctx.skillDir, info.dir);
+  } catch (e) {
+    throw new DataError('view_rebuild_failed', '查看页没有重新生成：' + rebuild.reasonOf(e), e instanceof DataError ? e.details : null);
+  }
   res.数据目录 = info.dir;
-  res.查看页 = path.join(info.dir, '查看记录.html');
-  if (loaded.problems.length) res.数据问题 = loaded.problems;
+  res.查看页 = path.join(info.dir, rebuild.SHELL_NAME);
+  res.查看页数据 = rebuild.dataFilePath(info.dir);
   return res;
 }
 

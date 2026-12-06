@@ -154,8 +154,9 @@ function loadCalcSafe() {
 }
 
 // 某一天的当日账本。asOfValue 是「数据截止时间」，不传就取所有记录里最晚的记录时间。
+// timeline 是档案的先后（query.js 的 profileTimeline）：一次算很多天时由调用方排好一次传进来；不传就自己排。
 // 「目标」仍是旧占位参数那一行，保持 null，旧测试靠它。能量槽在「能量槽」字段，含产品的摄入在「含产品摄入」，不并进周报的合计。
-function buildDay(all, date, params, asOfValue) {
+function buildDay(all, date, params, asOfValue, timeline) {
   const missing = new Set();
   const targetsRow = buildTargets(params, missing);
   const meals = q.mealsOn(all, date);
@@ -180,7 +181,10 @@ function buildDay(all, date, params, asOfValue) {
     productNutrients[n] = v === null ? null : round(v);
   }
 
-  const slot = calc ? targets.computeTargets(q.currentProfile(all), calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: null };
+  // 目标按「这一天有效的档案」算（负责人 2026-12-06《打卡后自动更新执行指令》已定 Q3）：改档案只影响改的那天及以后，
+  // 改之前的日子照旧。用的哪一条档案写在「档案记录」里，所以派生文件能从 data/ 原样重建。
+  const profile = q.profileOn(all, date, timeline);
+  const slot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: null };
   const intake = targets.accumulateIntake(meals, q.productsOn(all, date), calc || {}, content);
   const confirmed = q.dayConfirmation(all, date) === true;
   const verdict = targets.dayVerdict(slot, intake, confirmed, calc || {}, counts.已服用);
@@ -195,6 +199,8 @@ function buildDay(all, date, params, asOfValue) {
     计算基准时间: asOfValue === undefined ? q.asOf(all) : asOfValue,
     计算基准说明: '数据截止时间：所有记录里最晚的记录时间。派生文件只由 data/ 决定，所以重新生成得到的结果完全一样。',
     完整: q.dayConfirmation(all, date),
+    // 这一天的账本用的是哪一条档案（同上指令 Q3）；没有档案时是 null
+    档案记录: profile ? profile.id : null,
     目标: targetsRow,
     能量槽: slot,
     含产品摄入: intake,
