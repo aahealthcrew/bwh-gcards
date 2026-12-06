@@ -254,52 +254,66 @@ function dayComplete(ctx, opts) {
 }
 
 // ---------- 4. product add ----------
-// 单日上限的报错话。suggest add 和 product add 用同一句（负责人 2026-12-06：记摄入时返回与 suggest add 一致的提示），改口径只改这里。
-function dailyCapMessage(产品, cap) {
-  return 产品 + '这一天已服用加已建议不能超过 ' + cap + ' 份';
+// 「今天」还是具体哪一天。上限按那一天的份数算：拍卡记份数看饮用时间的日期，给建议看归属日期。
+// 补发前一天（或建议归属别的日子）时不说「今天」，说清是哪一天，免得用户以为是今天记满了。
+// 不是今天的，返回值以空格开头，和前面的产品名隔开。
+function dayWord(date) {
+  const today = nowIso().slice(0, 10);
+  if (date === today) return '今天';
+  const year = Number(date.slice(0, 4));
+  const prefix = year === Number(today.slice(0, 4)) ? '' : year + ' 年 ';
+  return ' ' + prefix + Number(date.slice(5, 7)) + ' 月 ' + Number(date.slice(8, 10)) + ' 日';
 }
 
-// 记一份产品服用之前的两道检查（负责人 2026-12-06 对第 6 步走查的修复指令）。
-// 这两道检查挡在写入这一层，不只靠建议接口：拍卡记份数每次都查，过了才写记录、存照片。
-//   1. 乳过敏 + 深蓝：档案里标了「乳」，深蓝不记。拦哪几项看 config/calc.json 的「产品过敏」；浅蓝、乳糖不耐受、大豆不拦。
-//   2. 单日上限：这一天这款产品已记的份数到了上限，不再记。数在 config/calc.json 的「单日上限」。
-//      只数已记的份数（拍过卡、还没被更正或撤销的），和当日账本的「已服用」是同一个数；已建议还没打卡的份数不在这里扣。
-// 两道都不过时先报乳过敏。拒绝时不写记录、不复制照片。
-// config/calc.json 读不出来时直接报错、不写入：这两道检查不能悄悄跳过（建议那边读不到就不查，这里不一样）。
-// 错误的「详情」里带一句「回复原话」：给用户看的话由脚本拼好，智能体照着说，不自己组句。
-// 上限那句和建议接口同一句；乳过敏那句是负责人的原话。后面都跟一句「这一份没有记」。
-function checkProductWritable(ctx, all, 产品, 发生时间) {
+// 单日上限那句话。负责人 2026-12-06（第二条指令第 2 点）：拒绝话改成用户听得懂的，
+// 「深蓝今天已经记满 3 份，这一份没有记。」浅蓝同理；suggest add 的报错话同步改。
+// 拍卡记份数、给建议、更正都用这一句，改口径只改这里。尾巴按场景传：拍卡记份数和给建议是「这一份没有记」，
+// 更正是「这一条没有更正」。
+function capSentence(产品, cap, date, 尾巴) {
+  return 产品 + dayWord(date) + '已经记满 ' + cap + ' 份，' + 尾巴;
+}
+
+// 记产品之前的两道检查（负责人 2026-12-06 走查修复指令，以及同日第二条指令第 3、4 点）。
+// 这两道检查挡在写入这一层，不只靠建议接口。拍卡记份数每次都查；更正时把浅蓝改成深蓝、或反过来，也查。
+// 拒绝时不写记录、不复制照片。config/calc.json 读不出来时直接报错、不写入：这两道检查不能悄悄跳过
+// （给建议那边读不到就不查，这里不一样，是有意的）。
+// 给用户看的话由脚本拼好，放在错误「详情」的「回复原话」里，智能体照着说，不自己组句。
+
+// 第一道：乳过敏 + 深蓝。档案里标了「乳」，深蓝不记。拦哪几项看 config/calc.json 的「产品过敏」；
+// 浅蓝、乳糖不耐受、大豆不拦。它和几点喝的无关，所以拍卡记份数时在问时间之前就查：过敏直接拒，不问时间。
+// 按当前档案查，不看喝的时候档案是什么样；没有档案时不拦。
+function assertNoProductAllergy(ctx, all, 产品, 尾巴) {
   const calc = targets.loadCalc(ctx.skillDir);
   const profile = q.currentProfile(all);
   const allergy = profile && profile.过敏;
-  const map = calc.产品过敏 || {};
-  if (allergy) {
-    for (const key of map[产品] || []) {
-      if (allergy[key] === true) {
-        throw new DataError('allergy_conflict', '档案里标了' + key + '过敏，不建议喝' + 产品, {
-          产品,
-          过敏: key,
-          回复原话: '档案里标了' + key + '过敏，不建议喝' + 产品 + '。这一份没有记。'
-        });
-      }
-    }
-  }
-  const cap = (calc.单日上限 || {})[产品];
-  if (typeof cap === 'number') {
-    const served = ledger.productCounts(all, 发生时间.slice(0, 10)).已服用[产品] || 0;
-    if (served >= cap) {
-      throw new DataError('daily_cap', dailyCapMessage(产品, cap), {
+  for (const key of (calc.产品过敏 || {})[产品] || []) {
+    if (allergy && allergy[key] === true) {
+      throw new DataError('allergy_conflict', '档案里标了' + key + '过敏，不建议喝' + 产品, {
         产品,
-        已记: served,
-        这次: 1,
-        上限: cap,
-        回复原话: dailyCapMessage(产品, cap) + '。这一份没有记。'
+        过敏: key,
+        回复原话: '档案里标了' + key + '过敏，不建议喝' + 产品 + '。' + 尾巴 + '。'
       });
     }
   }
-  // 浅蓝按饮用时间的钟点归到三餐节点之一。和当日账本用同一段配置（calc.json 的「浅蓝节点时刻」）、同一个函数，
-  // 所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
-  return { 归到: 产品 === '浅蓝' ? targets.lightBlueNode(发生时间, calc) : null };
+}
+
+// 第二道：单日上限。这一天这款产品已记的份数到了上限，不再记。数在 config/calc.json 的「单日上限」。
+// 只数已记的份数（拍过卡、还没被更正或撤销的），和当日账本的「已服用」是同一个数；
+// 已建议还没打卡的份数不在这里扣（负责人 2026-12-06 第二条指令第 1 点：保持）。
+function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴) {
+  const calc = targets.loadCalc(ctx.skillDir);
+  const cap = (calc.单日上限 || {})[产品];
+  if (typeof cap !== 'number') return;
+  const date = 发生时间.slice(0, 10);
+  const served = ledger.productCounts(all, date).已服用[产品] || 0;
+  if (served >= cap) {
+    throw new DataError('daily_cap', capSentence(产品, cap, date, 尾巴), {
+      产品,
+      已记: served,
+      上限: cap,
+      回复原话: capSentence(产品, cap, date, 尾巴) + '。'
+    });
+  }
 }
 
 function productAdd(ctx, opts) {
@@ -309,6 +323,8 @@ function productAdd(ctx, opts) {
   const all = q.withStatus(loaded.records);
 
   const 产品 = a.reqStr(opts, '产品');
+  // 第一道：乳过敏。和几点喝的无关，在问时间之前就查（负责人 2026-12-06 第二条指令第 4 点：过敏直接拒，不问时间）。
+  assertNoProductAllergy(ctx, all, 产品, '这一份没有记');
   const photoFiles = a.many(opts, '照片');
   const timeInfo = resolveEventTime(opts, photoFiles);
   assertNotFuture(timeInfo.发生时间);
@@ -334,8 +350,8 @@ function productAdd(ctx, opts) {
     }
   }
 
-  // 写入前的两道检查：乳过敏、单日上限。时间定下来以后才查（上限按发生时间的日期算），过了才往下写。
-  const gate = checkProductWritable(ctx, all, 产品, timeInfo.发生时间);
+  // 第二道：单日上限。时间定下来以后才查（按饮用时间的日期算），过了才往下写。乳过敏那道已经在问时间之前查过了。
+  assertUnderDailyCap(ctx, all, 产品, timeInfo.发生时间, '这一份没有记');
 
   const now = nowIso();
   const rec = Object.assign(
@@ -379,7 +395,10 @@ function productAdd(ctx, opts) {
     文件: 'data/' + ctx.schema.记录.产品服用.文件
   };
   // 浅蓝：归到了哪一餐（早餐 / 午餐 / 晚餐），回复里要说出来。深蓝不计这一项，不返回。
-  if (gate.归到) res.归到 = gate.归到;
+  if (产品 === '浅蓝') {
+    // 和当日账本用同一段配置（calc.json 的「浅蓝节点时刻」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
+    res.归到 = targets.lightBlueNode(timeInfo.发生时间, targets.loadCalc(ctx.skillDir));
+  }
   return res;
 }
 
@@ -436,7 +455,8 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     const cap = calc.单日上限[item.产品];
     const next = (used[item.产品] || 0) + item.份数;
     if (typeof cap === 'number' && next > cap) {
-      throw new DataError('daily_cap', dailyCapMessage(item.产品, cap), { 产品: item.产品, 已占用: used[item.产品] || 0, 这次: item.份数, 上限: cap });
+      // 报错话和拍卡记份数是同一句（负责人 2026-12-06 第二条指令第 2 点）。这里数的是已服用 + 已建议。
+      throw new DataError('daily_cap', capSentence(item.产品, cap, date, '这一份没有记'), { 产品: item.产品, 已占用: used[item.产品] || 0, 这次: item.份数, 上限: cap });
     }
     used[item.产品] = next;
   }
@@ -820,6 +840,12 @@ function correctRecord(ctx, opts) {
   rec.schema = ctx.schema.版本;
 
   assertValid(ctx.schema, type, rec);
+  // 更正时把浅蓝改成深蓝、或把深蓝改成浅蓝，也过两道检查：乳过敏、单日上限（负责人 2026-12-06 第二条指令第 3 点）。
+  // 只改时间、或 --产品 传的还是原来的产品，不查：那不是改换产品，原来那一份本来就记着。被拒时不写更正记录、不存照片。
+  if (type === '产品服用' && rec.产品 !== old.产品) {
+    assertNoProductAllergy(ctx, all, rec.产品, '这一条没有更正');
+    assertUnderDailyCap(ctx, all, rec.产品, rec.发生时间, '这一条没有更正');
+  }
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, type), [rec]);
   const res = { 记录: rec, 更正自: old.id, 文件: 'data/' + spec.文件 };
