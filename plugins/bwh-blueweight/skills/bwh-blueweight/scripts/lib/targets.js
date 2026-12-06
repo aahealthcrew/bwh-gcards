@@ -9,6 +9,9 @@ const { stripBom } = require('./datadir');
 const LOSS = ['正常减重', '加速减重', '极速减重'];
 const MEALS = ['早餐', '午餐', '晚餐'];
 const NODE_NAMES = ['早餐', '午餐', '晚餐', '睡前'];
+// 浅蓝落在「下午加餐」那一段时 lightBlueNode 返回这个名字：只计入全天，不进三餐节点（负责人 2026-12-06 裁定）。
+// 它不是一个节点，不写进 MEALS 和 NODE_NAMES。
+const SNACK = '下午加餐';
 
 function loadCalc(skillDir) {
   const file = process.env.BWH_CALC_FILE || path.join(skillDir, 'config', 'calc.json');
@@ -44,14 +47,17 @@ function proteinNodeOfMeal(餐次) {
   return null;
 }
 
-// 浅蓝按钟点归到三餐节点。睡前不计纤维，夜里也归晚餐。区间来自 calc.json，不是指南原文。
+// 浅蓝按钟点归到三餐节点。下午加餐那一段不归餐，返回 SNACK（负责人 2026-12-06 裁定：只计入全天）。
+// 睡前不计纤维，夜里也归晚餐。区间来自 calc.json，不是指南原文。
 function lightBlueNode(iso, calc) {
   const m = typeof iso === 'string' ? /T(\d{2}):/.exec(iso) : null;
   const hour = m ? Number(m[1]) : 18;
   const cuts = calc.浅蓝节点时刻 || {};
+  const snack = cuts[SNACK];
+  if (Array.isArray(snack) && hour >= snack[0] && hour < snack[1]) return SNACK;
   for (const name of MEALS) {
     const span = cuts[name];
-    if (span && hour >= span[0] && hour < span[1]) return name;
+    if (Array.isArray(span) && hour >= span[0] && hour < span[1]) return name;
   }
   return '晚餐';
 }
@@ -348,7 +354,11 @@ function accumulateIntake(meals, products, calc, contentByProduct) {
     const times = num(p.份数) || 1;
     addNut(day, c, times);
     if (p.产品 === '深蓝') addNut(nodes.睡前, { 蛋白: num(c.蛋白) || 0 }, times);
-    else if (p.产品 === '浅蓝') addNut(nodes[lightBlueNode(p.发生时间, calc)], c, times);
+    else if (p.产品 === '浅蓝') {
+      const where = lightBlueNode(p.发生时间, calc);
+      // 下午加餐那一份已经计入全天，不进三餐节点（和饭记成「加餐」一样）。别的归到哪一餐就进哪个节点。
+      if (where !== SNACK) addNut(nodes[where], c, times);
+    }
   }
   return { 全天: day, 节点: nodes };
 }
