@@ -853,6 +853,228 @@ test('⑦ validate 认得出撤销记录的错：找不到被撤销的记录、�
   assert.ok(problem(c.d, '已经被更正过了，不能再撤销'));
 });
 
+// ---------- 产品卡写入前的两道检查（负责人 2026-12-06 对第 6 步走查的修复指令） ----------
+// 单日上限和乳过敏挡在写入这一层：拒绝时不写记录、不复制照片。上限的数从 config/calc.json 读，测试里不另写。
+const calcConf = JSON.parse(readSkill('config/calc.json'));
+
+// 记一份产品：用户说了时间。extra 接在后面
+function servedArgs(dir, name, time, extra) {
+  return ['product', 'add', '--data-dir', dir, '--产品', name, '--发生时间', time, '--时间来源', '用户说明', ...(extra || [])];
+}
+
+function productFileText(dir) {
+  return fs.readFileSync(path.join(dir, 'data', '产品服用.jsonl'), 'utf8');
+}
+
+// 数据目录 照片/ 下的全部文件（相对路径，排好序）
+function photoList(dir) {
+  const top = path.join(dir, '照片');
+  const walk = (cur, rel) => fs.readdirSync(cur).sort().flatMap((n) => {
+    const full = path.join(cur, n);
+    return fs.statSync(full).isDirectory() ? walk(full, rel + n + '/') : [rel + n];
+  });
+  return fs.existsSync(top) ? walk(top, '') : [];
+}
+
+// 某个钟点的浅蓝应当归到哪一餐，按 config/calc.json 的「浅蓝节点时刻」算（不在区间里的归晚餐）
+function lightMealAt(iso) {
+  const hour = Number(iso.slice(11, 13));
+  for (const [meal, span] of Object.entries(calcConf.浅蓝节点时刻)) {
+    if (hour >= span[0] && hour < span[1]) return meal;
+  }
+  return '晚餐';
+}
+
+// 当日账本里四个节点各自的摄入，每个节点压成一行字（只用来看「这一份进了哪个节点」，数本身没有含义）
+function nodeSigs(dir, date) {
+  const nodes = ok(['ledger', '--data-dir', dir, '--日期', date]).含产品摄入.节点;
+  return Object.fromEntries(Object.entries(nodes).map(([name, n]) => [name, JSON.stringify(n)]));
+}
+
+test('产品卡写入层 ①：深蓝这一天记满单日上限，再拍一张（第 4 份）拒绝写入，报错话和建议接口是同一句', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-03T08:00:00+08:00' });
+  const cap = calcConf.单日上限.深蓝;
+  const card = path.join(root, '深蓝卡.jpg');
+  fs.writeFileSync(card, makeJpeg('2026:12:03 15:20:00', 'cap-deep'));
+  const at = (h) => '2026-12-03T' + String(h).padStart(2, '0') + ':00:00+08:00';
+
+  // 记满：每一份都带照片
+  for (let h = 1; h <= cap; h++) ok(servedArgs(dir, '深蓝', at(h), ['--照片', card]));
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用.深蓝, cap);
+  const before = productFileText(dir);
+  const photosBefore = photoList(dir);
+  assert.strictEqual(photosBefore.length, cap);
+
+  // 再拍一张：拒绝。错误码、报错话都和 suggest add 一样
+  const e = fail(servedArgs(dir, '深蓝', at(23), ['--照片', card]), 'daily_cap');
+  const sug = fail(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '对照用'], 'daily_cap');
+  assert.strictEqual(e.code, sug.code);
+  assert.strictEqual(e.message, sug.message);
+  assert.strictEqual(e.message, '深蓝这一天已服用加已建议不能超过 ' + cap + ' 份');
+  assert.strictEqual(e.详情.产品, '深蓝');
+  assert.strictEqual(e.详情.已记, cap);
+  assert.strictEqual(e.详情.这次, 1);
+  assert.strictEqual(e.详情.上限, cap);
+  // 给用户说的那句也是同一句，后面只多一句「这一份没有记」
+  assert.strictEqual(e.详情.回复原话, e.message + '。这一份没有记。');
+  // 拒绝就是不记账：数据文件一个字没动，没留下照片，账本不变
+  assert.strictEqual(productFileText(dir), before, '被拒绝的调用不得改动数据文件');
+  assert.deepStrictEqual(photoList(dir), photosBefore, '被拒绝的调用不得留下照片');
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用']).条数, cap);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用.深蓝, cap);
+  // 不带照片、只说时间，也一样被拒
+  fail(servedArgs(dir, '深蓝', at(23)), 'daily_cap');
+  assert.strictEqual(productFileText(dir), before);
+
+  // 上限按产品算、按天算：同一天的浅蓝照常记，第二天的深蓝也照常记
+  ok(servedArgs(dir, '浅蓝', '2026-12-03T23:30:00+08:00'));
+  const nextDay = ok(servedArgs(dir, '深蓝', '2026-12-04T09:00:00+08:00'));
+  assert.strictEqual(nextDay.归到, undefined, '深蓝不返回「归到」');
+
+  // 撤销一份以后，这一天的深蓝又记得上；记满以后再拍还是被拒
+  const first = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-03']).记录.find((r) => r.产品 === '深蓝');
+  ok(['correct', '--data-dir', dir, '--id', first.id, '--撤销', 'true']);
+  // 查上限要用的配置读不出来：不悄悄放行，也不写入（和 schema.json 读不出来时一样报内部错误）
+  const midway = productFileText(dir);
+  fail(servedArgs(dir, '深蓝', at(21)), 'internal_error', { BWH_CALC_FILE: path.join(root, '没有这个文件.json') });
+  assert.strictEqual(productFileText(dir), midway, '配置读不出来时不得写入');
+  assert.strictEqual(ok(servedArgs(dir, '深蓝', at(22))).记录.产品, '深蓝');
+  fail(servedArgs(dir, '深蓝', at(23)), 'daily_cap');
+  ok(['validate', '--data-dir', dir]);
+});
+
+test('产品卡写入层 ②：浅蓝这一天记满单日上限，再拍一张（第 5 份）拒绝写入；记上的每一份都返回归到哪一餐', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-03T08:00:00+08:00' });
+  const cap = calcConf.单日上限.浅蓝;
+  const card = path.join(root, '浅蓝卡.jpg');
+  fs.writeFileSync(card, makeJpeg('2026:12:03 16:00:00', 'cap-light'));
+  const at = (h, mi) => '2026-12-03T' + String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0') + ':00+08:00';
+  // 前四个是走查用过的钟点：早、午、晚，16 点（归晚餐，不是加餐）
+  const clock = [[8, 0], [12, 30], [18, 30], [16, 0]];
+  const times = [];
+  for (let i = 0; i <= cap; i++) times.push(clock[i] ? at(clock[i][0], clock[i][1]) : at(20, i));
+
+  for (let i = 0; i < cap; i++) {
+    const nodesBefore = nodeSigs(dir, '2026-12-03');
+    const p = ok(servedArgs(dir, '浅蓝', times[i], ['--照片', card]));
+    assert.strictEqual(p.归到, lightMealAt(times[i]), times[i]);
+    // 回复里说的「算在哪一餐」和当日账本里的节点是同一个：这一份只进了「归到」那个节点
+    const nodesAfter = nodeSigs(dir, '2026-12-03');
+    assert.deepStrictEqual(Object.keys(nodesAfter).filter((k) => nodesAfter[k] !== nodesBefore[k]), [p.归到], times[i]);
+  }
+
+  const before = productFileText(dir);
+  const photosBefore = photoList(dir);
+  // 再拍一张：拒绝，不记账
+  const e = fail(servedArgs(dir, '浅蓝', times[cap], ['--照片', card]), 'daily_cap');
+  assert.strictEqual(e.message, '浅蓝这一天已服用加已建议不能超过 ' + cap + ' 份');
+  assert.strictEqual(e.详情.已记, cap);
+  assert.strictEqual(e.详情.上限, cap);
+  assert.strictEqual(e.详情.回复原话, '浅蓝这一天已服用加已建议不能超过 ' + cap + ' 份。这一份没有记。');
+  assert.strictEqual(productFileText(dir), before, '被拒绝的调用不得改动数据文件');
+  assert.deepStrictEqual(photoList(dir), photosBefore, '被拒绝的调用不得留下照片');
+  // 同一天的深蓝不受浅蓝的上限影响
+  assert.strictEqual(ok(servedArgs(dir, '深蓝', at(21, 0))).记录.产品, '深蓝');
+  ok(['validate', '--data-dir', dir]);
+});
+
+test('产品卡写入层 ③：档案里标了乳过敏，拍深蓝卡拒绝写入，报错话是「档案里标了乳过敏，不建议喝深蓝」；浅蓝不拦', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const base = profileBaseArgs(dir);
+  base[base.indexOf('--过敏-乳') + 1] = 'true';
+  ok(base, { BWH_NOW: '2026-12-03T08:00:00+08:00' });
+  const deepCard = path.join(root, '深蓝卡.jpg');
+  const lightCard = path.join(root, '浅蓝卡.jpg');
+  fs.writeFileSync(deepCard, makeJpeg('2026:12:03 20:00:00', 'allergy-deep'));
+  fs.writeFileSync(lightCard, makeJpeg('2026:12:03 21:00:00', 'allergy-light'));
+  // 改档案的时间各不相同，像真实使用里一轮对话改一次
+  const setAllergy = (args, clock) => ok(['profile', 'set', '--data-dir', dir, ...args, '--变更说明', '测试改档案'], { BWH_NOW: clock });
+
+  // 有照片、时间取自照片：照样被拒
+  const e = fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard], 'allergy_conflict');
+  assert.strictEqual(e.message, '档案里标了乳过敏，不建议喝深蓝');
+  assert.deepStrictEqual(e.详情, { 产品: '深蓝', 过敏: '乳', 回复原话: '档案里标了乳过敏，不建议喝深蓝。这一份没有记。' });
+  // 不记账：记录文件是空的，照片没存
+  assert.strictEqual(productFileText(dir), '');
+  assert.deepStrictEqual(photoList(dir), []);
+  // 用户说了时间再拍，还是被拒
+  fail(servedArgs(dir, '深蓝', '2026-12-03T20:30:00+08:00'), 'allergy_conflict');
+  assert.strictEqual(productFileText(dir), '');
+
+  // 浅蓝不拦
+  const light = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard]);
+  assert.strictEqual(light.记录.产品, '浅蓝');
+  assert.strictEqual(light.归到, '晚餐');
+
+  // 档案里不再标乳过敏：深蓝记得上
+  setAllergy(['--过敏-乳', 'false'], '2026-12-04T09:00:00+08:00');
+  assert.strictEqual(ok(servedArgs(dir, '深蓝', '2026-12-03T21:30:00+08:00')).记录.产品, '深蓝');
+  // 乳糖不耐受、大豆：深蓝不拦（定稿 v1.0：脚本只拦乳过敏 + 深蓝）
+  setAllergy(['--过敏-乳糖不耐受', 'true', '--过敏-大豆', 'true'], '2026-12-04T09:00:10+08:00');
+  assert.strictEqual(ok(servedArgs(dir, '深蓝', '2026-12-03T21:45:00+08:00')).记录.产品, '深蓝');
+  // 又标回乳过敏：再拦。按当前档案查，不看喝的时候档案是什么样
+  setAllergy(['--过敏-乳', 'true'], '2026-12-04T09:00:20+08:00');
+  fail(servedArgs(dir, '深蓝', '2026-12-03T22:00:00+08:00'), 'allergy_conflict');
+  assert.strictEqual(productFileText(dir).trim().split(/\r?\n/).length, 3, '被拦下的那一份不得写入');
+  // 改档案之前记下的那两份深蓝还在，不改写
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用.深蓝, 2);
+  ok(['validate', '--data-dir', dir]);
+
+  // 没有档案：没有过敏项可查，不拦（对话里没档案时先引导建档，见细则）
+  const noProfile = path.join(root, '没有档案');
+  assert.strictEqual(ok(servedArgs(noProfile, '深蓝', '2026-12-03T09:00:00+08:00')).记录.产品, '深蓝');
+});
+
+test('产品卡没有拍摄时间：先问时间；用户回答后要完成写入，写入前照样过两道检查，该拦的拦', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-03T08:00:00+08:00' });
+  const cap = calcConf.单日上限.深蓝;
+  const noTimeCard = (tag) => {
+    const f = path.join(root, tag + '.jpg');
+    fs.writeFileSync(f, makeJpeg(null, tag));
+    return f;
+  };
+  const at = (h) => '2026-12-03T' + String(h).padStart(2, '0') + ':00:00+08:00';
+
+  // 1. 浅蓝，照片没有拍摄时间：脚本要求去问时间，什么都没写
+  const lightCard = noTimeCard('no-time-light');
+  fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard], 'time_required');
+  assert.strictEqual(productFileText(dir), '');
+  assert.deepStrictEqual(photoList(dir), []);
+
+  // 2. 用户答了时间：写入完成，照片存进去，归到午餐
+  const p = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard, '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明']);
+  assert.ok(p.记录.发生时间.startsWith('2026-12-03T12:30:00'));
+  assert.strictEqual(p.记录.时间来源, '用户说明');
+  assert.deepStrictEqual(p.记录.照片, ['照片/2026-12-03/1230_浅蓝卡_01.jpg']);
+  assert.ok(fs.existsSync(path.join(dir, ...p.记录.照片[0].split('/'))));
+  assert.strictEqual(p.归到, '午餐');
+
+  // 3. 深蓝记满上限，再来一张没有拍摄时间的深蓝卡：先问时间，用户答了，被单日上限拦下，不记账
+  for (let h = 1; h <= cap; h++) ok(servedArgs(dir, '深蓝', at(h)));
+  const before = productFileText(dir);
+  const photosBefore = photoList(dir);
+  const deepCard = noTimeCard('no-time-deep');
+  fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard], 'time_required');
+  assert.strictEqual(productFileText(dir), before);
+  const e = fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard, '--发生时间', '2026-12-03T22:00:00+08:00', '--时间来源', '用户说明'], 'daily_cap');
+  assert.strictEqual(e.详情.已记, cap);
+  assert.strictEqual(productFileText(dir), before, '被单日上限拦下的那一份不得写入');
+  assert.deepStrictEqual(photoList(dir), photosBefore, '被拦下的那一份不得留下照片');
+
+  // 4. 标了乳过敏：同样先问时间，答了以后被拦。换到第二天，上限不拦了，乳过敏照样拦
+  ok(['profile', 'set', '--data-dir', dir, '--过敏-乳', 'true', '--变更说明', '测试改档案']);
+  const deepCard2 = noTimeCard('no-time-deep-2');
+  fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard2], 'time_required');
+  const e2 = fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard2, '--发生时间', '2026-12-04T09:00:00+08:00', '--时间来源', '用户说明'], 'allergy_conflict');
+  assert.strictEqual(e2.message, '档案里标了乳过敏，不建议喝深蓝');
+  assert.strictEqual(productFileText(dir), before, '被乳过敏拦下的那一份不得写入');
+  assert.deepStrictEqual(photoList(dir), photosBefore, '被拦下的那一份不得留下照片');
+  ok(['validate', '--data-dir', dir]);
+});
+
 // 负责人 2026-12-05 对第 5 步报告待确认第 4 条的答复：允许规则改由脚本写入（bw rules add）——
 // 只追加两条规则、写前备份、不把设置文件的内容输出给模型。
 // 本用例全程用隔离的 CLAUDE_CONFIG_DIR（临时目录）里的假设置文件，不读、不碰真实的用户级设置文件。
@@ -1253,6 +1475,16 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
   }
   assert.ok(skill.includes('多拍了一张用 `correct --撤销 true`'), 'SKILL.md 里缺少撤销那一句');
+  // 负责人 2026-12-06 对第 6 步走查的修复指令：两道检查挡在写入这一层，细则里要写明
+  for (const s of [
+    '档案里标了乳过敏，不建议喝深蓝', // 乳过敏的报错话，负责人的原话
+    '已记一份浅蓝，算在午餐', // 浅蓝记完后要说归到哪一餐
+    '问完时间要接着记', // 问了时间，用户答了要完成写入
+    'allergy_conflict', 'daily_cap', '回复原话', '拒绝时怎么回复', '这一份没有记', '`归到`'
+  ]) {
+    assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(product.includes('不做 UL 或当日上限核对'), false, '上限现在由脚本在写入时查，细则里旧的「不做当日上限核对」要去掉');
 });
 
 t.done();

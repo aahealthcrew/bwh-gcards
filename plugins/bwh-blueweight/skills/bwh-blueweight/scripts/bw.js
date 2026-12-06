@@ -28,7 +28,7 @@ const COMMANDS = {
   'profile get': { run: compute.profileGet, 权限: '只读', 期: '首期', 说明: '当前档案' },
   'meal add': { run: write.mealAdd, 权限: '写', 期: '首期', 说明: '记一餐（可以带照片）' },
   'day complete': { run: write.dayComplete, 权限: '写', 期: '首期', 说明: '记下用户对某一天「记全了没有」的确认' },
-  'product add': { run: write.productAdd, 权限: '写', 期: '首期', 说明: '记一份产品服用（拍一张产品卡 = 一份）' },
+  'product add': { run: write.productAdd, 权限: '写', 期: '首期', 说明: '记一份产品服用（拍一张产品卡 = 一份）。写入前查两道：这一天已记到单日上限，或档案标了乳过敏而拍的是深蓝，都拒绝写入' },
   'supplement add': { run: write.supplementAdd, 权限: '写', 期: '第二期', 说明: '记一种用户自己在吃的补剂' },
   'suggest add': { run: write.suggestAdd, 权限: '写', 期: '首期', 说明: '记一条建议。同日同款可以叠加，已服用加已建议达到单日上限即停' },
   'suggest status': { run: write.suggestStatus, 权限: '写', 期: '首期', 说明: '改一条建议的状态（已服用 / 已取消 / 被替代）' },

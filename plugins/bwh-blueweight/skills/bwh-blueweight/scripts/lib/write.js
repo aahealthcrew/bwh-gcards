@@ -254,6 +254,54 @@ function dayComplete(ctx, opts) {
 }
 
 // ---------- 4. product add ----------
+// 单日上限的报错话。suggest add 和 product add 用同一句（负责人 2026-12-06：记摄入时返回与 suggest add 一致的提示），改口径只改这里。
+function dailyCapMessage(产品, cap) {
+  return 产品 + '这一天已服用加已建议不能超过 ' + cap + ' 份';
+}
+
+// 记一份产品服用之前的两道检查（负责人 2026-12-06 对第 6 步走查的修复指令）。
+// 这两道检查挡在写入这一层，不只靠建议接口：拍卡记份数每次都查，过了才写记录、存照片。
+//   1. 乳过敏 + 深蓝：档案里标了「乳」，深蓝不记。拦哪几项看 config/calc.json 的「产品过敏」；浅蓝、乳糖不耐受、大豆不拦。
+//   2. 单日上限：这一天这款产品已记的份数到了上限，不再记。数在 config/calc.json 的「单日上限」。
+//      只数已记的份数（拍过卡、还没被更正或撤销的），和当日账本的「已服用」是同一个数；已建议还没打卡的份数不在这里扣。
+// 两道都不过时先报乳过敏。拒绝时不写记录、不复制照片。
+// config/calc.json 读不出来时直接报错、不写入：这两道检查不能悄悄跳过（建议那边读不到就不查，这里不一样）。
+// 错误的「详情」里带一句「回复原话」：给用户看的话由脚本拼好，智能体照着说，不自己组句。
+// 上限那句和建议接口同一句；乳过敏那句是负责人的原话。后面都跟一句「这一份没有记」。
+function checkProductWritable(ctx, all, 产品, 发生时间) {
+  const calc = targets.loadCalc(ctx.skillDir);
+  const profile = q.currentProfile(all);
+  const allergy = profile && profile.过敏;
+  const map = calc.产品过敏 || {};
+  if (allergy) {
+    for (const key of map[产品] || []) {
+      if (allergy[key] === true) {
+        throw new DataError('allergy_conflict', '档案里标了' + key + '过敏，不建议喝' + 产品, {
+          产品,
+          过敏: key,
+          回复原话: '档案里标了' + key + '过敏，不建议喝' + 产品 + '。这一份没有记。'
+        });
+      }
+    }
+  }
+  const cap = (calc.单日上限 || {})[产品];
+  if (typeof cap === 'number') {
+    const served = ledger.productCounts(all, 发生时间.slice(0, 10)).已服用[产品] || 0;
+    if (served >= cap) {
+      throw new DataError('daily_cap', dailyCapMessage(产品, cap), {
+        产品,
+        已记: served,
+        这次: 1,
+        上限: cap,
+        回复原话: dailyCapMessage(产品, cap) + '。这一份没有记。'
+      });
+    }
+  }
+  // 浅蓝按饮用时间的钟点归到三餐节点之一。和当日账本用同一段配置（calc.json 的「浅蓝节点时刻」）、同一个函数，
+  // 所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
+  return { 归到: 产品 === '浅蓝' ? targets.lightBlueNode(发生时间, calc) : null };
+}
+
 function productAdd(ctx, opts) {
   a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '时间来源']);
   const info = ensureDataDir(ctx.dataDir);
@@ -285,6 +333,9 @@ function productAdd(ctx, opts) {
       throw new DataError('product_mismatch', '这条建议里没有推荐「' + 产品 + '」', { id: sug.id, 产品建议: sug.产品建议 });
     }
   }
+
+  // 写入前的两道检查：乳过敏、单日上限。时间定下来以后才查（上限按发生时间的日期算），过了才往下写。
+  const gate = checkProductWritable(ctx, all, 产品, timeInfo.发生时间);
 
   const now = nowIso();
   const rec = Object.assign(
@@ -321,12 +372,15 @@ function productAdd(ctx, opts) {
   store.append(fileOf(info.dir, ctx.schema, '产品服用'), [rec]);
   if (statusChange) store.append(fileOf(info.dir, ctx.schema, '建议状态变更'), [statusChange]);
 
-  return {
+  const res = {
     记录: rec,
     建议状态变更: statusChange,
     该建议尚余份数: remaining,
     文件: 'data/' + ctx.schema.记录.产品服用.文件
   };
+  // 浅蓝：归到了哪一餐（早餐 / 午餐 / 晚餐），回复里要说出来。深蓝不计这一项，不返回。
+  if (gate.归到) res.归到 = gate.归到;
+  return res;
 }
 
 // ---------- 5. supplement add（第二期，首期不调用） ----------
@@ -382,7 +436,7 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     const cap = calc.单日上限[item.产品];
     const next = (used[item.产品] || 0) + item.份数;
     if (typeof cap === 'number' && next > cap) {
-      throw new DataError('daily_cap', item.产品 + '这一天已服用加已建议不能超过 ' + cap + ' 份', { 产品: item.产品, 已占用: used[item.产品] || 0, 这次: item.份数, 上限: cap });
+      throw new DataError('daily_cap', dailyCapMessage(item.产品, cap), { 产品: item.产品, 已占用: used[item.产品] || 0, 这次: item.份数, 上限: cap });
     }
     used[item.产品] = next;
   }
