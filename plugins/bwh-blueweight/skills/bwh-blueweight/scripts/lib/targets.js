@@ -251,7 +251,13 @@ function computeTargets(profile, calc) {
   if (actual && !bands[actual] && goal === '减重') actual = null;
 
   const selected = actual && bands[actual] ? bands[actual] : null;
-  const fiberLo = p.便秘 === true ? calc.纤维.有便秘下限 : calc.纤维.无便秘下限;
+  // 纤维下限分两档，数在 config/calc.json 的「纤维」里，这里不写健康数字。
+  // 用哪一档：旧档案的「便秘」标了 true，或者建档时问的「排便规律」答了不规律，用「有便秘下限」那一档；
+  // 答规律、跳过、没问过，用「无便秘下限」那一档。
+  // 「排便规律」是负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条加的：建档时问一句、可以跳过，只用于膳食纤维提醒，
+  // 不和任何产品挂钩。答「不规律」时按哪一档算是仓库 AI 定的，列在 06c 批次报告里，等负责人确认。
+  const fiberHigh = p.便秘 === true || p.排便规律 === false;
+  const fiberLo = fiberHigh ? calc.纤维.有便秘下限 : calc.纤维.无便秘下限;
   const nodes = {};
   for (const meal of MEALS) {
     const r = calc.三餐比[meal];
@@ -295,7 +301,9 @@ function computeTargets(profile, calc) {
     碳水下限: carbMin,
     脂肪: fat,
     纤维下限: fiberLo,
+    // 下面两个是档案里原样的标记，给查账用；纤维下限按上面的 fiberHigh 选档。
     便秘: p.便秘 === true,
+    排便规律: p.排便规律 === undefined ? null : p.排便规律,
     节点: nodes,
     单日上限: productNames(calc).reduce((o, name) => { o[name] = calc.单日上限[name]; return o; }, {})
   };

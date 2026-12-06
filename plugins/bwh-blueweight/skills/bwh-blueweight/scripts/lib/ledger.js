@@ -69,11 +69,12 @@ function chainIds(all, rec) {
 
 // 当天产品的份数：已服用（拍过的产品卡）、已建议（还没打卡的）、计划（还没打卡的）
 // 一条建议推了多份、只打卡了其中一部分时，已经关联打卡的份数从待服用里扣掉，不重复计。
-function productCounts(all, date) {
+// excludeId：数「已服用」时不数这一条（更正时传被更正的那一条的编号，见 write.js 的 assertUnderDailyCap）。
+function productCounts(all, date, excludeId) {
   const served = emptyCounts();
   const suggested = emptyCounts();
   const planned = emptyCounts();
-  const dayProducts = q.productsOn(all, date);
+  const dayProducts = excludeId ? q.productsOn(all, date).filter((p) => p.id !== excludeId) : q.productsOn(all, date);
   for (const p of dayProducts) served[p.产品] = (served[p.产品] || 0) + 1;
   const allProducts = q.effective(all, '产品服用');
   for (const s of q.activeSuggestionsOn(all, date)) {

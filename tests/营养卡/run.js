@@ -105,6 +105,47 @@ test('缺活动档或性别不是男/女：暂未覆盖，不从运动习惯猜'
   assert.ok(otherSex.暂未覆盖.includes('性别'));
 });
 
+// 负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条：建档时问一句「最近排便规律吗？」，只用于膳食纤维提醒。
+// 两档的数从 config/calc.json 读，测试里不另写。
+test('纤维下限按档案选档：没问过、跳过、答规律用一档；答不规律、或旧档案标了便秘用另一档', (root) => {
+  const who = (extra) => targets.computeTargets(person('女', 160, 75, '有规律运动', extra), calc);
+  const regular = calc.纤维.无便秘下限;
+  const other = calc.纤维.有便秘下限;
+  assert.notStrictEqual(regular, other, '两档的数应当不一样，不然测不出选档');
+  // 没问过、跳过（档案里没有这一项）：常规那一档
+  assert.strictEqual(who({}).纤维下限, regular);
+  assert.strictEqual(who({}).排便规律, null);
+  // 答规律
+  assert.strictEqual(who({ 排便规律: true }).纤维下限, regular);
+  assert.strictEqual(who({ 排便规律: true }).排便规律, true);
+  // 答不规律：换一档，各餐节点的纤维下限跟着走
+  const irregular = who({ 排便规律: false });
+  assert.strictEqual(irregular.纤维下限, other);
+  assert.strictEqual(irregular.排便规律, false);
+  assert.strictEqual(irregular.节点.早餐.纤维下限, other * calc.三餐比.早餐);
+  // 旧档案的便秘标记照旧有效；两项都有时，标了的那个优先
+  assert.strictEqual(who({ 便秘: true }).纤维下限, other);
+  assert.strictEqual(who({ 便秘: false }).纤维下限, regular);
+  assert.strictEqual(who({ 便秘: true, 排便规律: true }).纤维下限, other);
+
+  // 走脚本：建档时答「不规律」，账本里的纤维下限就是另一档
+  const dir = path.join(root, '档案');
+  const profile = [
+    'profile', 'set', '--data-dir', dir,
+    '--昵称', '课程例', '--性别', '女', '--出生年份', '1990',
+    '--身高', '160', '--当前体重', '75', '--腰围', '80',
+    '--运动习惯', '有规律运动', '--活动档', '有规律运动', '--目标方向', '减重',
+    '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '60', '--期望时间', '示例'
+  ];
+  ok(profile);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir]).能量槽.纤维下限, regular);
+  // 档案有两条时以发生时间靠后的那条为准，所以第二次写入把「现在」往后挪几分钟
+  ok([...profile, '--排便规律', 'false', '--变更说明', '补充选填'], { BWH_NOW: '2026-12-04T10:05:00+08:00' });
+  assert.strictEqual(ok(['ledger', '--data-dir', dir]).能量槽.纤维下限, other);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir]).能量槽.排便规律, false);
+});
+
 test('未确认完整日不做全天产品推荐；单日上限先到先停；未制定 UL 的项不比较', (root) => {
   const dir = path.join(root, '营养卡');
   ok([

@@ -24,6 +24,7 @@
   th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
   th { background: #f0f3f6; font-weight: 600; }
   .muted { color: var(--soft); }
+  .note { color: var(--soft); font-size: 13px; margin: 2px 0 8px; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2f6; font-size: 12px; margin-right: 4px; }
   .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
   .photos img { width: 160px; height: 160px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #eee; }
@@ -78,6 +79,8 @@
     return e;
   }
   function show(v) { return v === null || v === undefined ? '暂未覆盖' : String(v); }
+  // 页面上的数最多留两位小数：几餐和产品的数加起来会带出一长串小数尾巴
+  function approx(v) { return v === null || v === undefined ? show(v) : String(Math.round(Number(v) * 100) / 100); }
   function photoSrc(rel) { return String(rel).split('/').map(encodeURIComponent).join('/'); }
   function clock(iso) { return typeof iso === 'string' && iso.length >= 16 ? iso.slice(11, 16) : ''; }
 
@@ -167,18 +170,21 @@
     if (mark !== null && mark !== undefined && full > 0) {
       var tick = el('span', 'bar-mark');
       tick.style.left = Math.min(100, Number(mark) / full * 100) + '%';
+      tick.title = '下限';
       track.appendChild(tick);
     }
     row.appendChild(track);
     return row;
   }
 
+  // 「今天的三条」：数和上面的当日账本是同一组（含已拍卡的产品）。
+  // 目标还定不下来时不列内部参数名，只说一句（负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条）。
   function renderBars(ledger) {
     var slot = ledger.能量槽 || {};
     var box = el('div');
     box.appendChild(el('h3', null, '今天的三条'));
     if (!slot.可用) {
-      box.appendChild(el('p', 'muted', '暂未覆盖：' + ((slot.暂未覆盖 || []).join('、') || '还不能算')));
+      box.appendChild(el('p', 'muted', '部分目标还没设定，这三条暂时画不出来'));
       return box;
     }
     var got = ((ledger.含产品摄入 || {}).全天) || {};
@@ -190,10 +196,11 @@
     ];
     rows.forEach(function (r) {
       var line = el('p');
-      line.appendChild(document.createTextNode(r[0] + ' 约 ' + show(r[2])));
+      line.appendChild(document.createTextNode(r[0] + ' 约 ' + approx(r[2])));
       box.appendChild(line);
       if (r[3] !== null && r[3] !== undefined) box.appendChild(resourceBar(r[1], r[2], r[3], r[4]));
     });
+    box.appendChild(el('p', 'note', '能量条上的竖线是下限，条走到头是上沿；蛋白、膳食纤维两条走到头是下限。'));
     if (slot.提示) box.appendChild(el('p', null, slot.提示));
     return box;
   }
@@ -211,28 +218,22 @@
     box.appendChild(el('h3', null, '各餐（估算）'));
     if (meals.length) box.appendChild(mealTable(meals)); else box.appendChild(el('p', 'empty', '这一天没有饮食记录'));
 
-    var intake = (ledger.已摄入 || {}).合计 || {};
+    // 当日账本和「今天的三条」用同一组数：都含已拍卡的产品，都带「约」（负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条）。
+    var served = ((ledger.产品 || {}).已服用) || {};
+    var withProducts = (Number(served.深蓝) || 0) + (Number(served.浅蓝) || 0) > 0;
+    var total = ((ledger.含产品摄入 || {}).全天) || {};
+    box.appendChild(el('h3', null, '当日账本'));
+    box.appendChild(el('p', 'note', (withProducts ? '含已拍卡的产品' : '不含产品（这一天没有产品打卡）') + '。账本和下面三条是同一组数。'));
     var sum = el('table');
     ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'].forEach(function (n) {
       var tr = el('tr');
-      tr.appendChild(el('th', null, '已摄入合计 · ' + n));
-      tr.appendChild(el('td', null, show(intake[n])));
+      tr.appendChild(el('th', null, '合计 · ' + n));
+      tr.appendChild(el('td', null, '约 ' + approx(total[n])));
       sum.appendChild(tr);
     });
-    box.appendChild(el('h3', null, '当日账本'));
     box.appendChild(sum);
     box.appendChild(renderBars(ledger));
-    var flags = el('p');
-    flags.appendChild(el('span', 'tag', '完整：' + (ledger.完整 === true ? '用户已确认' : ledger.完整 === false ? '用户确认不完整' : '未确认')));
-    var counts = ledger.产品 || {};
-    ['已服用', '已建议', '计划'].forEach(function (k) {
-      var c = counts[k] || {};
-      flags.appendChild(el('span', 'tag', '产品·' + k + '：深蓝 ' + show(c.深蓝) + '，浅蓝 ' + show(c.浅蓝)));
-    });
-    box.appendChild(flags);
-    if ((ledger.暂未覆盖 || []).length) {
-      box.appendChild(el('p', 'muted', '暂未覆盖（参数还是占位）：' + ledger.暂未覆盖.join('、')));
-    }
+    // 内部标记（完整确认、产品已建议 / 计划的份数、还没定的参数名）不显示：对用户没有意义（同上指令修第 4 条）。
 
     var servings = (D.产品服用 || {})[date] || [];
     box.appendChild(el('h3', null, '产品打卡'));
@@ -248,6 +249,7 @@
       box.appendChild(st);
     } else box.appendChild(el('p', 'empty', '这一天没有产品打卡'));
 
+    // 建议表不列状态（已建议 / 计划 / 被替代这些是内部说法）；已经不起作用的建议（取消、被新的建议取代）在行里用一句话说明
     var suggestions = (D.建议 || {})[date] || [];
     box.appendChild(el('h3', null, '建议'));
     if (suggestions.length) {
@@ -258,8 +260,10 @@
         var products = (s.产品建议 || []).map(function (x) { return x.产品 + ' ' + x.份数 + ' 份'; }).join('、');
         tr.appendChild(el('td', null, products || '无'));
         tr.appendChild(el('td', null, s.食物建议 || ''));
-        tr.appendChild(el('td', null, s.依据));
-        tr.appendChild(el('td', null, s.当前状态));
+        var basis = el('td', null, s.依据);
+        if (s.当前状态 === '已取消') basis.appendChild(el('div', 'muted', '这条建议已经取消'));
+        else if (s.当前状态 === '被替代') basis.appendChild(el('div', 'muted', '这条建议已经被新的建议取代'));
+        tr.appendChild(basis);
         sg.appendChild(tr);
       });
       box.appendChild(sg);
@@ -272,23 +276,18 @@
       box.appendChild(el('h3', null, historyTitle));
       var ct = el('table');
       var chead = el('tr');
-      ['状态', '时间', '类型', '原内容摘要', '原编号', '被更正为 / 撤销记录'].forEach(function (h) { chead.appendChild(el('th', null, h)); });
+      ['状态', '时间', '原内容摘要'].forEach(function (h) { chead.appendChild(el('th', null, h)); });
       ct.appendChild(chead);
       corrected.concat(undone).forEach(function (c) {
         var tr = el('tr');
-        var st = el('td');
-        st.appendChild(el('span', 'tag', c.当前状态 || '已更正'));
-        tr.appendChild(st);
+        tr.appendChild(el('td', null, c.当前状态 || '已更正'));
         tr.appendChild(el('td', null, clock(c.发生时间)));
-        tr.appendChild(el('td', null, c.类型));
         var summary = '';
         if (c.类型 === '饮食') summary = (c.餐次 || '') + '：' + (c.识别 || '');
         else if (c.类型 === '产品服用') summary = (c.产品 || '') + ' ' + show(c.份数) + ' 份';
         else if (c.类型 === '建议') summary = (c.范围 || '') + (c.食物建议 ? '：' + c.食物建议 : '');
         else if (c.类型 === '日确认') summary = c.完整 ? '确认完整' : '确认不完整';
         tr.appendChild(el('td', 'muted', summary));
-        tr.appendChild(el('td', 'muted', c.id));
-        tr.appendChild(el('td', 'muted', c.被更正为 || c.撤销记录 || ''));
         ct.appendChild(tr);
       });
       box.appendChild(ct);

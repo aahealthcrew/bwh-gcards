@@ -1,6 +1,6 @@
 'use strict';
 // 按 config/schema.json 校验一条记录。结构是自己定的简单结构（字段名、类型、是否必填、枚举），不是标准 JSON Schema。
-// 字段规格可以写：类型、必填、可空、枚举（引用 schema.枚举）、格式（编号 / 日期时间 / 日期）、定值、最小、字段（对象）、值类型（自由键的对象）、元素（数组）。
+// 字段规格可以写：类型、必填、可空、枚举（引用 schema.枚举）、格式（编号 / 日期时间 / 日期）、定值、最小、最大、字段（对象）、值类型（自由键的对象）、元素（数组）。
 
 const fs = require('fs');
 const path = require('path');
@@ -116,6 +116,11 @@ function checkValue(schema, spec, value, label, errors) {
   }
   if (typeof spec.最小 === 'number' && typeof value === 'number' && value < spec.最小) {
     errors.push({ 字段: label, 问题: '不能小于 ' + spec.最小 });
+    ok = false;
+  }
+  // 最大：2026-12-06 加的，给「体脂率」用（百分比不会超过一百）。只对数字生效，别的类型写了也不起作用。
+  if (typeof spec.最大 === 'number' && typeof value === 'number' && value > spec.最大) {
+    errors.push({ 字段: label, 问题: '不能大于 ' + spec.最大 });
     ok = false;
   }
   if (spec.类型 === '字符串' && value.trim() === '' && !(spec.可空 || spec.可空串)) {

@@ -22,8 +22,10 @@ const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 
 const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明'];
 const PROFILE_INT = ['出生年份', '平时一天几餐'];
-const PROFILE_NUM = ['身高', '当前体重', '腰围', '目标体重'];
-const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐', '便秘'];
+const PROFILE_NUM = ['身高', '当前体重', '腰围', '目标体重', '体脂率'];
+// 排便规律：负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条，建档时问一句、可以跳过。只用于膳食纤维提醒，不和任何产品挂钩。
+// 有没有体脂秤、有没有加餐、便秘：2026-12-06 起不再问（原来两轮生活习惯选填题删掉了）。字段留着，旧档案里有这些的照旧有效。
+const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐', '便秘', '排便规律'];
 const ALLERGY_BOOL = ['乳', '乳糖不耐受', '大豆'];
 
 function fileOf(dataDir, schema, type) {
@@ -265,16 +267,26 @@ function dayWord(date) {
   return ' ' + prefix + Number(date.slice(5, 7)) + ' 月 ' + Number(date.slice(8, 10)) + ' 日';
 }
 
-// 单日上限那句话。负责人 2026-12-06（第二条指令第 2 点）：拒绝话改成用户听得懂的，
-// 「深蓝今天已经记满 3 份，这一份没有记。」浅蓝同理；suggest add 的报错话同步改。
-// 拍卡记份数、给建议、更正都用这一句，改口径只改这里。尾巴按场景传：拍卡记份数和给建议是「这一份没有记」，
-// 更正是「这一条没有更正」。
+// 单日上限那句话（拍卡记份数和更正被拒时用）。负责人 2026-12-06（第二条指令第 2 点）：拒绝话改成用户听得懂的，
+// 「深蓝今天已经记满 3 份，这一份没有记。」浅蓝同理。
+// 拍卡记份数、更正都用这一句，改口径只改这里。尾巴按场景传：拍卡记份数是「这一份没有记」，更正是「这一条没有更正」。
+// 给建议（suggest add）不用这一句：它数的是已记加已建议，有自己的句子，见 suggestCapSentence。
 function capSentence(产品, cap, date, 尾巴) {
   return 产品 + dayWord(date) + '已经记满 ' + cap + ' 份，' + 尾巴;
 }
 
-// 记产品之前的两道检查（负责人 2026-12-06 走查修复指令，以及同日第二条指令第 3、4 点）。
-// 这两道检查挡在写入这一层，不只靠建议接口。拍卡记份数每次都查；更正时把浅蓝改成深蓝、或反过来，也查。
+// 给建议时单日上限的那句话。负责人 2026-12-06（第三条指令）：给建议数的是「已记 + 已建议」，
+// 改成「深蓝今天已记 X 份、已建议 Y 份，已到 3 份上限，不再建议」这类说清楚的话，不再和拍卡的拒绝话共用一句。
+// 已经到上限：后半句是负责人的原话。还没到、只是这一次建议的份数会超：后半句是仓库 AI 定的，说清最多还能建议几份
+// （06c 报告「自己定的细节」）。记的不是今天时，日期的说法和拍卡记份数一样。
+function suggestCapSentence(产品, cap, date, recorded, suggested, thisTime) {
+  const head = 产品 + dayWord(date) + '已记 ' + recorded + ' 份、已建议 ' + suggested + ' 份，';
+  if (recorded + suggested >= cap) return head + '已到 ' + cap + ' 份上限，不再建议';
+  return head + '最多还能建议 ' + (cap - recorded - suggested) + ' 份，这次要建议 ' + thisTime + ' 份，超过了上限，这条建议没有记下';
+}
+
+// 记产品之前的两道检查（负责人 2026-12-06 走查修复指令，以及同日第二条指令第 3、4 点、第三条指令）。
+// 这两道检查挡在写入这一层，不只靠建议接口。拍卡记份数每次都查；更正产品服用的记录每次都查，只改时间也查。
 // 拒绝时不写记录、不复制照片。config/calc.json 读不出来时直接报错、不写入：这两道检查不能悄悄跳过
 // （给建议那边读不到就不查，这里不一样，是有意的）。
 // 给用户看的话由脚本拼好，放在错误「详情」的「回复原话」里，智能体照着说，不自己组句。
@@ -300,12 +312,14 @@ function assertNoProductAllergy(ctx, all, 产品, 尾巴) {
 // 第二道：单日上限。这一天这款产品已记的份数到了上限，不再记。数在 config/calc.json 的「单日上限」。
 // 只数已记的份数（拍过卡、还没被更正或撤销的），和当日账本的「已服用」是同一个数；
 // 已建议还没打卡的份数不在这里扣（负责人 2026-12-06 第二条指令第 1 点：保持）。
-function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴) {
+// excludeId：正在被更正的那一条的编号，只有更正时传。数份数时不数它自己，因为更正写下去以后它就被新的那一条替代了。
+// 所以同一天里只改钟点，不会被它自己占着的那个份数拦住；挪到另一天，则按那一天已记的份数算。
+function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴, excludeId) {
   const calc = targets.loadCalc(ctx.skillDir);
   const cap = (calc.单日上限 || {})[产品];
   if (typeof cap !== 'number') return;
   const date = 发生时间.slice(0, 10);
-  const served = ledger.productCounts(all, date).已服用[产品] || 0;
+  const served = ledger.productCounts(all, date, excludeId).已服用[产品] || 0;
   if (served >= cap) {
     throw new DataError('daily_cap', capSentence(产品, cap, date, 尾巴), {
       产品,
@@ -455,8 +469,12 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     const cap = calc.单日上限[item.产品];
     const next = (used[item.产品] || 0) + item.份数;
     if (typeof cap === 'number' && next > cap) {
-      // 报错话和拍卡记份数是同一句（负责人 2026-12-06 第二条指令第 2 点）。这里数的是已服用 + 已建议。
-      throw new DataError('daily_cap', capSentence(item.产品, cap, date, '这一份没有记'), { 产品: item.产品, 已占用: used[item.产品] || 0, 这次: item.份数, 上限: cap });
+      // 给建议的拒绝话是单独一句（负责人 2026-12-06 第三条指令），说清这一天已记几份、已建议几份。
+      // 已记 = 拍过卡的份数；已建议 = 这里数进去的建议份数（已经扣掉这次被替代的旧建议）。
+      const recorded = counts.已服用[item.产品] || 0;
+      const suggested = Math.max(0, (used[item.产品] || 0) - recorded);
+      const sentence = suggestCapSentence(item.产品, cap, date, recorded, suggested, item.份数);
+      throw new DataError('daily_cap', sentence, { 产品: item.产品, 已记: recorded, 已建议: suggested, 上限: cap, 这次: item.份数, 回复原话: sentence + '。' });
     }
     used[item.产品] = next;
   }
@@ -840,11 +858,14 @@ function correctRecord(ctx, opts) {
   rec.schema = ctx.schema.版本;
 
   assertValid(ctx.schema, type, rec);
-  // 更正时把浅蓝改成深蓝、或把深蓝改成浅蓝，也过两道检查：乳过敏、单日上限（负责人 2026-12-06 第二条指令第 3 点）。
-  // 只改时间、或 --产品 传的还是原来的产品，不查：那不是改换产品，原来那一份本来就记着。被拒时不写更正记录、不存照片。
-  if (type === '产品服用' && rec.产品 !== old.产品) {
+  // 更正产品服用的记录，每次都过两道检查（负责人 2026-12-06 第二条指令第 3 点：改换产品也查；
+  // 同日第三条指令：只改时间、把记录挪到已记满或与过敏冲突的那天，也要拦）。
+  // 上限按更正后的时间算，被更正的这一条自己不数：同一天里只改钟点不会被拦（它本来就占着这一天的一个份数）。
+  // 乳过敏和几点喝的无关：档案里标了乳过敏时，深蓝的记录连只改时间也不更正。
+  // 被拒时不写更正记录、不存照片。
+  if (type === '产品服用') {
     assertNoProductAllergy(ctx, all, rec.产品, '这一条没有更正');
-    assertUnderDailyCap(ctx, all, rec.产品, rec.发生时间, '这一条没有更正');
+    assertUnderDailyCap(ctx, all, rec.产品, rec.发生时间, '这一条没有更正', old.id);
   }
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, type), [rec]);
