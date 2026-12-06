@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const q = require('./query');
 const ledger = require('./ledger');
+const targets = require('./targets');
 const { weekRange } = require('./time');
 const { DataError } = require('./datadir');
 
@@ -86,7 +87,7 @@ function pageData(all, params, asOf, problems) {
   for (const r of all) {
     if (!r || (r.当前状态 !== '已更正' && r.当前状态 !== '已撤销')) continue;
     if (r.类型 === '档案' || r.类型 === '补剂' || r.类型 === '建议状态变更' || r.类型 === '撤销') continue;
-    const d = r.类型 === '建议' ? r.归属日期 : q.dayOf(r);
+    const d = r.类型 === '建议' ? r.归属日期 : q.belongDay(r);
     if (!d) continue;
     daySet.add(d);
     const bucket = r.当前状态 === '已撤销' ? undoneByDay : correctedByDay;
@@ -97,13 +98,20 @@ function pageData(all, params, asOf, problems) {
   const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 产品服用: {}, 已更正: {}, 已撤销: {}, 周对比: [] };
   const profile = q.currentProfile(all);
   if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 档案记录: profile.id };
+  // 产品算在哪一餐（钟点表，每次算出来，不存）。配置读不出来时留空，页面那一格不显示。
+  let calc = null;
+  try { calc = targets.loadCalc(path.resolve(__dirname, '../..')); } catch (e) { calc = null; }
   // 周报只按有有效记录的日子来分周；只剩更正记录的日子不单独拉出一周
   const weeks = new Map();
   for (const d of ledgerDayList) weeks.set(weekRange(d).起, weekRange(d));
   for (const d of days) {
     page.账本[d] = ledger.buildDay(all, d, params, asOf);
     page.建议[d] = q.suggestionsOn(all, d).map(pickSuggestion);
-    page.产品服用[d] = q.productsOn(all, d).map((p) => ({ id: p.id, 发生时间: p.发生时间, 产品: p.产品, 份数: p.份数 === undefined ? null : p.份数, 服用方式: p.服用方式 === undefined ? null : p.服用方式 }));
+    page.产品服用[d] = q.productsOn(all, d).map((p) => ({
+      id: p.id, 发生时间: p.发生时间, 产品: p.产品, 份数: p.份数 === undefined ? null : p.份数, 服用方式: p.服用方式 === undefined ? null : p.服用方式,
+      算在: calc ? targets.clockSlot(p.发生时间, calc) : null,
+      只计入全天: calc ? targets.snackOnly(targets.clockSlot(p.发生时间, calc)) : null
+    }));
     page.已更正[d] = correctedByDay[d] || [];
     page.已撤销[d] = undoneByDay[d] || [];
   }
@@ -125,7 +133,7 @@ function summaryMarkdown(day, suggestions, servings) {
   lines.push('## 各餐（估算）');
   if (!day.已摄入.各餐.length) lines.push('（这一天没有饮食记录）');
   for (const m of day.已摄入.各餐) {
-    lines.push(`- ${m.发生时间.slice(11, 16)} ${m.餐次}：${m.识别}`);
+    lines.push(`- ${m.发生时间.slice(11, 16)} ${m.餐次说法 || m.餐次}：${m.识别}`);
     lines.push(`  - 估算：${ledger.NUTRIENTS.map((n) => `${n} ${show((m.估算 || {})[n])}`).join('、')}（${m.估算标注 === undefined ? '' : m.估算标注}）`);
     lines.push(`  - 照片：${(m.照片 || []).length ? m.照片.join('、') : '无'}`);
   }

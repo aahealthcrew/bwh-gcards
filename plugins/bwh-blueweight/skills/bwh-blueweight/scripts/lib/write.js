@@ -11,7 +11,7 @@ const store = require('./store');
 const { validateRecord } = require('./schema');
 const photos = require('./photos');
 const q = require('./query');
-const { nowIso, dayStart, makeId } = require('./time');
+const { nowIso, dayStart, makeId, today, addDays, belongDate } = require('./time');
 const a = require('./args');
 const targets = require('./targets');
 const ledger = require('./ledger');
@@ -55,9 +55,16 @@ function assertValid(schema, type, rec) {
   }
 }
 
-// 饮食和产品服用记录的发生时间（开发说明 v1.1 第 6.8 节的顺序：用户说明 → 照片拍摄时间 → 问一句 → 推定）。
-// 传了 --发生时间：必须同时传 --时间来源。没传：有照片就从照片的 EXIF 读，来源记「照片时间」。
-// 都没有就拒绝写入：让智能体去问用户，或者确认后按「推定」写。
+// 饮食和产品服用记录的发生时间。按顺序取，取到就停（负责人 2026-12-06《照片时间与归餐执行指令》第 1 节，改开发说明 §6.4）：
+//   ① 用户说明：传了 --发生时间，必须同时传 --时间来源。--发生时间 可以写 now，由脚本换成当前时间（「刚喝的」「记不清、你估一个」）。
+//      助手不自己运行取时间的命令；上传时间、发图的时间不当作发生时间。
+//   ② 照片的拍摄时间（没传 --发生时间、带了 --照片 时）：要先过合理性检查。
+//      晚于现在：当作没有拍摄时间，走 ③。
+//      早于前天（拍的那天在 2 天以前）：写入前先问用户一句「这张照片是 12 月 2 日拍的，记在那天吗？」。用户确认后带 --确认日期 true 再调一次；说不是就走 ③。
+//      今天、昨天、前天的直接用。
+//      一次传多张照片取第一张的（产品卡一张一记，各取各的）。
+//   ③ 都没有就拒绝写入（time_required）：让智能体去问用户一句（每条最多一次）。
+//   ④ 用户说记不清、让估一个：--发生时间 now --时间来源 推定。
 function resolveEventTime(opts, photoFiles) {
   if (a.has(opts, '发生时间')) {
     const dt = a.parseDtArg(a.one(opts, '发生时间'), '--发生时间');
@@ -69,15 +76,43 @@ function resolveEventTime(opts, photoFiles) {
   if (a.has(opts, '时间来源')) {
     throw new DataError('missing_arg', '只传 --时间来源 没有用：请同时传 --发生时间；不传发生时间时，时间取自照片', { 参数: '发生时间' });
   }
+  const needTime = (reason, extra) => new DataError(
+    'time_required',
+    '不知道发生时间：' + reason + '。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定',
+    Object.assign({ 原因: reason, 当前时间: nowIso() }, extra || null)
+  );
   if (photoFiles.length) {
     const first = photoFiles[0];
     if (!fs.existsSync(first) || !fs.statSync(first).isFile()) {
       throw new DataError('photo_not_found', '找不到照片文件：' + first, { 文件: first });
     }
     const pt = photos.photoTime(first);
-    if (pt.拍摄时间) return { 发生时间: pt.拍摄时间, 时间来源: '照片时间' };
+    if (pt.拍摄时间) {
+      // 合理性检查一：晚于现在，当作没有
+      if (q.compareTime(pt.拍摄时间, nowIso()) > 0) {
+        throw needTime('照片的拍摄时间晚于现在，不当作发生时间', { 拍摄时间: pt.拍摄时间 });
+      }
+      // 合理性检查二：早于前天（拍的那天在 2 天以前），写入前先问一句。
+      // 「几天前」按拍摄那天的日历日期算，问的那句话也照实说拍的那天（凌晨拍的照片不说成前一天）；记下来以后归哪一天另按日界线算
+      const shotDay = pt.拍摄时间.slice(0, 10);
+      const day = belongDate(pt.拍摄时间);
+      if (shotDay < addDays(nowIso().slice(0, 10), -2) && !a.flagBool(opts, '确认日期', false)) {
+        const shotWords = dayWord(shotDay).trim();
+        const sentence = '这张照片是 ' + shotWords + '拍的，记在那天吗？';
+        throw new DataError('photo_date_confirm', '这张照片是 ' + shotWords + '拍的，早于前天，写入前要先问用户是不是记在那天', {
+          拍摄时间: pt.拍摄时间,
+          拍摄日期: shotDay,
+          归属日期: day,
+          回复原话: sentence,
+          用户确认后: '原样再调一次，加上 --确认日期 true',
+          用户说不是: '问一句大概是几点吃的 / 喝的，按用户说的记：--发生时间 <时间> --时间来源 用户说明，带上 --照片'
+        });
+      }
+      return { 发生时间: pt.拍摄时间, 时间来源: '照片时间' };
+    }
+    throw needTime('照片里没有拍摄时间（EXIF）', null);
   }
-  throw new DataError('time_required', '不知道发生时间：没有传 --发生时间，照片里也没有拍摄时间（EXIF）。请先问用户（问到就记「用户说明」）；用户同意按餐次估时间时，用 --时间来源 推定', null);
+  throw needTime('没有传 --发生时间，也没有照片', null);
 }
 
 // 发生时间不能是将来的日子（防止年份或月份写错）
@@ -89,8 +124,10 @@ function assertNotFuture(dt) {
   }
 }
 
-function planPhotos(dataDir, files, dt, 类别) {
-  const date = dt.slice(0, 10);
+// 准备复制照片。byDayBoundary 为 true（饮食、产品服用）时目录按归属日期：0 点到 3 点 59 分的放在前一天的目录里。
+// 档案、补剂按发生时间的日期。已经存下的照片不搬（负责人 2026-12-06《照片时间与归餐执行指令》第 3 节）。
+function planPhotos(dataDir, files, dt, 类别, byDayBoundary) {
+  const date = byDayBoundary ? belongDate(dt) : dt.slice(0, 10);
   const hhmm = dt.slice(11, 16).replace(':', '');
   const plans = [];
   files.forEach((f, i) => {
@@ -196,14 +233,26 @@ function profileSet(ctx, opts) {
   return { 记录: rec, 继承自: prev ? prev.id : null, 文件: 'data/' + ctx.schema.记录.档案.文件 };
 }
 
+// 一餐在回复里的说法：记成「加餐」的按钟点说成上午加餐 / 下午加餐，别的餐次原样。
+// 配置读不出来时还叫「加餐」：记一餐（餐次是用户说的或按食物类型定的）不靠这份配置，不因为配置坏了记不成
+function mealSlotName(餐次, iso, skillDir) {
+  if (餐次 !== '加餐') return 餐次;
+  try { return targets.mealLabel(餐次, iso, targets.loadCalc(skillDir)); } catch (e) { return 餐次; }
+}
+
+// 一份产品按钟点表算在哪一餐。配置读不出来时返回 null（真读不出来时单日上限那道检查已经报错、没有写入，到不了这里）
+function productSlotName(iso, skillDir) {
+  try { return targets.clockSlot(iso, targets.loadCalc(skillDir)); } catch (e) { return null; }
+}
+
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源']);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期']);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
 
-  const 餐次 = a.reqStr(opts, '餐次');
+  const 餐次Arg = a.reqStr(opts, '餐次');
   const 识别 = a.reqStr(opts, '识别');
   const 来源 = a.reqStr(opts, '来源');
   const 提交方式 = a.one(opts, '提交方式') || '单餐';
@@ -215,7 +264,18 @@ function mealAdd(ctx, opts) {
   const photoFiles = a.many(opts, '照片');
   const timeInfo = resolveEventTime(opts, photoFiles);
   assertNotFuture(timeInfo.发生时间);
-  const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || 餐次);
+
+  // --餐次 按钟点：用户没说餐次、食物类型也定不了的时候用，脚本按发生时间的钟点定餐次
+  // （负责人 2026-12-06《照片时间与归餐执行指令》第 5 节：用户说明 → 食物类型 → 钟点表 → 拿不准就问）。
+  // 存进记录的还是枚举里的值：两段加餐时段都存「加餐」，0 点到 3 点 59 分存「睡前」。配置读不出来就直接报错，不猜。
+  let 餐次 = 餐次Arg;
+  if (餐次Arg === targets.CLOCK_MEAL) {
+    餐次 = targets.mealOfSlot(targets.clockSlot(timeInfo.发生时间, targets.loadCalc(ctx.skillDir)));
+  }
+  // 回复和查看页里的说法：记成「加餐」的按钟点说成上午加餐 / 下午加餐
+  const slotName = mealSlotName(餐次, timeInfo.发生时间, ctx.skillDir);
+
+  const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || 餐次, true);
   checkMealPhotoDupes(all, plans, null);
 
   const rec = Object.assign(
@@ -233,7 +293,12 @@ function mealAdd(ctx, opts) {
   assertValid(ctx.schema, '饮食', rec);
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, '饮食'), [rec]);
-  return { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 };
+  // 记在哪一天哪一餐（「记在今天午餐」）：是不是今天按归属日期算，由脚本给，助手照着说。
+  return Object.assign(
+    { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
+    whereWords(rec.发生时间, slotName),
+    { 只计入全天: 餐次 === '加餐' }
+  );
 }
 
 // ---------- 3. day complete ----------
@@ -256,15 +321,29 @@ function dayComplete(ctx, opts) {
 }
 
 // ---------- 4. product add ----------
-// 「今天」还是具体哪一天。上限按那一天的份数算：拍卡记份数看饮用时间的日期，给建议看归属日期。
-// 补发前一天（或建议归属别的日子）时不说「今天」，说清是哪一天，免得用户以为是今天记满了。
+// 「今天」还是具体哪一天。这里的「今天」是按日界线算的：凌晨 4 点以前，前一天还没有过完，还是「今天」。
+// 上限按那一天的份数算：拍卡记份数看饮用时间归属的日子，给建议看归属日期。
+// 补发更早的一天（或建议归属别的日子）时不说「今天」，说清是哪一天，免得用户以为是今天记满了。
 // 不是今天的，返回值以空格开头，和前面的产品名隔开。
 function dayWord(date) {
-  const today = nowIso().slice(0, 10);
-  if (date === today) return '今天';
+  const todayDate = today();
+  if (date === todayDate) return '今天';
   const year = Number(date.slice(0, 4));
-  const prefix = year === Number(today.slice(0, 4)) ? '' : year + ' 年 ';
+  const prefix = year === Number(todayDate.slice(0, 4)) ? '' : year + ' 年 ';
   return ' ' + prefix + Number(date.slice(5, 7)) + ' 月 ' + Number(date.slice(8, 10)) + ' 日';
+}
+
+// 算在哪一餐、记在哪一天哪一餐。给 meal add、product add 的返回值用，助手照着说，不自己按钟点推算、不自己算是不是今天。
+//   归属日期：按日界线算的那一天（YYYY-MM-DD）。
+//   归到：钟点表的段名（早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前），不带日期。
+//   算在：今天的只有段名（「午餐」），拼进句子是「已记一份浅蓝，算在午餐」；
+//         不是今天的，前面带日期、以空格开头（「 12 月 6 日睡前」），拼进句子是「已记一份浅蓝，算在 12 月 6 日睡前」。
+//   记在：今天的写「今天午餐」，不是今天的写「 12 月 6 日睡前」。拼进句子是「记在今天午餐」「记在 12 月 6 日睡前」。
+// 这里说的「今天」按日界线算：凌晨 1 点记的一份算在前一天，那前一天的「今天」还没过完，照旧说「算在睡前」，不带日期。
+function whereWords(dt, slot) {
+  const date = belongDate(dt);
+  const day = dayWord(date);
+  return { 归属日期: date, 归到: slot, 算在: day === '今天' ? slot : day + slot, 记在: day === '今天' ? '今天' + slot : day + slot };
 }
 
 // 单日上限那句话（拍卡记份数和更正被拒时用）。负责人 2026-12-06（第二条指令第 2 点）：拒绝话改成用户听得懂的，
@@ -314,11 +393,12 @@ function assertNoProductAllergy(ctx, all, 产品, 尾巴) {
 // 已建议还没打卡的份数不在这里扣（负责人 2026-12-06 第二条指令第 1 点：保持）。
 // excludeId：正在被更正的那一条的编号，只有更正时传。数份数时不数它自己，因为更正写下去以后它就被新的那一条替代了。
 // 所以同一天里只改钟点，不会被它自己占着的那个份数拦住；挪到另一天，则按那一天已记的份数算。
+// 「那一天」按归属日期算（日界线凌晨 4 点）：凌晨 1 点喝的那一份占的是前一天的名额。
 function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴, excludeId) {
   const calc = targets.loadCalc(ctx.skillDir);
   const cap = (calc.单日上限 || {})[产品];
   if (typeof cap !== 'number') return;
-  const date = 发生时间.slice(0, 10);
+  const date = belongDate(发生时间);
   const served = ledger.productCounts(all, date, excludeId).已服用[产品] || 0;
   if (served >= cap) {
     throw new DataError('daily_cap', capSentence(产品, cap, date, 尾巴), {
@@ -331,7 +411,7 @@ function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴, excludeId) 
 }
 
 function productAdd(ctx, opts) {
-  a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '时间来源']);
+  a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '时间来源', '确认日期']);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -342,7 +422,7 @@ function productAdd(ctx, opts) {
   const photoFiles = a.many(opts, '照片');
   const timeInfo = resolveEventTime(opts, photoFiles);
   assertNotFuture(timeInfo.发生时间);
-  const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || (产品 + '卡'));
+  const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || (产品 + '卡'), true);
 
   let sug = null;
   let statusChange = null;
@@ -408,13 +488,12 @@ function productAdd(ctx, opts) {
     该建议尚余份数: remaining,
     文件: 'data/' + ctx.schema.记录.产品服用.文件
   };
-  // 浅蓝：归到了哪一餐（早餐 / 午餐 / 晚餐），回复里要说出来。15 点到 17 点那一段返回「下午加餐」：
-  // 只计入全天，不归餐，回复里也要说出来（负责人 2026-12-06 裁定）。深蓝不计这一项，不返回。
-  if (产品 === '浅蓝') {
-    // 和当日账本用同一段配置（calc.json 的「浅蓝节点时刻」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
-    res.归到 = targets.lightBlueNode(timeInfo.发生时间, targets.loadCalc(ctx.skillDir));
-  }
-  return res;
+  // 算在哪一餐：深蓝、浅蓝按同一张钟点表（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节），回复里都要说出来。
+  //   早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前。上午加餐、下午加餐那两段只计入全天（只计入全天 = true），睡前那一段不加这句。
+  // 和当日账本用同一段配置（calc.json 的「钟点分界」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
+  // 单日上限、乳过敏和归哪一餐无关，照查。
+  const slot = productSlotName(timeInfo.发生时间, ctx.skillDir);
+  return Object.assign(res, whereWords(timeInfo.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
 }
 
 // ---------- 5. supplement add（第二期，首期不调用） ----------
@@ -775,6 +854,12 @@ function correctRecord(ctx, opts) {
     for (const k of ['餐次', '识别', '来源', '提交方式', '点评', '蛋白节点']) {
       if (a.has(opts, k)) { rec[k] = a.one(opts, k); changed = true; }
     }
+    // --餐次 按钟点：和 meal add 一样，按更正后的发生时间的钟点定餐次（原来按钟点记的饭改了时间时用）。
+    // 没另外传 --蛋白节点 的，节点跟着新餐次走
+    if (rec.餐次 === targets.CLOCK_MEAL) {
+      rec.餐次 = targets.mealOfSlot(targets.clockSlot(rec.发生时间, targets.loadCalc(ctx.skillDir)));
+      if (!a.has(opts, '蛋白节点')) rec.蛋白节点 = targets.proteinNodeOfMeal(rec.餐次);
+    }
     for (const c of CATEGORIES) {
       if (a.has(opts, c)) { rec.分类[c] = a.parseNum(a.one(opts, c), '--' + c); changed = true; }
     }
@@ -843,7 +928,8 @@ function correctRecord(ctx, opts) {
     changed = true;
   } else if (a.has(opts, '照片')) {
     const defaultCat = type === '饮食' ? rec.餐次 : type === '产品服用' ? (rec.产品 + '卡') : '其他卡';
-    plans = planPhotos(info.dir, a.many(opts, '照片'), rec.发生时间, a.one(opts, '照片类别') || defaultCat);
+    // 饮食、产品服用的照片按归属日期放目录（凌晨 4 点前算前一天）
+    plans = planPhotos(info.dir, a.many(opts, '照片'), rec.发生时间, a.one(opts, '照片类别') || defaultCat, type === '饮食' || type === '产品服用');
     if (type === '饮食') checkMealPhotoDupes(all, plans, old.id);
     rec.照片 = plans.map((p) => p.相对路径);
     if (type === '饮食') rec.照片摘要 = plans.map((p) => p.sha256);
@@ -876,6 +962,15 @@ function correctRecord(ctx, opts) {
   const keptPhotos = rec.照片.length - plans.length;
   if (keptPhotos > 0 && (rec.发生时间 !== old.发生时间 || rec.餐次 !== old.餐次 || rec.产品 !== old.产品)) {
     res.提示 = '沿用的 ' + keptPhotos + ' 张原照片还在原来的路径和文件名下，没有移动或改名（文件名里的时间和类别是更正前的）。';
+  }
+  // 饭和产品更正后算在哪一天哪一餐（归属日期 / 归到 / 算在 / 记在），和写入时给的是同一组，回复里照着说。
+  // 只换照片、别的没改的，这一组数和原来一样
+  if (type === '饮食') {
+    const mealSlot = mealSlotName(rec.餐次, rec.发生时间, ctx.skillDir);
+    Object.assign(res, whereWords(rec.发生时间, mealSlot), { 只计入全天: rec.餐次 === '加餐' });
+  } else if (type === '产品服用') {
+    const slot = productSlotName(rec.发生时间, ctx.skillDir);
+    Object.assign(res, whereWords(rec.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
   }
   return res;
 }

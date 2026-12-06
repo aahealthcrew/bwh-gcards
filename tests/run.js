@@ -9,7 +9,7 @@
 // 运行：node tests/run.js
 
 const h = require('./helpers');
-const { assert, fs, path, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, runBw } = h;
+const { assert, fs, path, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, runBw, NOW } = h;
 const t = suite('BlueWeight 首期测试（开发说明 v1.3 第 12.2 节）');
 const test = t.test;
 
@@ -497,7 +497,7 @@ test('数据目录查找顺序（默认值 → 指针文件 → 环境变量 →
   fail(['where'], 'pointer_broken', envBase);
 });
 
-test('边界：多图序号、PNG 原图、时区归日、午夜分日、完整日确认可以翻改', (root) => {
+test('边界：多图序号、PNG 原图、时区归日、凌晨 4 点分日、完整日确认可以翻改', (root) => {
   const dir = path.join(root, '边界测试');
   const p1 = path.join(root, '第一张.jpg');
   const p2 = path.join(root, '第二张.jpg');
@@ -518,9 +518,12 @@ test('边界：多图序号、PNG 原图、时区归日、午夜分日、完整�
   assert.strictEqual(mPng.记录.照片[0], '照片/2026-12-03/2330_加餐_01.png');
   assert.strictEqual(ok(['list', '--data-dir', dir, '--日期', '2026-12-03', '--类型', '饮食']).条数, 2);
 
-  // 午夜后算第二天
-  ok(mealArgs(dir, '加餐', '凌晨', [1, 0, 1, 0, 0], ['--发生时间', '2026-12-04T00:15:00+08:00', '--时间来源', '用户说明']));
-  assert.strictEqual(ok(['list', '--data-dir', dir, '--日期', '2026-12-04', '--类型', '饮食']).条数, 1);
+  // 日界线是凌晨 4 点（负责人 2026-12-06《照片时间与归餐执行指令》第 3 节）：0 点 15 分的那一餐算前一天，发生时间照写真实时刻
+  const night = ok(mealArgs(dir, '加餐', '凌晨', [1, 0, 1, 0, 0], ['--发生时间', '2026-12-04T00:15:00+08:00', '--时间来源', '用户说明']));
+  assert.strictEqual(night.归属日期, '2026-12-03');
+  assert.strictEqual(night.记录.发生时间, '2026-12-04T00:15:00+08:00');
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--日期', '2026-12-04', '--类型', '饮食']).条数, 0);
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--日期', '2026-12-03', '--类型', '饮食']).条数, 3);
   assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食']).条数, 3);
 
   // day complete 先 true 再改 false：两条确认都留着，后一条在后（「以最后一条为准」在第二期测试里用周报验）
@@ -925,12 +928,18 @@ function photoList(dir) {
   return fs.existsSync(top) ? walk(top, '') : [];
 }
 
-// 某个钟点的浅蓝应当归到哪里，按 config/calc.json 的「浅蓝节点时刻」算（不在区间里的归晚餐）。
-// 返回的和脚本返回的「归到」是同一个值：早餐 / 午餐 / 晚餐，或者「下午加餐」
-function lightMealAt(iso) {
+// 钟点表：config/calc.json 的「钟点分界」，深蓝、浅蓝共用（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节）。
+// 某个钟点落在哪一段，这里按和脚本一样的办法推一遍：只看钟点；凌晨几点先按原钟点找，找不到再按「加 24」去找最后一段。
+// 返回的和脚本返回的「归到」是同一个值：早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前
+const CLOCK_SLOTS = ['早餐', '上午加餐', '午餐', '下午加餐', '晚餐', '睡前'];
+const SNACK_SLOTS = ['上午加餐', '下午加餐'];
+function slotAt(iso) {
   const hour = Number(iso.slice(11, 13));
-  for (const [meal, span] of Object.entries(calcConf.浅蓝节点时刻)) {
-    if (Array.isArray(span) && hour >= span[0] && hour < span[1]) return meal;
+  for (const h of [hour, hour + 24]) {
+    for (const name of CLOCK_SLOTS) {
+      const span = calcConf.钟点分界[name];
+      if (Array.isArray(span) && h >= span[0] && h < span[1]) return name;
+    }
   }
   return '晚餐';
 }
@@ -949,8 +958,8 @@ test('产品卡写入层 ①：深蓝这一天记满单日上限，再拍一张�
   fs.writeFileSync(card, makeJpeg('2026:12:03 15:20:00', 'cap-deep'));
   const at = (h) => '2026-12-03T' + String(h).padStart(2, '0') + ':00:00+08:00';
 
-  // 记满：每一份都带照片
-  for (let h = 1; h <= cap; h++) ok(servedArgs(dir, '深蓝', at(h), ['--照片', card]));
+  // 记满：每一份都带照片。钟点取 6 点到 8 点（日界线是凌晨 4 点，0 点到 3 点 59 分的算前一天，不在这个范围里取）
+  for (let h = 1; h <= cap; h++) ok(servedArgs(dir, '深蓝', at(h + 5), ['--照片', card]));
   assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用.深蓝, cap);
   const before = productFileText(dir);
   const photosBefore = photoList(dir);
@@ -985,8 +994,13 @@ test('产品卡写入层 ①：深蓝这一天记满单日上限，再拍一张�
 
   // 上限按产品算、按天算：同一天的浅蓝照常记，第二天的深蓝也照常记
   ok(servedArgs(dir, '浅蓝', '2026-12-03T23:30:00+08:00'));
+  // 深蓝也返回算在哪一餐（负责人 2026-12-06《照片时间与归餐执行指令》第 4 节：深蓝、浅蓝同一张钟点表）。9 点是早餐那一段，不是加餐
   const nextDay = ok(servedArgs(dir, '深蓝', '2026-12-04T09:00:00+08:00'));
-  assert.strictEqual(nextDay.归到, undefined, '深蓝不返回「归到」');
+  assert.strictEqual(nextDay.归到, '早餐', '深蓝也返回「归到」');
+  assert.strictEqual(nextDay.只计入全天, false);
+  assert.strictEqual(nextDay.归属日期, '2026-12-04');
+  assert.strictEqual(nextDay.算在, '早餐');
+  assert.strictEqual(nextDay.记在, '今天早餐');
 
   // 撤销一份以后，这一天的深蓝又记得上；记满以后再拍还是被拒
   const first = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-03']).记录.find((r) => r.产品 === '深蓝');
@@ -1059,11 +1073,12 @@ test('产品卡写入层 ②：浅蓝这一天记满单日上限，再拍一张�
   for (let i = 0; i < cap; i++) {
     const nodesBefore = nodeSigs(dir, '2026-12-03');
     const p = ok(servedArgs(dir, '浅蓝', times[i], ['--照片', card]));
-    assert.strictEqual(p.归到, lightMealAt(times[i]), times[i]);
-    // 回复里说的「算在哪一餐」和当日账本里的节点是同一个：归到三餐的那一份只进了「归到」那个节点；
-    // 归到下午加餐的那一份不进任何节点，只计入全天
+    assert.strictEqual(p.归到, slotAt(times[i]), times[i]);
+    // 回复里说的「算在哪一餐」和当日账本里的节点是同一个：归到三餐或睡前的，只进了「归到」那个节点；
+    // 归到上午加餐、下午加餐的不进任何节点，只计入全天
     const nodesAfter = nodeSigs(dir, '2026-12-03');
-    assert.deepStrictEqual(Object.keys(nodesAfter).filter((k) => nodesAfter[k] !== nodesBefore[k]), p.归到 === '下午加餐' ? [] : [p.归到], times[i]);
+    assert.deepStrictEqual(Object.keys(nodesAfter).filter((k) => nodesAfter[k] !== nodesBefore[k]), SNACK_SLOTS.includes(p.归到) ? [] : [p.归到], times[i]);
+    assert.strictEqual(p.只计入全天, SNACK_SLOTS.includes(p.归到), times[i]);
   }
 
   const before = productFileText(dir);
@@ -1107,10 +1122,11 @@ test('产品卡写入层 ③：档案里标了乳过敏，拍深蓝卡拒绝写�
   fail(servedArgs(dir, '深蓝', '2026-12-03T20:30:00+08:00'), 'allergy_conflict');
   assert.strictEqual(productFileText(dir), '');
 
-  // 浅蓝不拦
+  // 浅蓝不拦。这张卡的拍摄时间是 21 点：按钟点表算在睡前
   const light = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard]);
   assert.strictEqual(light.记录.产品, '浅蓝');
-  assert.strictEqual(light.归到, '晚餐');
+  assert.strictEqual(light.归到, '睡前');
+  assert.strictEqual(light.只计入全天, false, '睡前那一段不另加「只计入全天」');
 
   // 档案里不再标乳过敏：深蓝记得上
   setAllergy(['--过敏-乳', 'false'], '2026-12-04T09:00:00+08:00');
@@ -1156,8 +1172,8 @@ test('产品卡没有拍摄时间：先问时间，用户回答后要完成写�
   assert.ok(fs.existsSync(path.join(dir, ...p.记录.照片[0].split('/'))));
   assert.strictEqual(p.归到, '午餐');
 
-  // 3. 深蓝记满上限，再来一张没有拍摄时间的深蓝卡：先问时间，用户答了，被单日上限拦下，不记账
-  for (let h = 1; h <= cap; h++) ok(servedArgs(dir, '深蓝', at(h)));
+  // 3. 深蓝记满上限（钟点取 6 点到 8 点：凌晨 4 点前的算前一天），再来一张没有拍摄时间的深蓝卡：先问时间，用户答了，被单日上限拦下，不记账
+  for (let h = 1; h <= cap; h++) ok(servedArgs(dir, '深蓝', at(h + 5)));
   const before = productFileText(dir);
   const photosBefore = photoList(dir);
   const deepCard = noTimeCard('no-time-deep');
@@ -1201,8 +1217,8 @@ test('产品卡更正：每一次更正都查单日上限（只改时间也查�
   fs.writeFileSync(card, makeJpeg('2026:12:03 15:20:00', 'correct-cap'));
   ok3(profileBaseArgs(dir));
 
-  // 12-03 深蓝记满，另有 1 份浅蓝；12-02 有 1 份浅蓝
-  for (let h = 1; h <= capDeep; h++) ok3(servedArgs(dir, '深蓝', at(D, h, 0)));
+  // 12-03 深蓝记满（钟点取 6 点到 8 点：日界线是凌晨 4 点，凌晨的算前一天），另有 1 份浅蓝；12-02 有 1 份浅蓝
+  for (let h = 1; h <= capDeep; h++) ok3(servedArgs(dir, '深蓝', at(D, h + 5, 0)));
   const lightToday = ok3(servedArgs(dir, '浅蓝', at(D, 12, 0))).记录;
   const lightPrev = ok3(servedArgs(dir, '浅蓝', at(P, 12, 0))).记录;
   const before = productFileText(dir);
@@ -1291,7 +1307,7 @@ test('产品卡更正：每一次更正都查单日上限（只改时间也查�
   assert.strictEqual(timeOnly.记录.发生时间, at(D, 22, 50));
   // 深蓝的记录只换照片：放行，新照片存进去
   const photoOnly = ok3(correctArgs(deepC.id, ['--照片', card]));
-  assert.deepStrictEqual(photoOnly.记录.照片, ['照片/2026-12-03/0300_深蓝卡_01.jpg']);
+  assert.deepStrictEqual(photoOnly.记录.照片, ['照片/2026-12-03/0800_深蓝卡_01.jpg']);
   assert.ok(fs.existsSync(path.join(dir, ...photoOnly.记录.照片[0].split('/'))));
   // --产品 传的还是深蓝，产品没变：不拦（用深蓝 A 改过时间以后、现在起作用的那一条）
   const deepANow = deepOn(D).find((r) => r.发生时间 === at(D, 22, 30));
@@ -1300,7 +1316,7 @@ test('产品卡更正：每一次更正都查单日上限（只改时间也查�
   // 浅蓝的记录只改时间：乳过敏不管浅蓝，过得去
   assert.strictEqual(ok3(correctArgs(lights[1].id, ['--发生时间', at(D, 14, 20), '--时间来源', '用户说明'])).记录.产品, '浅蓝');
   assert.strictEqual(productFileText(dir).trim().split(/\r?\n/).length, midway.trim().split(/\r?\n/).length + 5, '放行的五次更正各追加一条');
-  assert.deepStrictEqual(photoList(dir), photos3.concat('2026-12-03/0300_深蓝卡_01.jpg'));
+  assert.deepStrictEqual(photoList(dir), photos3.concat('2026-12-03/0800_深蓝卡_01.jpg'));
   // 放行的是乳过敏这一道，单日上限照样每一次都查：标着乳过敏，把另一天的深蓝只改时间、挪到深蓝已记满的今天，还是被上限拦
   const beforeCap = productFileText(dir);
   const e3c = fail3(correctArgs(deepOther.id, ['--发生时间', at(D, 22, 55), '--时间来源', '用户说明']), 'daily_cap');
@@ -1316,58 +1332,580 @@ test('产品卡更正：每一次更正都查单日上限（只改时间也查�
   ok3(['validate', '--data-dir', dir]);
 });
 
-// ---------- 负责人 2026-12-06 第四条指令：浅蓝加「下午加餐」；《下一轮待办》第 4 条复测 ----------
-// 下面两条里的钟点是负责人定的分界和走查用过的时刻，不是健康数值。产品每份的数从 config/calc.json 读，测试里不另写。
+// ---------- 负责人 2026-12-06《照片时间与归餐执行指令》：钟点表、日界线 04:00、发生时间的取法、深蓝按钟点表归节点 ----------
+// 下面几条里的钟点是负责人定的分界和走查用过的时刻，不是健康数值。产品每份的数、单日上限从 config/calc.json 读，测试里不另写。
 const INTAKE_NUTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 const INTAKE_NODES = ['早餐', '午餐', '晚餐', '睡前'];
 
-// 记一份浅蓝的前后，当日账本变了什么：全天合计多出多少，哪些节点变了，三餐和睡前的状态变没变
-function lightIntakeShift(dir, date, env, write) {
+// 记一份产品的前后，当日账本变了什么：全天合计多出多少，哪些节点变了，哪些营养数进了节点，三餐和睡前的状态变没变
+function intakeShift(dir, date, env, write) {
   const read = () => ok(['ledger', '--data-dir', dir, '--日期', date], env);
   const before = read();
   const res = write();
   const after = read();
+  const nodeDiff = {};
+  for (const k of INTAKE_NODES) {
+    for (const n of INTAKE_NUTS) nodeDiff[k + '.' + n] = Math.round((after.含产品摄入.节点[k][n] - before.含产品摄入.节点[k][n]) * 1e6) / 1e6;
+  }
   return {
     res,
     全天多出: Object.fromEntries(INTAKE_NUTS.map((n) => [n, after.含产品摄入.全天[n] - before.含产品摄入.全天[n]])),
     变化的节点: INTAKE_NODES.filter((k) => JSON.stringify(after.含产品摄入.节点[k]) !== JSON.stringify(before.含产品摄入.节点[k])),
+    节点多出: nodeDiff,
     节点状态没变: JSON.stringify(after.全天判断.节点) === JSON.stringify(before.全天判断.节点)
   };
 }
 
-test('浅蓝钟点归餐的分界：15 点到 17 点算「下午加餐」，只计入全天、不进三餐节点；其余钟点归三餐；只看钟点不看分钟', (root) => {
+test('钟点表：每个边界两侧各一条（指令测试 1），深蓝、浅蓝同一张表；两段加餐只计入全天，睡前那一段只把蛋白加进睡前节点', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   ok(profileBaseArgs(dir));
-  const cuts = calcConf.浅蓝节点时刻;
-  // 负责人原话（2026-12-06 第四条指令第 1 条）：「15:00–17:00 只计入全天不归餐」。晚餐那一段跟着改成从 17 点起。
-  // 早、午两段和夜里归晚餐是实现时定的，一起钉住：要改得先过负责人
-  assert.deepStrictEqual(cuts.下午加餐, [15, 17], '下午加餐那一段是负责人定的');
-  assert.deepStrictEqual(cuts.晚餐, [17, 21]);
-  assert.deepStrictEqual(cuts.早餐, [5, 10]);
-  assert.deepStrictEqual(cuts.午餐, [10, 15]);
-  const content = calcConf.产品含量.浅蓝;
-  // [钟点, 应当归到]。15:55 是负责人走查时的那一份。每个钟点记在单独的一天里（一天记不下这么多份浅蓝）
+  // 配置里的六段钉死：都是负责人 2026-12-06《照片时间与归餐执行指令》第 2 节定的。要改得先过负责人
+  assert.deepStrictEqual(calcConf.钟点分界.早餐, [4, 10]);
+  assert.deepStrictEqual(calcConf.钟点分界.上午加餐, [10, 11]);
+  assert.deepStrictEqual(calcConf.钟点分界.午餐, [11, 15]);
+  assert.deepStrictEqual(calcConf.钟点分界.下午加餐, [15, 17]);
+  assert.deepStrictEqual(calcConf.钟点分界.晚餐, [17, 21]);
+  assert.deepStrictEqual(calcConf.钟点分界.睡前, [21, 28], '最后一段写到 28，就是第二天凌晨 4 点');
+  assert.strictEqual(calcConf.浅蓝节点时刻, undefined, '旧的「浅蓝节点时刻」并进「钟点分界」，深蓝、浅蓝共用一张表');
+  // 日界线和早餐那一段的起点是同一个钟点
+  assert.strictEqual(belongDateOf('2026-12-06T03:59:00+08:00'), '2026-12-05');
+  assert.strictEqual(calcConf.钟点分界.早餐[0], 4);
+  assert.deepStrictEqual([...CLOCK_SLOTS].sort(), Object.keys(calcConf.钟点分界).filter((k) => k !== '说明').sort(), '配置里的段名和脚本认的段名一致');
+  // 只看钟点，不看分钟；凌晨几点按「加 24」对最后一段
+  assert.strictEqual(slotAt('2026-12-06T01:30:00+08:00'), '睡前');
+  assert.strictEqual(slotAt('2026-12-06T03:59:00+08:00'), '睡前');
+  assert.strictEqual(slotAt('2026-12-06T04:00:00+08:00'), '早餐');
+
+  // [钟点, 应当归到]。指令第 7 节第 1 条点名的六对边界，加上原来钉住的几个钟点。
+  // 每个钟点记在单独的一天里（一天记不下这么多份）
   const cases = [
-    ['04:59', '晚餐'], ['05:00', '早餐'], ['09:59', '早餐'],
-    ['10:00', '午餐'], ['14:59', '午餐'],
-    ['15:00', '下午加餐'], ['15:55', '下午加餐'], ['16:59', '下午加餐'],
-    ['17:00', '晚餐'], ['20:59', '晚餐'], ['21:00', '晚餐']
+    ['03:59', '睡前'], ['04:00', '早餐'],
+    ['09:59', '早餐'], ['10:00', '上午加餐'],
+    ['10:30', '上午加餐'], ['10:59', '上午加餐'], ['11:00', '午餐'],
+    ['14:59', '午餐'], ['15:00', '下午加餐'], ['15:55', '下午加餐'], ['16:59', '下午加餐'],
+    ['17:00', '晚餐'], ['20:59', '晚餐'], ['21:00', '睡前'], ['23:30', '睡前']
   ];
-  cases.forEach(([hm, want], i) => {
-    const d = '2026-11-' + String(10 + i).padStart(2, '0');
-    const time = d + 'T' + hm + ':00+08:00';
-    // 这一天先记一餐午饭，节点里才有东西可比
-    ok(mealArgs(dir, '午餐', '分界测试餐', [3, 2, 4, 1, 1], ['--发生时间', d + 'T12:00:00+08:00', '--时间来源', '用户说明']));
-    const shift = lightIntakeShift(dir, d, undefined, () => ok(servedArgs(dir, '浅蓝', time)));
-    assert.strictEqual(shift.res.归到, want, hm);
-    assert.strictEqual(lightMealAt(time), want, '测试里按配置推算的和脚本返回的一致：' + hm);
-    // 只计入全天：全天合计多出正好一份
-    for (const n of INTAKE_NUTS) assert.ok(Math.abs(shift.全天多出[n] - content[n]) < 1e-9, hm + ' 全天' + n);
-    // 归到三餐的：只进「归到」那个节点。下午加餐的：四个节点都不变，三餐和睡前的状态也都不变
-    assert.deepStrictEqual(shift.变化的节点, want === '下午加餐' ? [] : [want], hm);
-    if (want === '下午加餐') assert.strictEqual(shift.节点状态没变, true, hm + ' 四个节点的状态都不变');
-  });
+  // [产品, [这一天进节点的营养数]]：三餐那几段每份的全部都进节点；睡前那一段只进蛋白；加餐不进任何节点。
+  // 含量是 0 的营养数（浅蓝的脂肪）节点里不会多出数，不列
+  const expectNode = (name, want) => {
+    const c = calcConf.产品含量[name];
+    const keys = SNACK_SLOTS.includes(want) ? [] : want === '睡前' ? ['蛋白'] : INTAKE_NUTS;
+    return Object.fromEntries(keys.filter((n) => c[n] !== 0).map((n) => [n, c[n]]));
+  };
+  const shiftDay = (d, n) => new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)) + n)).toISOString().slice(0, 10);
+  // 不是今天的日期在回复里怎么说：同一年只说月、日，前面带一个空格（「 9 月 1 日」），拼进句子是「算在 9 月 1 日睡前」
+  const dayWords = (d) => ' ' + Number(d.slice(5, 7)) + ' 月 ' + Number(d.slice(8, 10)) + ' 日';
+  let dayIndex = 0;
+  for (const name of ['浅蓝', '深蓝']) {
+    const content = calcConf.产品含量[name];
+    cases.forEach(([hm, want]) => {
+      // 每个钟点记在单独的一天里（一天记不下这么多份），从 2026-09-01 起往后排
+      const d = shiftDay('2026-09-01', dayIndex);
+      dayIndex += 1;
+      // 凌晨的钟点（4 点以前）归前一天：要让它归到 d 这一天，发生时间得写在 d 的后一天
+      const iso = shiftDay(d, hm < '04:00' ? 1 : 0) + 'T' + hm + ':00+08:00';
+      const tag = name + ' ' + iso;
+      // 这一天先记一餐午饭，节点里才有东西可比
+      ok(mealArgs(dir, '午餐', '分界测试餐', [3, 2, 4, 1, 1], ['--发生时间', d + 'T12:00:00+08:00', '--时间来源', '用户说明']));
+      const shift = intakeShift(dir, d, undefined, () => ok(servedArgs(dir, name, iso)));
+      assert.strictEqual(shift.res.归到, want, tag);
+      assert.strictEqual(slotAt(iso), want, '测试里按配置推算的和脚本返回的是同一个：' + tag);
+      assert.strictEqual(shift.res.只计入全天, SNACK_SLOTS.includes(want), tag + ' 只计入全天');
+      assert.strictEqual(shift.res.归属日期, d, tag + ' 归属日期');
+      assert.strictEqual(shift.res.记录.发生时间, iso, tag + ' 发生时间照写真实时刻，不挪到归属的那一天');
+      // 记的不是今天（测试的「现在」是 12-04）：「算在」「记在」前面带日期，都由脚本给，助手不自己算
+      assert.strictEqual(shift.res.算在, dayWords(d) + want, tag + ' 算在');
+      assert.strictEqual(shift.res.记在, dayWords(d) + want, tag + ' 记在');
+      // 全天合计多出正好一份，和归哪一餐无关
+      for (const n of INTAKE_NUTS) assert.ok(Math.abs(shift.全天多出[n] - content[n]) < 1e-9, tag + ' 全天' + n);
+      // 归到三餐或睡前的：只进那一个节点。加餐的：四个节点都不变，三餐和睡前的状态也都不变
+      assert.deepStrictEqual(shift.变化的节点, SNACK_SLOTS.includes(want) ? [] : [want], tag);
+      const got = {};
+      for (const [k, v] of Object.entries(shift.节点多出)) if (v !== 0) got[k.slice(k.indexOf('.') + 1)] = v;
+      const wanted = expectNode(name, want);
+      assert.deepStrictEqual(Object.keys(got).sort(), Object.keys(wanted).sort(), tag + ' 进节点的营养数');
+      for (const n of Object.keys(wanted)) assert.ok(Math.abs(got[n] - wanted[n]) < 1e-9, tag + ' 节点' + n);
+      if (SNACK_SLOTS.includes(want)) assert.strictEqual(shift.节点状态没变, true, tag + ' 四个节点的状态都不变');
+    });
+  }
   ok(['validate', '--data-dir', dir]);
+});
+
+// 脚本里的日界线：lib/time.js 的 belongDate。测试直接 require 这个模块来对，免得测试里另写一套
+function belongDateOf(iso) {
+  return require(path.join(SKILL_DIR, 'scripts', 'lib', 'time.js')).belongDate(iso);
+}
+
+test('上午加餐与深蓝归节点（指令测试 2、4）：10:30 的浅蓝算在上午加餐、只计入全天、不进午餐节点；08:00 的深蓝进早餐节点，21:30 的只把蛋白加进睡前节点', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir));
+  const light = calcConf.产品含量.浅蓝;
+  const deep = calcConf.产品含量.深蓝;
+  const D = '2026-12-03';
+  const at = (hm) => D + 'T' + hm + ':00+08:00';
+  // 午饭已经吃完：午餐节点里有数
+  ok(mealArgs(dir, '午餐', '午饭', [400, 20, 50, 12, 4], ['--发生时间', at('12:30'), '--时间来源', '用户说明']));
+  const day = () => ok(['ledger', '--data-dir', dir, '--日期', D]);
+  const nodesBefore = nodeSigs(dir, D);
+  const statusBefore = day().全天判断.节点;
+  const ten = intakeShift(dir, D, undefined, () => ok(servedArgs(dir, '浅蓝', at('10:30'))));
+  assert.strictEqual(ten.res.归到, '上午加餐');
+  assert.strictEqual(ten.res.只计入全天, true);
+  for (const n of INTAKE_NUTS) assert.ok(Math.abs(ten.全天多出[n] - light[n]) < 1e-9, '全天' + n);
+  assert.deepStrictEqual(ten.变化的节点, [], '不进午餐节点，也不进别的节点');
+  assert.deepStrictEqual(nodeSigs(dir, D), nodesBefore);
+  assert.deepStrictEqual(day().全天判断.节点, statusBefore);
+  // 同一个上午加餐时段再来一份：还是只计入全天
+  ok(servedArgs(dir, '浅蓝', at('10:45')));
+  assert.deepStrictEqual(nodeSigs(dir, D), nodesBefore);
+  assert.strictEqual(day().产品.已服用.浅蓝, 2);
+
+  // 08:00 的深蓝：进早餐节点（原来不管几点都进睡前节点，重过 v0.3 H4 改），睡前节点不变
+  const eight = intakeShift(dir, D, undefined, () => ok(servedArgs(dir, '深蓝', at('08:00'))));
+  assert.strictEqual(eight.res.归到, '早餐');
+  assert.strictEqual(eight.res.只计入全天, false);
+  assert.strictEqual(eight.res.归属日期, D);
+  // 记的不是今天（测试的「现在」是 12-04）：「算在」「记在」前面带日期，以空格开头，由脚本给
+  assert.strictEqual(eight.res.算在, ' 12 月 3 日早餐');
+  assert.strictEqual(eight.res.记在, ' 12 月 3 日早餐');
+  assert.deepStrictEqual(eight.变化的节点, ['早餐']);
+  assert.strictEqual(eight.节点多出['睡前.蛋白'], 0, '不再进睡前节点');
+  for (const n of INTAKE_NUTS) assert.strictEqual(eight.节点多出['早餐.' + n], deep[n], '早餐节点' + n);
+  // 21:30 的深蓝：只把蛋白加进睡前节点
+  const night = intakeShift(dir, D, undefined, () => ok(servedArgs(dir, '深蓝', at('21:30'))));
+  assert.strictEqual(night.res.归到, '睡前');
+  assert.strictEqual(night.res.只计入全天, false, '睡前那一段不另加「只计入全天」');
+  assert.strictEqual(night.res.算在, ' 12 月 3 日睡前');
+  assert.strictEqual(night.res.记在, ' 12 月 3 日睡前');
+  assert.deepStrictEqual(night.变化的节点, ['睡前']);
+  assert.strictEqual(night.节点多出['睡前.蛋白'], deep.蛋白);
+  for (const n of ['能量', '碳水', '脂肪', '膳食纤维']) assert.strictEqual(night.节点多出['睡前.' + n], 0, '睡前节点只加蛋白：' + n);
+  // 四份产品全天都算：午饭 + 两份浅蓝 + 两份深蓝
+  const total = day().含产品摄入.全天;
+  assert.ok(Math.abs(total.能量 - (400 + light.能量 * 2 + deep.能量 * 2)) < 1e-9, '全天能量');
+  assert.ok(Math.abs(total.蛋白 - (20 + light.蛋白 * 2 + deep.蛋白 * 2)) < 1e-9, '全天蛋白');
+  // 当天记的时候（「现在」是 12-03 晚上）：不带日期，说「今天」
+  const evening = { BWH_NOW: '2026-12-03T23:00:00+08:00' };
+  const sameDay = ok(servedArgs(dir, '深蓝', at('22:00')), evening);
+  assert.strictEqual(sameDay.算在, '睡前');
+  assert.strictEqual(sameDay.记在, '今天睡前');
+  const sameMorning = ok(servedArgs(dir, '浅蓝', at('10:20')), evening);
+  assert.strictEqual(sameMorning.算在, '上午加餐');
+  assert.strictEqual(sameMorning.记在, '今天上午加餐');
+  assert.strictEqual(ok(servedArgs(dir, '浅蓝', at('16:00')), evening).算在, '下午加餐');
+  ok(['validate', '--data-dir', dir]);
+});
+
+test('日界线 04:00（指令测试 3）：01:30 的深蓝归前一天、进睡前节点；前一天已有上限份数时被单日上限拦下，不记账', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const cap = calcConf.单日上限.深蓝;
+  const deep = calcConf.产品含量.深蓝;
+  // 「现在」是 12-04 凌晨 1 点 40：凌晨 4 点以前，「今天」还是 12-03
+  const night = { BWH_NOW: '2026-12-04T01:40:00+08:00' };
+  ok(profileBaseArgs(dir), night);
+  const D = '2026-12-03';
+  ok(mealArgs(dir, '晚餐', '晚饭', [400, 20, 50, 12, 4], ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), night);
+  // 12-03 已经记满深蓝（钟点都在 4 点以后）
+  for (let h = 0; h < cap; h++) ok(servedArgs(dir, '深蓝', D + 'T' + String(9 + h).padStart(2, '0') + ':00:00+08:00'), night);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir], night).日期, D, '不传日期时「今天」是 12-03');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir], night).产品.已服用.深蓝, cap);
+  const before = productFileText(dir);
+
+  // 12-04 凌晨 1 点 30 喝的那一份：算在 12-03。12-03 已经记满，被拦下。拒绝话里说的是「今天」
+  const e = fail(servedArgs(dir, '深蓝', '2026-12-04T01:30:00+08:00'), 'daily_cap', night);
+  assert.strictEqual(e.message, '深蓝今天已经记满 ' + cap + ' 份，这一份没有记');
+  assert.strictEqual(productFileText(dir), before, '被拦下的那一份不得写入');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir], night).产品.已服用.深蓝, cap);
+
+  // 撤销一份 12-03 的深蓝：凌晨 1 点 30 那一份记得上，归 12-03、进睡前节点，回复里不带日期（它就是「今天」）
+  const one = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', D], night).记录.find((r) => r.产品 === '深蓝');
+  ok(['correct', '--data-dir', dir, '--id', one.id, '--撤销', 'true'], night);
+  const shift = intakeShift(dir, D, night, () => ok(servedArgs(dir, '深蓝', '2026-12-04T01:30:00+08:00'), night));
+  assert.strictEqual(shift.res.归属日期, D);
+  assert.strictEqual(shift.res.记录.发生时间, '2026-12-04T01:30:00+08:00', '发生时间照写真实时刻');
+  assert.strictEqual(shift.res.归到, '睡前');
+  assert.strictEqual(shift.res.算在, '睡前');
+  assert.strictEqual(shift.res.记在, '今天睡前');
+  assert.deepStrictEqual(shift.变化的节点, ['睡前']);
+  assert.strictEqual(shift.节点多出['睡前.蛋白'], deep.蛋白);
+  assert.deepStrictEqual(shift.res.记录.照片, [], '这一份没带照片');
+  const deepOn = (d) => ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', d], night).记录.filter((r) => r.产品 === '深蓝');
+  assert.strictEqual(deepOn(D).length, cap, '凌晨那一份列在 12-03');
+  assert.ok(deepOn(D).some((r) => r.发生时间 === '2026-12-04T01:30:00+08:00'), '发生时间照写真实时刻（12-04 凌晨 1 点 30），不挪到归属的那一天');
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-04'], night).条数, 0, '不列在 12-04');
+  // 凌晨 3 点 59 那一份浅蓝还是算 12-03
+  assert.strictEqual(ok(servedArgs(dir, '浅蓝', '2026-12-04T03:59:00+08:00'), night).归属日期, D);
+  // 凌晨 4 点整那一份算 12-04：新的一天，上限重新数，算在早餐。它不是「今天」（现在是 12-03），回复里带日期
+  const four = ok(servedArgs(dir, '深蓝', '2026-12-04T04:00:00+08:00'), night);
+  assert.strictEqual(four.归属日期, '2026-12-04');
+  assert.strictEqual(four.归到, '早餐');
+  assert.strictEqual(four.算在, ' 12 月 4 日早餐');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-04'], night).产品.已服用.深蓝, 1);
+
+  // 更正时挪到凌晨：按归属日期查上限（负责人第三条指令「只改时间也查单日上限」照旧）。
+  // 把 12-04 凌晨 4 点那一份改到 12-04 凌晨 2 点：算 12-03，那一天已满。拦下，尾巴是「这一条没有更正」
+  const midway = productFileText(dir);
+  const toNight = ['correct', '--data-dir', dir, '--id', four.记录.id, '--发生时间', '2026-12-04T02:00:00+08:00', '--时间来源', '用户说明'];
+  const e2 = fail(toNight, 'daily_cap', night);
+  assert.strictEqual(e2.message, '深蓝今天已经记满 ' + cap + ' 份，这一条没有更正');
+  assert.deepStrictEqual(e2.详情, { 产品: '深蓝', 已记: cap, 上限: cap, 回复原话: e2.message + '。' });
+  assert.strictEqual(productFileText(dir), midway, '被拒绝的更正不得写入');
+  // 改到 12-04 凌晨 4 点 05（还是 12-04）：过得去
+  assert.strictEqual(ok(['correct', '--data-dir', dir, '--id', four.记录.id, '--发生时间', '2026-12-04T04:05:00+08:00', '--时间来源', '用户说明'], night).记录.发生时间, '2026-12-04T04:05:00+08:00');
+
+  // 日期参数可以写「今天」（指令第 1 节：当前时间由脚本提供）。凌晨 1 点 40 的「今天」是 12-03
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '今天'], night).日期, D);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', 'NOW'], night).日期, D);
+  const done = ok(['day', 'complete', '--data-dir', dir, '--日期', '今天', '--完整', 'true'], night);
+  assert.strictEqual(done.日期, D);
+  assert.ok(done.记录.发生时间.startsWith(D + 'T00:00:00'), '日确认按自然日期归日，不跟着挪');
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--日期', '今天'], night).记录.some((r) => r.类型 === '日确认'), true);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '今天'], night).完整, true);
+  fail(['ledger', '--data-dir', dir, '--日期', '今 天'], 'invalid_arg');
+  // 过了凌晨 4 点，「今天」换成 12-04。晚上 11 点看「今天」还是 12-04
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '今天'], { BWH_NOW: '2026-12-04T04:00:00+08:00' }).日期, '2026-12-04');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:00:00+08:00' }).产品.已服用.深蓝, 1);
+
+  // 照片目录按归属日期（仓库 AI 定的，06e 报告「自己定的细节」）：凌晨 1 点 20 带照片记的一份浅蓝，照片放在前一天的目录里
+  const card = path.join(root, '浅蓝卡-凌晨.jpg');
+  fs.writeFileSync(card, makeJpeg(null, 'night-light'));
+  const withPhoto = ok(servedArgs(dir, '浅蓝', '2026-12-04T01:20:00+08:00', ['--照片', card]), night);
+  assert.deepStrictEqual(withPhoto.记录.照片, ['照片/' + D + '/0120_浅蓝卡_01.jpg']);
+  assert.ok(fs.existsSync(path.join(dir, ...withPhoto.记录.照片[0].split('/'))));
+  // 档案的照片不跟着挪（按自然日期）
+  const idCard = path.join(root, '身份卡-凌晨.jpg');
+  fs.writeFileSync(idCard, makeJpeg(null, 'night-profile'));
+  const prof = ok(['profile', 'set', '--data-dir', dir, '--睡眠', '偶尔晚睡', '--照片', idCard, '--变更说明', '测试'], night);
+  assert.deepStrictEqual(prof.记录.照片, ['照片/2026-12-04/0140_其他卡_01.jpg']);
+  // 饭也一样：凌晨 1 点的一餐归前一天，算在睡前
+  const meal = ok(mealArgs(dir, '睡前', '夜宵', [100, 5, 10, 2, 0], ['--发生时间', '2026-12-04T01:00:00+08:00', '--时间来源', '用户说明']), night);
+  assert.strictEqual(meal.归属日期, D);
+  assert.strictEqual(meal.归到, '睡前');
+  assert.strictEqual(meal.记在, '今天睡前');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir], night).已摄入.餐数, 2);
+  ok(['validate', '--data-dir', dir], night);
+});
+
+// ---------- 指令第 1 节：发生时间的取法 ----------
+test('发生时间的取法（指令测试 5、6）：拍摄时间晚于现在当作没有、去问时间；拍摄时间早于前天先确认一句，确认后记进那天、按那一天查上限', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const cap = calcConf.单日上限.深蓝;
+  const jpg = (name, exif) => {
+    const f = path.join(root, name + '.jpg');
+    fs.writeFileSync(f, makeJpeg(exif, name));
+    return f;
+  };
+  const product = (name, extra) => ['product', 'add', '--data-dir', dir, '--产品', name, ...(extra || [])];
+  const shotAt = (f) => ok(['photo', 'time', '--data-dir', dir, '--文件', f]).拍摄时间;
+
+  // 5. 拍摄时间晚于现在（测试的「现在」是 12-04 上午 10 点）：当作没有拍摄时间，脚本要求去问时间。什么都不写，照片不存
+  const soon = jpg('半小时后', '2026:12:04 10:30:00');
+  const later = jpg('两天后', '2026:12:06 09:00:00');
+  for (const f of [soon, later]) {
+    const e = fail(product('浅蓝', ['--照片', f]), 'time_required');
+    assert.ok(e.message.includes('请先问用户'), '报错里要告诉助手去问时间');
+    const got = Object.assign({}, e.详情);
+    const shot = got.拍摄时间;
+    delete got.拍摄时间;
+    assert.deepStrictEqual(got, { 原因: '照片的拍摄时间晚于现在，不当作发生时间', 当前时间: NOW });
+    assert.strictEqual(shot, shotAt(f), '详情里照实带上照片的拍摄时间');
+  }
+  assert.strictEqual(productFileText(dir), '');
+  assert.deepStrictEqual(photoList(dir), []);
+  // 饭也一样
+  const em = fail(mealArgs(dir, '午餐', '午饭', [400, 20, 50, 12, 4], ['--来源', '照片', '--照片', soon]), 'time_required');
+  assert.strictEqual(em.详情.原因, '照片的拍摄时间晚于现在，不当作发生时间');
+  assert.strictEqual(em.详情.当前时间, NOW);
+  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 0);
+  // 用户答了时间：带上照片再记，按用户说的记，时间来源是「用户说明」
+  const answered = ok(product('浅蓝', ['--照片', soon, '--发生时间', '2026-12-04T09:40:00+08:00', '--时间来源', '用户说明']));
+  assert.strictEqual(answered.记录.时间来源, '用户说明');
+  assert.strictEqual(answered.记录.发生时间, '2026-12-04T09:40:00+08:00');
+  assert.strictEqual(answered.归到, '早餐');
+  assert.strictEqual(answered.记在, '今天早餐');
+  assert.deepStrictEqual(answered.记录.照片, ['照片/2026-12-04/0940_浅蓝卡_01.jpg']);
+
+  // 6. 拍摄时间早于前天（拍的那天在 2 天以前）：写入前先确认一句，什么都不写
+  const fiveDays = jpg('五天前', '2026:11:29 12:00:00');
+  const e6 = fail(product('浅蓝', ['--照片', fiveDays]), 'photo_date_confirm');
+  assert.strictEqual(e6.message, '这张照片是 11 月 29 日拍的，早于前天，写入前要先问用户是不是记在那天');
+  assert.strictEqual(e6.详情.拍摄时间, shotAt(fiveDays));
+  assert.strictEqual(e6.详情.拍摄日期, '2026-11-29');
+  assert.strictEqual(e6.详情.归属日期, '2026-11-29');
+  assert.strictEqual(e6.详情.回复原话, '这张照片是 11 月 29 日拍的，记在那天吗？');
+  assert.strictEqual(e6.详情.用户确认后, '原样再调一次，加上 --确认日期 true');
+  assert.ok(e6.详情.用户说不是.includes('--时间来源 用户说明'), '告诉助手：用户说不是的时候怎么办');
+  // 饭也一样。--确认日期 传 false 还是问
+  fail(mealArgs(dir, '午餐', '旧饭', [300, 10, 30, 8, 2], ['--来源', '照片', '--照片', fiveDays]), 'photo_date_confirm');
+  fail(product('浅蓝', ['--照片', fiveDays, '--确认日期', 'false']), 'photo_date_confirm');
+  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 1, '只写了答过时间的那一份');
+  assert.deepStrictEqual(photoList(dir), ['2026-12-04/0940_浅蓝卡_01.jpg'], '等确认的那张照片不存');
+  // 那一天（11-29）已经记满深蓝：用户确认以后按那一天的份数查上限，拦下。话里说的是那一天
+  for (let h = 0; h < cap; h++) ok(servedArgs(dir, '深蓝', '2026-11-29T' + String(8 + h).padStart(2, '0') + ':00:00+08:00'));
+  const e6b = fail(product('深蓝', ['--照片', fiveDays, '--确认日期', 'true']), 'daily_cap');
+  assert.strictEqual(e6b.message, '深蓝 11 月 29 日已经记满 ' + cap + ' 份，这一份没有记');
+  assert.strictEqual(e6b.详情.已记, cap);
+  assert.deepStrictEqual(photoList(dir), ['2026-12-04/0940_浅蓝卡_01.jpg'], '被上限拦下的那一份不得留下照片');
+  // 确认以后：记进那一天，时间取自照片，时间来源「照片时间」，回复里带日期
+  const old = ok(product('浅蓝', ['--照片', fiveDays, '--确认日期', 'true']));
+  assert.strictEqual(old.记录.发生时间, e6.详情.拍摄时间);
+  assert.strictEqual(old.记录.时间来源, '照片时间');
+  assert.strictEqual(old.归属日期, '2026-11-29');
+  assert.strictEqual(old.归到, '午餐');
+  assert.strictEqual(old.算在, ' 11 月 29 日午餐');
+  assert.strictEqual(old.记在, ' 11 月 29 日午餐');
+  assert.deepStrictEqual(old.记录.照片, ['照片/2026-11-29/1200_浅蓝卡_01.jpg']);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-11-29']).产品.已服用.浅蓝, 1);
+
+  // 用户说不是那天：问一句时间，按用户说的记，照片带上。传了 --发生时间 就不再看拍摄时间是几天前的
+  const fiveDaysB = jpg('五天前另一张', '2026:11:29 18:00:00');
+  const saidTime = ok(product('深蓝', ['--照片', fiveDaysB, '--发生时间', '2026-12-03T21:00:00+08:00', '--时间来源', '用户说明']));
+  assert.strictEqual(saidTime.记录.时间来源, '用户说明');
+  assert.strictEqual(saidTime.记录.发生时间, '2026-12-03T21:00:00+08:00');
+  assert.strictEqual(saidTime.归到, '睡前');
+  assert.strictEqual(saidTime.算在, ' 12 月 3 日睡前');
+
+  // 今天、昨天、前天拍的直接用，不问。前天凌晨拍的：日历上是前天，直接用；归哪一天另按日界线算（前一天）
+  const yesterday = jpg('昨天', '2026:12:03 20:00:00');
+  const twoNights = jpg('前天凌晨', '2026:12:02 01:30:00');
+  const y = ok(product('深蓝', ['--照片', yesterday]));
+  assert.strictEqual(y.记录.时间来源, '照片时间');
+  assert.strictEqual(y.归属日期, '2026-12-03');
+  assert.strictEqual(y.归到, '晚餐');
+  assert.strictEqual(y.算在, ' 12 月 3 日晚餐');
+  const tn = ok(product('浅蓝', ['--照片', twoNights]));
+  assert.strictEqual(tn.记录.时间来源, '照片时间');
+  assert.strictEqual(tn.归属日期, '2026-12-01', '凌晨 1 点半拍的归前一天');
+  assert.strictEqual(tn.归到, '睡前');
+  assert.strictEqual(tn.算在, ' 12 月 1 日睡前');
+  // 再早一天（12 月 1 日晚上）就要问。问的那句话照实说拍的那天
+  const older = jpg('三天前', '2026:12:01 23:50:00');
+  assert.strictEqual(fail(product('浅蓝', ['--照片', older]), 'photo_date_confirm').详情.回复原话, '这张照片是 12 月 1 日拍的，记在那天吗？');
+  // 凌晨 1 点 40 补发：「几天前」按日历日期算，12 月 2 日凌晨 2 点拍的是前天，直接用
+  const night = { BWH_NOW: '2026-12-04T01:40:00+08:00' };
+  const twoNights2 = jpg('前天凌晨二', '2026:12:02 02:00:00');
+  const tn2 = ok(product('浅蓝', ['--照片', twoNights2]), night);
+  assert.strictEqual(tn2.记录.时间来源, '照片时间');
+  assert.strictEqual(tn2.归属日期, '2026-12-01');
+  // 同一张旧照片再发一次、传了 --确认日期 true：时间和第一次一样，照旧直接用
+  const again = ok(product('浅蓝', ['--照片', twoNights, '--确认日期', 'true']));
+  assert.strictEqual(again.记录.发生时间, tn.记录.发生时间);
+  ok(['validate', '--data-dir', dir]);
+});
+
+test('当前时间由脚本提供（指令测试 7、8）：--发生时间 now 由脚本换成当前时间，助手不自己取；「记不清」记「推定」，「刚喝的」记「用户说明」', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(profileBaseArgs(dir));
+  // 一张 1×1 像素的 PNG，没有拍摄时间
+  const card = path.join(root, '浅蓝卡.png');
+  fs.writeFileSync(card, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+  // 7. 产品卡没有拍摄时间、用户没说时间：脚本不猜，要求去问。报错里带着当前时间，助手不用另外跑取时间的命令
+  const ask = fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card], 'time_required');
+  assert.strictEqual(ask.详情.原因, '照片里没有拍摄时间（EXIF）');
+  assert.strictEqual(ask.详情.当前时间, NOW);
+  assert.ok(ask.message.includes('--发生时间 now --时间来源 推定'), '报错里写明记不清的时候怎么传');
+  // 用户说记不清、同意估一个：产品取当前时间，时间来源「推定」。算在哪一餐由脚本按这个时间算
+  const guessed = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card, '--发生时间', 'now', '--时间来源', '推定']);
+  assert.strictEqual(guessed.记录.发生时间, NOW);
+  assert.strictEqual(guessed.记录.时间来源, '推定');
+  assert.strictEqual(guessed.记录.记录时间, NOW);
+  assert.strictEqual(guessed.归属日期, '2026-12-04');
+  assert.strictEqual(guessed.归到, slotAt(NOW));
+  assert.strictEqual(guessed.算在, slotAt(NOW));
+  assert.strictEqual(guessed.记在, '今天' + slotAt(NOW));
+  assert.strictEqual(guessed.只计入全天, SNACK_SLOTS.includes(slotAt(NOW)));
+  assert.deepStrictEqual(guessed.记录.照片, ['照片/2026-12-04/1000_浅蓝卡_01.png']);
+  // 8. 「刚喝的」：当前时间，时间来源「用户说明」。大小写都认
+  const justNow = ok(servedArgs(dir, '深蓝', 'now'));
+  assert.strictEqual(justNow.记录.发生时间, NOW);
+  assert.strictEqual(justNow.记录.时间来源, '用户说明');
+  assert.strictEqual(justNow.算在, slotAt(NOW));
+  assert.strictEqual(ok(servedArgs(dir, '浅蓝', 'NOW')).记录.发生时间, NOW);
+  assert.strictEqual(ok(servedArgs(dir, '浅蓝', 'Now')).记录.发生时间, NOW);
+  // 光传时间来源没有用
+  fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--时间来源', '推定'], 'missing_arg');
+  // 饭也一样：--发生时间 now。只说了餐次（「中午的」）的，记在今天那一餐，回复用脚本给的「记在」
+  const meal = ok(mealArgs(dir, '午餐', '中午吃的那顿', [300, 10, 30, 8, 2], ['--发生时间', 'now', '--时间来源', '用户说明']));
+  assert.strictEqual(meal.记录.发生时间, NOW);
+  assert.strictEqual(meal.记录.时间来源, '用户说明');
+  assert.strictEqual(meal.记录.餐次, '午餐');
+  assert.strictEqual(meal.记在, '今天午餐');
+  assert.strictEqual(meal.归属日期, '2026-12-04');
+  assert.deepStrictEqual(meal.记录.照片, []);
+  // 凌晨 4 点以前：「现在」还算前一天，算在睡前，那一天的份数照数。
+  // 这时 12-04 只有一份深蓝（上午 10 点「刚喝的」那份）：凌晨 1 点 40 的「现在」记的就是 12-04
+  const night = { BWH_NOW: '2026-12-05T01:40:00+08:00' };
+  const deepNight = ok(servedArgs(dir, '深蓝', 'now'), night);
+  assert.strictEqual(deepNight.记录.发生时间, '2026-12-05T01:40:00+08:00');
+  assert.strictEqual(deepNight.归属日期, '2026-12-04');
+  assert.strictEqual(deepNight.归到, '睡前');
+  assert.strictEqual(deepNight.记在, '今天睡前');
+  assert.strictEqual(deepNight.只计入全天, false);
+  ok(servedArgs(dir, '深蓝', '2026-12-04T22:00:00+08:00'), night);
+  const cap = calcConf.单日上限.深蓝;
+  assert.strictEqual(fail(servedArgs(dir, '深蓝', 'now'), 'daily_cap', night).message, '深蓝今天已经记满 ' + cap + ' 份，这一份没有记');
+  ok(['validate', '--data-dir', dir], night);
+});
+
+// ---------- 指令第 5 节：餐食的餐次判断（用户说明 → 食物类型 → 钟点表 → 拿不准就问） ----------
+test('按钟点定餐次（指令第 5 节）：--餐次 按钟点 时脚本按发生时间的钟点定餐次；存进记录的还是原来那五个餐次，回复里说上午加餐 / 下午加餐 / 睡前', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  // 「现在」是 12-05 上午 9 点：12-04 是昨天，12-05 凌晨的饭算在 12-04
+  const now5 = { BWH_NOW: '2026-12-05T09:00:00+08:00' };
+  ok(profileBaseArgs(dir), now5);
+  const byClock = (iso) => mealArgs(dir, '按钟点', '一份', [200, 8, 20, 5, 1], ['--发生时间', iso, '--时间来源', '用户说明']);
+  // 加餐时段的饭：只计入全天，不进任何节点，回复里说上午加餐 / 下午加餐
+  for (const [iso, slot] of [['2026-12-03T10:30:00+08:00', '上午加餐'], ['2026-12-03T16:00:00+08:00', '下午加餐']]) {
+    const shift = intakeShift(dir, '2026-12-03', now5, () => ok(byClock(iso), now5));
+    assert.strictEqual(shift.res.记录.餐次, '加餐');
+    assert.strictEqual(shift.res.记录.蛋白节点, null);
+    assert.strictEqual(shift.res.归到, slot);
+    assert.strictEqual(shift.res.记在, ' 12 月 3 日' + slot);
+    assert.strictEqual(shift.res.只计入全天, true);
+    assert.strictEqual(shift.全天多出.能量, 200, '只计入全天');
+    assert.deepStrictEqual(shift.变化的节点, [], '不进任何节点');
+  }
+  // 睡前时段的饭：只把蛋白加进睡前节点，能量不单列
+  const nightMeal = intakeShift(dir, '2026-12-03', now5, () => ok(byClock('2026-12-04T00:30:00+08:00'), now5));
+  assert.strictEqual(nightMeal.res.记录.餐次, '睡前');
+  assert.strictEqual(nightMeal.res.记录.蛋白节点, '睡前');
+  assert.strictEqual(nightMeal.res.归属日期, '2026-12-03');
+  assert.strictEqual(nightMeal.res.归到, '睡前');
+  assert.strictEqual(nightMeal.res.记在, ' 12 月 3 日睡前');
+  assert.strictEqual(nightMeal.res.只计入全天, false);
+  assert.deepStrictEqual(nightMeal.变化的节点, ['睡前']);
+  assert.strictEqual(nightMeal.节点多出['睡前.蛋白'], 8);
+  assert.strictEqual(nightMeal.节点多出['睡前.能量'], 0, '睡前能量不单列');
+  assert.strictEqual(nightMeal.全天多出.能量, 200, '能量只算进全天');
+
+  // 每个钟点：存进记录的餐次在原来的枚举里；节点跟餐次；算在哪一餐、记在哪一天哪一餐都由脚本给。
+  // 最后一列是「记在」；记的不是今天的，「算在」和它相同，今天的「算在」只有段名（「早餐」），「记在」是「今天早餐」
+  const d4 = ' 12 月 4 日';
+  const table = [
+    ['2026-12-04T04:00:00+08:00', '早餐', '早餐', '2026-12-04', d4 + '早餐'],
+    ['2026-12-04T09:59:00+08:00', '早餐', '早餐', '2026-12-04', d4 + '早餐'],
+    ['2026-12-04T10:00:00+08:00', '加餐', '上午加餐', '2026-12-04', d4 + '上午加餐'],
+    ['2026-12-04T10:59:00+08:00', '加餐', '上午加餐', '2026-12-04', d4 + '上午加餐'],
+    ['2026-12-04T11:00:00+08:00', '午餐', '午餐', '2026-12-04', d4 + '午餐'],
+    ['2026-12-04T14:59:00+08:00', '午餐', '午餐', '2026-12-04', d4 + '午餐'],
+    ['2026-12-04T15:00:00+08:00', '加餐', '下午加餐', '2026-12-04', d4 + '下午加餐'],
+    ['2026-12-04T16:59:00+08:00', '加餐', '下午加餐', '2026-12-04', d4 + '下午加餐'],
+    ['2026-12-04T17:00:00+08:00', '晚餐', '晚餐', '2026-12-04', d4 + '晚餐'],
+    ['2026-12-04T20:59:00+08:00', '晚餐', '晚餐', '2026-12-04', d4 + '晚餐'],
+    ['2026-12-04T21:00:00+08:00', '睡前', '睡前', '2026-12-04', d4 + '睡前'],
+    ['2026-12-04T23:59:00+08:00', '睡前', '睡前', '2026-12-04', d4 + '睡前'],
+    ['2026-12-05T00:30:00+08:00', '睡前', '睡前', '2026-12-04', d4 + '睡前'],
+    ['2026-12-05T03:59:00+08:00', '睡前', '睡前', '2026-12-04', d4 + '睡前'],
+    ['2026-12-05T04:00:00+08:00', '早餐', '早餐', '2026-12-05', '今天早餐']
+  ];
+  for (const [iso, meal, slot, day, said] of table) {
+    const m = ok(byClock(iso), now5);
+    assert.strictEqual(m.记录.餐次, meal, iso + ' 餐次枚举不新增，存的是 ' + meal);
+    assert.strictEqual(m.记录.蛋白节点, meal === '加餐' ? null : meal, iso);
+    assert.strictEqual(m.归属日期, day, iso);
+    assert.strictEqual(m.归到, slot, iso);
+    assert.strictEqual(m.算在, said.startsWith('今天') ? said.slice(2) : said, iso);
+    assert.strictEqual(m.记在, said, iso);
+    assert.strictEqual(m.只计入全天, meal === '加餐', iso);
+  }
+  const meals4 = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-04'], now5).已摄入.各餐;
+  assert.deepStrictEqual(meals4.map((m) => m.餐次说法), table.slice(0, 14).map((row) => row[2]), '账本里的说法按钟点算出来，每次读的时候算，不存');
+  assert.deepStrictEqual(meals4.map((m) => m.餐次), table.slice(0, 14).map((row) => row[1]));
+  assert.strictEqual(meals4.length, 14, '12-05 凌晨的算在 12-04，12-05 早上 4 点的算 12-05');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-05'], now5).已摄入.餐数, 1);
+
+  // 原来按钟点记的饭改了时间：更正时也传 --餐次 按钟点，餐次和节点跟着新时间走
+  const snack = ok(byClock('2026-12-03T10:30:00+08:00'), now5).记录;
+  const moved = ok(['correct', '--data-dir', dir, '--id', snack.id, '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明', '--餐次', '按钟点'], now5);
+  assert.strictEqual(moved.记录.餐次, '午餐');
+  assert.strictEqual(moved.记录.蛋白节点, '午餐');
+  assert.strictEqual(moved.归到, '午餐');
+  assert.strictEqual(moved.记在, ' 12 月 3 日午餐');
+  assert.strictEqual(moved.只计入全天, false);
+  // 只改时间、不动餐次：餐次照旧（用户说的或原来定的），「记在」按新时间和原餐次给
+  const onlyTime = ok(['correct', '--data-dir', dir, '--id', moved.记录.id, '--发生时间', '2026-12-04T00:45:00+08:00', '--时间来源', '用户说明'], now5);
+  assert.strictEqual(onlyTime.记录.餐次, '午餐');
+  assert.strictEqual(onlyTime.归属日期, '2026-12-03');
+  assert.strictEqual(onlyTime.记在, ' 12 月 3 日午餐');
+  // 产品更正后也给：挪到别的一天，算在哪一餐跟着变
+  const served = ok(servedArgs(dir, '浅蓝', '2026-12-05T10:10:00+08:00'), now5);
+  assert.strictEqual(served.记在, '今天上午加餐');
+  const fixed = ok(['correct', '--data-dir', dir, '--id', served.记录.id, '--发生时间', '2026-12-04T21:10:00+08:00', '--时间来源', '用户说明'], now5);
+  assert.strictEqual(fixed.归属日期, '2026-12-04');
+  assert.strictEqual(fixed.归到, '睡前');
+  assert.strictEqual(fixed.算在, ' 12 月 4 日睡前');
+  assert.strictEqual(fixed.只计入全天, false);
+  ok(['validate', '--data-dir', dir], now5);
+});
+
+// ---------- 指令第 2 节末条、第 3 节末条：旧记录读取时按新表、新日界线重算，不迁移数据 ----------
+test('旧数据（06d 以前写的）读取时按新表、新日界线重算（指令测试 9）：数据文件一个字不动，账本、份数、列记录都对', (root) => {
+  const dir = path.join(root, '旧数据');
+  ok(['init', '--data-dir', dir]);
+  const deep = calcConf.产品含量.深蓝;
+  const light = calcConf.产品含量.浅蓝;
+  const at = '2026-11-20T09:00:00+08:00';
+  // 照 06d 以前的写法手写数据行：格式和现在一样（都是 1.0），只是那时候的钟点表和日界线不一样。
+  // 记录时间都在 11 月下旬，比测试的「现在」早半个月
+  const common = (prefix, n, time) => ({ id: prefix + '-20261125-0930' + String(10 + n) + '-000' + n, 类型: '', 发生时间: time, 记录时间: '2026-11-25T09:30:' + String(10 + n) + '+08:00', 时间来源: '照片时间', 状态: '有效', 更正自: null, 照片: [], 子项目: 'BLUEWEIGHT', schema: '1.0' });
+  const served = (n, name, time) => Object.assign(common('PRODUCT', n, time), { 类型: '产品服用', 产品: name, 份数: 1, 关联建议编号: null, 服用方式: '自行服用' });
+  const meal = (n, 餐次, time) => Object.assign(common('MEAL', n, time), {
+    类型: '饮食', 餐次, 识别: '旧饭' + n, 分类: { 蛋白类: 0, 主食: 1, 蔬菜: 0, 水果: 0, 乳制品: 0 }, 估算: { 能量: 100 + n, 蛋白: 2 + n, 碳水: 20, 脂肪: 2, 膳食纤维: 1 }, 估算标注: '估算',
+    来源: '文字', 提交方式: '单餐', 照片摘要: [], 主营养素: '其他', 蛋白节点: 餐次 === '加餐' ? null : 餐次
+  });
+  // 11-24 这一天，按旧规则记的：深蓝不管几点都进睡前节点；浅蓝 5 点到 10 点算早餐、10 点到 15 点算午餐、21 点以后算晚餐
+  const rows = [
+    served(0, '深蓝', '2026-11-24T08:00:00+08:00'),   // 旧：睡前节点。新：早餐节点
+    served(1, '浅蓝', '2026-11-24T10:30:00+08:00'),   // 旧：午餐节点。新：上午加餐，只计入全天
+    served(2, '浅蓝', '2026-11-24T21:30:00+08:00'),   // 旧：晚餐节点。新：睡前节点，只加蛋白
+    served(3, '深蓝', '2026-11-25T01:00:00+08:00'),   // 旧：算 11-25。新：算 11-24，睡前节点
+    served(4, '深蓝', '2026-11-24T16:00:00+08:00'),   // 旧：睡前节点。新：下午加餐，只计入全天
+    meal(5, '加餐', '2026-11-24T10:20:00+08:00'),     // 旧：就叫加餐。新：回复和查看页里说上午加餐
+    meal(6, '加餐', '2026-11-25T00:30:00+08:00')      // 旧：算 11-25。新：算 11-24
+  ];
+  fs.writeFileSync(path.join(dir, 'data', '产品服用.jsonl'), rows.slice(0, 5).map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'data', '饮食.jsonl'), rows.slice(5).map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  const before = { 产品: productFileText(dir), 饭: fs.readFileSync(path.join(dir, 'data', '饮食.jsonl'), 'utf8') };
+  ok(['validate', '--data-dir', dir]);
+
+  const D = '2026-11-24';
+  const day = ok(['ledger', '--data-dir', dir, '--日期', D]);
+  assert.deepStrictEqual(day.产品.已服用, { 深蓝: 3, 浅蓝: 2 }, '凌晨 1 点那一份算在 11-24');
+  const nodes = day.含产品摄入.节点;
+  for (const n of INTAKE_NUTS) assert.strictEqual(nodes.早餐[n], deep[n], '早餐节点' + n);
+  assert.strictEqual(nodes.睡前.蛋白, deep.蛋白 + light.蛋白, '睡前节点：凌晨 1 点的深蓝、晚上 9 点半的浅蓝，各只加蛋白');
+  assert.strictEqual(nodes.睡前.能量, 0, '睡前能量不单列');
+  for (const node of ['午餐', '晚餐']) assert.deepStrictEqual(nodes[node], { 能量: 0, 蛋白: 0, 碳水: 0, 脂肪: 0, 膳食纤维: 0 }, node + '节点：10 点半的浅蓝不再算午餐，9 点半的浅蓝不再算晚餐');
+  // 全天 = 两餐饭（105 + 106 能量，等等）+ 三份深蓝 + 两份浅蓝
+  const food = { 能量: 211, 蛋白: 15, 碳水: 40, 脂肪: 4, 膳食纤维: 2 };
+  for (const n of INTAKE_NUTS) {
+    assert.ok(Math.abs(day.含产品摄入.全天[n] - (food[n] + deep[n] * 3 + light[n] * 2)) < 1e-9, '全天' + n);
+  }
+  assert.strictEqual(day.已摄入.餐数, 2, '凌晨 0 点半的那一餐算在 11-24');
+  assert.deepStrictEqual(day.已摄入.各餐.map((m) => m.餐次说法), ['上午加餐', '加餐']);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-11-25']).已摄入.餐数, 0);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-11-25']).产品.已服用.深蓝, 0);
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', D]).条数, 5);
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-11-25']).条数, 0);
+  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 7);
+  // 单日上限按新的归属日期数：11-24 已经有 3 份深蓝（旧算法数出来是 2 份），再记一份被拦
+  const cap = calcConf.单日上限.深蓝;
+  assert.strictEqual(fail(servedArgs(dir, '深蓝', '2026-11-24T20:00:00+08:00'), 'daily_cap').message, '深蓝 11 月 24 日已经记满 ' + cap + ' 份，这一份没有记');
+  // 查看页也是重算过的
+  ok(['view', '--data-dir', dir]);
+  const page = viewData(dir);
+  assert.deepStrictEqual(page.data.产品服用[D].map((p) => [p.产品, p.算在, p.只计入全天]), [
+    ['深蓝', '早餐', false], ['浅蓝', '上午加餐', true], ['深蓝', '下午加餐', true], ['浅蓝', '睡前', false], ['深蓝', '睡前', false]
+  ]);
+  assert.strictEqual(page.data.产品服用['2026-11-25'], undefined, '11-25 没有产品打卡了');
+  const shown = renderViewPage(page.html).day;
+  assert.ok(shown.includes('上午加餐'), '页面上的加餐说成上午加餐');
+  assert.ok(shown.includes('算在早餐'), '产品下面写着算在哪一餐');
+  assert.ok(shown.includes('算在上午加餐，只计入全天'), '只计入全天的那两份另有一句');
+  assert.strictEqual(shown.includes('算在睡前，只计入全天'), false, '睡前那一份不另加「只计入全天」');
+  // 读完以后数据文件一个字没动：不迁移、不改写
+  assert.strictEqual(productFileText(dir), before.产品);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'data', '饮食.jsonl'), 'utf8'), before.饭);
 });
 
 test('浅蓝写入被打断后补记：照片没有拍摄时间，脚本要先问时间，什么都没写；用户答了时间，带上照片再记一次就写进去，算在下午加餐、只计入全天', (root) => {
@@ -1398,7 +1936,7 @@ test('浅蓝写入被打断后补记：照片没有拍摄时间，脚本要先�
 
   // 2. 第二回合：用户答「下午 3 点 55」。带上照片和时间再记一次：写进去了，只有这一条
   const at = (hm) => D + 'T' + hm + ':00+08:00';
-  const first = lightIntakeShift(dir, D, now, () => ok(add(['--发生时间', at('15:55'), '--时间来源', '用户说明']), now));
+  const first = intakeShift(dir, D, now, () => ok(add(['--发生时间', at('15:55'), '--时间来源', '用户说明']), now));
   assert.strictEqual(first.res.记录.产品, '浅蓝');
   assert.strictEqual(first.res.记录.发生时间, at('15:55'));
   assert.strictEqual(first.res.记录.时间来源, '用户说明');
@@ -1414,7 +1952,7 @@ test('浅蓝写入被打断后补记：照片没有拍摄时间，脚本要先�
 
   // 4. 同一天又喝了一份，还是同样没有拍摄时间的卡：流程一样，先问时间，答了再记
   fail(add(), 'time_required', now);
-  const second = lightIntakeShift(dir, D, now, () => ok(add(['--发生时间', at('16:05'), '--时间来源', '用户说明']), now));
+  const second = intakeShift(dir, D, now, () => ok(add(['--发生时间', at('16:05'), '--时间来源', '用户说明']), now));
   assert.strictEqual(second.res.归到, '下午加餐');
   assert.deepStrictEqual(second.res.记录.照片, ['照片/' + D + '/1605_浅蓝卡_01.png']);
   assert.deepStrictEqual(second.变化的节点, []);
@@ -1861,8 +2399,29 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   for (const s of ['只改时间也过两道检查', '连只改时间也不更正', '更正产品服用的记录时也过这两道检查']) {
     assert.strictEqual(product.includes(s), false, '按第四条指令第 3 条，project/产品卡.md 不应当再写：「' + s + '」');
   }
-  // 第四条指令第 1 条：`归到` 多一个「下午加餐」，细则里要说清只计入全天
-  for (const s of ['早餐 / 午餐 / 晚餐 / 下午加餐']) {
+  // 第四条指令第 1 条：`归到` 多一个「下午加餐」，细则里要说清只计入全天。
+  // 负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节：钟点表换成六段，深蓝、浅蓝同一张，深蓝也要说出算在哪一餐
+  for (const s of [
+    '早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前',
+    '深蓝、浅蓝都要说出算在哪一餐',
+    '已记一份深蓝，算在早餐',
+    '已记一份浅蓝，算在睡前',
+    '已记 2 份浅蓝，算在上午加餐，只计入全天',
+    '睡前不另加「只计入全天」',
+    '深蓝、浅蓝都返回 `归到` 和 `算在`'
+  ]) {
+    assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(product.includes('早餐 / 午餐 / 晚餐 / 下午加餐'), false, '钟点表已换成六段，细则里不再是旧的四段');
+  // 同一指令第 1、3 节：发生时间的取法；当前时间由脚本给，助手不自己运行取时间的命令；日界线凌晨 4 点
+  for (const s of [
+    '--发生时间 now --时间来源 用户说明', // 「刚喝的」
+    '--发生时间 now --时间来源 推定', // 记不清、不答：产品取当前时间，标推定
+    'time_required', 'photo_date_confirm', '--确认日期 true',
+    '这张照片是 12 月 2 日拍的，记在那天吗？', // 指令第 1 节里问句的原话
+    '上传时间不当作发生时间', '不自己运行取时间的命令', '日界线是凌晨 4 点',
+    '现在算在睡前', '算在哪一餐没变就不用另说' // 更正改了时间以后，用脚本返回的 `算在` 再说一句
+  ]) {
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
   }
 
@@ -1880,6 +2439,37 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   for (const s of ['不拿来推荐产品', '不在回复里提', '「膳食纤维有助于维持正常的肠道功能」']) {
     assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
   }
+  // 负责人 2026-12-06《照片时间与归餐执行指令》第 1、3、5 节：时间线、默认记在今天、餐次的判断顺序；入口里写明时间由脚本给
+  for (const s of ['--餐次 按钟点', '`记在`', '记在今天午餐', '--发生时间 now', '并入份量追问那一轮', '上传时间不当作发生时间', '日界线是凌晨 4 点', '不为日期再多问', '不自己运行取时间的命令', '0 点到 3 点 59 分存「睡前」']) {
+    assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
+  }
+  for (const s of ['--发生时间 now', '--日期 今天', '不自己运行取时间的命令', '不自己按钟点推算', '日界线是凌晨 4 点']) {
+    assert.ok(skill.includes(s), 'SKILL.md 里缺少：「' + s + '」');
+  }
+  // 细则里抄的钟点表和 config/calc.json 的「钟点分界」一致：细则里那句是给人看的，由同一张表拼出来对一遍，对不上就是写岔了
+  const cuts = calcConf.钟点分界;
+  // 每一段写成「起点 点到 止 点 59 分名称」；过了午夜的那一端写成「次日 N」
+  const clockSentence = CLOCK_SLOTS.map((name) => {
+    const [from, to] = cuts[name];
+    const end = to - 1 >= 24 ? `次日 ${to - 25}` : ` ${to - 1}`;
+    return `${from} 点到${end} 点 59 分${name}`;
+  }).join('、');
+  assert.ok(nutrition.includes(clockSentence), 'project/营养卡.md 里的钟点表和 config/calc.json 不一致，应当是：「' + clockSentence + '」');
+  // 表本身要连着铺满 24 小时：第一段从日界线（凌晨 4 点）起，段与段之间不留空、不重叠，最后一段到第二天的日界线
+  // 表本身要连着铺满 24 小时：第一段从日界线起，段与段之间不留空、不重叠，最后一段到第二天的日界线。
+  // 日界线写在 scripts/lib/time.js（DAY_START_HOUR），钟点表写在 config/calc.json，两处的钟点必须是同一个，这里盯着
+  const { DAY_START_HOUR, belongDate } = require(path.join(SKILL_DIR, 'scripts', 'lib', 'time.js'));
+  assert.strictEqual(DAY_START_HOUR, 4, '日界线是凌晨 4 点（负责人 2026-12-06《照片时间与归餐执行指令》第 3 节）');
+  let nextStart = DAY_START_HOUR;
+  for (const name of CLOCK_SLOTS) {
+    assert.deepStrictEqual(cuts[name], [nextStart, cuts[name][1]], 'config/calc.json 的「钟点分界」里 ' + name + ' 应当从 ' + nextStart + ' 点接着上一段');
+    assert.ok(cuts[name][1] > cuts[name][0], name + ' 这一段的终点要晚于起点');
+    nextStart = cuts[name][1];
+  }
+  assert.strictEqual(nextStart, DAY_START_HOUR + 24, 'config/calc.json 的「钟点分界」最后一段应当到第二天凌晨 4 点（28）');
+  // 日界线和第一段的起点是同一个钟点：03:59 归前一天、算睡前；04:00 归当天、算早餐
+  assert.strictEqual(belongDate('2026-12-04T03:59:00+08:00'), '2026-12-03');
+  assert.strictEqual(belongDate('2026-12-04T04:00:00+08:00'), '2026-12-04');
   // 修第 1、2 条：身份卡只多问一句「最近排便规律吗？」；两轮生活习惯选填题删掉；体脂率不问
   for (const s of ['「最近排便规律吗？」', '`--排便规律`', '`--体脂率`', '不拿它推荐任何产品', '建档时不问，日常也不追问']) {
     assert.ok(identity.includes(s), 'project/身份卡.md 里缺少：「' + s + '」');

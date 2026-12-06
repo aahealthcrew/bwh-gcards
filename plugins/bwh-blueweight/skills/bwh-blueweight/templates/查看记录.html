@@ -138,14 +138,16 @@
     meals.forEach(function (m) {
       var tr = el('tr');
       tr.appendChild(el('td', null, clock(m.发生时间)));
-      tr.appendChild(el('td', null, m.餐次));
+      // 餐次：记成「加餐」的显示上午加餐 / 下午加餐（脚本按发生时间的钟点算好，存在「餐次说法」里；没有就显示原餐次）
+      var mealName = m.餐次说法 || m.餐次;
+      tr.appendChild(el('td', null, mealName));
       var food = el('td');
       food.appendChild(el('div', null, m.识别));
       var photos = el('div', 'photos');
       (m.照片 || []).forEach(function (rel) {
         var img = el('img');
         img.src = photoSrc(rel);
-        img.alt = m.餐次 + '的照片';
+        img.alt = mealName + '的照片';
         img.loading = 'lazy';
         photos.appendChild(img);
       });
@@ -235,6 +237,7 @@
     box.appendChild(renderBars(ledger));
     // 内部标记（完整确认、产品已建议 / 计划的份数、还没定的参数名）不显示：对用户没有意义（同上指令修第 4 条）。
 
+    // 产品打卡：每一份算在哪一餐（和回复里说的是同一个），落在加餐时段的写明只计入全天
     var servings = (D.产品服用 || {})[date] || [];
     box.appendChild(el('h3', null, '产品打卡'));
     if (servings.length) {
@@ -242,7 +245,10 @@
       servings.forEach(function (p) {
         var tr = el('tr');
         tr.appendChild(el('td', null, clock(p.发生时间)));
-        tr.appendChild(el('td', null, p.产品 + ' ' + show(p.份数) + ' 份'));
+        var pc = el('td');
+        pc.appendChild(el('div', null, p.产品 + ' ' + show(p.份数) + ' 份'));
+        if (p.算在) pc.appendChild(el('div', 'muted', '算在' + p.算在 + (p.只计入全天 ? '，只计入全天' : '')));
+        tr.appendChild(pc);
         tr.appendChild(el('td', 'muted', p.服用方式 === '对上建议' ? '对上了当天的建议' : '自行服用'));
         st.appendChild(tr);
       });

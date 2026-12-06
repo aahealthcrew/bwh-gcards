@@ -128,7 +128,8 @@ function buildGoal(all, params) {
   };
 }
 
-// 需要账本的日期：有饮食、日确认、产品服用记录的日子，加上有建议归属的日子。已被更正或撤销的记录不算，撤销记录自己也不算
+// 需要账本的日期：有饮食、日确认、产品服用记录的日子，加上有建议归属的日子。已被更正或撤销的记录不算，撤销记录自己也不算。
+// 饮食、产品服用按归属日期（日界线凌晨 4 点，见 query.js 的 belongDay）。
 function ledgerDays(all) {
   const s = new Set();
   for (const r of all) {
@@ -138,7 +139,7 @@ function ledgerDays(all) {
       continue;
     }
     if (r.类型 === '建议状态变更' || r.类型 === '档案' || r.类型 === '补剂' || r.类型 === '撤销') continue;
-    const d = q.dayOf(r);
+    const d = q.belongDay(r);
     if (d) s.add(d);
   }
   return [...s].sort();
@@ -208,6 +209,8 @@ function buildDay(all, date, params, asOfValue) {
       各餐: meals.map((m) => ({
         id: m.id,
         餐次: m.餐次,
+        // 回复和查看页里的说法：记成「加餐」的按发生时间的钟点说成上午加餐 / 下午加餐。每次读的时候算出来，不存进记录。
+        餐次说法: targets.mealLabel(m.餐次, m.发生时间, calc),
         发生时间: m.发生时间,
         时间来源: m.时间来源,
         识别: m.识别,

@@ -518,7 +518,8 @@ function listCmd(ctx, opts) {
   if (!includeCorrected) rows = rows.filter((r) => q.isLive(r));
   if (type) rows = rows.filter((r) => r.类型 === type);
   if (date) {
-    rows = rows.filter((r) => (r.类型 === '建议' ? r.归属日期 === date : q.dayOf(r) === date));
+    // 饮食、产品服用按归属日期筛（日界线凌晨 4 点，见 query.js 的 belongDay）；别的类型按发生时间的日期
+    rows = rows.filter((r) => (r.类型 === '建议' ? r.归属日期 === date : q.belongDay(r) === date));
   }
   const out = { 数据目录存在: state.inspect.存在, 条数: rows.length, 记录: rows.map(cleanRecord) };
   if (state.提示) out.提示 = state.提示;

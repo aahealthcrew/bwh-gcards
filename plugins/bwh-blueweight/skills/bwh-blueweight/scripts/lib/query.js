@@ -8,6 +8,12 @@ const fs = require('fs');
 const path = require('path');
 const store = require('./store');
 const { DATA_FILES } = require('./datadir');
+const { belongDate } = require('./time');
+
+// 按「发生时间在几点」归日的记录类型：饮食、产品服用。0 点到 3 点 59 分发生的算前一天。
+// 日界线是负责人 2026-12-06《照片时间与归餐执行指令》第 3 节定的（04:00），数在 time.js。
+// 别的类型照旧按发生时间的日期：日确认、补剂的发生时间是那一天的零点，挪到前一天就错了。
+const BY_CLOCK_TYPES = new Set(['饮食', '产品服用']);
 
 // 读取时推导出来的两种「不再起作用」的状态：被更正掉了，或者被撤销了
 function isLive(r) {
@@ -128,16 +134,23 @@ function dayOf(r) {
   return typeof r.发生时间 === 'string' ? r.发生时间.slice(0, 10) : '';
 }
 
+// 一条记录归属哪一天。饮食、产品服用按日界线（凌晨 4 点前算前一天），其余按发生时间的日期。
+// 单日上限、账本、查看页、照片目录、列记录的日期筛选都用它，不用 dayOf。
+function belongDay(r) {
+  if (BY_CLOCK_TYPES.has(r.类型)) return typeof r.发生时间 === 'string' ? belongDate(r.发生时间) : '';
+  return dayOf(r);
+}
+
 // 当天有效的一餐记录，按发生时间排；同一时刻按记录时间、编号排
 function mealsOn(all, date) {
   return effective(all, '饮食')
-    .filter((r) => dayOf(r) === date)
+    .filter((r) => belongDay(r) === date)
     .sort((x, y) => compareTime(x.发生时间, y.发生时间) || compareTime(x.记录时间, y.记录时间) || (x.id < y.id ? -1 : 1));
 }
 
 function productsOn(all, date) {
   return effective(all, '产品服用')
-    .filter((r) => dayOf(r) === date)
+    .filter((r) => belongDay(r) === date)
     .sort((x, y) => compareTime(x.发生时间, y.发生时间) || compareTime(x.记录时间, y.记录时间) || (x.id < y.id ? -1 : 1));
 }
 
@@ -177,7 +190,7 @@ function allDays(all) {
   for (const r of all) {
     if (!isLive(r)) continue;
     if (r.类型 === '建议' || r.类型 === '建议状态变更' || r.类型 === '撤销') continue;
-    const d = dayOf(r);
+    const d = belongDay(r);
     if (r.类型 !== '档案' && r.类型 !== '补剂' && d) s.add(d);
   }
   return [...s].sort();
@@ -206,4 +219,4 @@ function hasRecords(dataDir) {
   return false;
 }
 
-module.exports = { loadData, withStatus, isLive, effective, currentOf, dayOf, mealsOn, productsOn, suggestionsOn, activeSuggestionsOn, dayConfirmation, supplementsOn, currentProfile, allDays, asOf, findById, hasRecords, compareTime };
+module.exports = { loadData, withStatus, isLive, effective, currentOf, dayOf, belongDay, mealsOn, productsOn, suggestionsOn, activeSuggestionsOn, dayConfirmation, supplementsOn, currentProfile, allDays, asOf, findById, hasRecords, compareTime };

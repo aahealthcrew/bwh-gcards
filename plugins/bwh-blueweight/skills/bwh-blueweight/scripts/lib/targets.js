@@ -9,9 +9,12 @@ const { stripBom } = require('./datadir');
 const LOSS = ['正常减重', '加速减重', '极速减重'];
 const MEALS = ['早餐', '午餐', '晚餐'];
 const NODE_NAMES = ['早餐', '午餐', '晚餐', '睡前'];
-// 浅蓝落在「下午加餐」那一段时 lightBlueNode 返回这个名字：只计入全天，不进三餐节点（负责人 2026-12-06 裁定）。
-// 它不是一个节点，不写进 MEALS 和 NODE_NAMES。
-const SNACK = '下午加餐';
+// 钟点表的六段，深蓝、浅蓝共用（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节）。区间在 config/calc.json 的「钟点分界」里。
+const SLOTS = ['早餐', '上午加餐', '午餐', '下午加餐', '晚餐', '睡前'];
+// 两段加餐只计入全天，不进任何节点。它们不是节点，不写进 MEALS 和 NODE_NAMES。
+const SNACK_SLOTS = ['上午加餐', '下午加餐'];
+// 餐食记录的 --餐次 传这个值时，脚本按发生时间的钟点自己定餐次（用户没说餐次、食物类型也定不了的时候）
+const CLOCK_MEAL = '按钟点';
 
 function loadCalc(skillDir) {
   const file = process.env.BWH_CALC_FILE || path.join(skillDir, 'config', 'calc.json');
@@ -47,19 +50,37 @@ function proteinNodeOfMeal(餐次) {
   return null;
 }
 
-// 浅蓝按钟点归到三餐节点。下午加餐那一段不归餐，返回 SNACK（负责人 2026-12-06 裁定：只计入全天）。
-// 睡前不计纤维，夜里也归晚餐。区间来自 calc.json，不是指南原文。
-function lightBlueNode(iso, calc) {
+// 发生时间落在钟点表的哪一段。深蓝、浅蓝、按钟点定餐次的饭都用它，所以回复里的「算在哪一餐」和账本里的节点一定是同一个。
+// 只看钟点，不看分钟。凌晨几点先按原钟点找，找不到再按「加 24」去找最后一段（睡前那一段写到 28，就是第二天凌晨 4 点）。
+// 区间来自 calc.json，不是指南原文。配置里一段都对不上时（不该发生）归晚餐。
+function clockSlot(iso, calc) {
   const m = typeof iso === 'string' ? /T(\d{2}):/.exec(iso) : null;
   const hour = m ? Number(m[1]) : 18;
-  const cuts = calc.浅蓝节点时刻 || {};
-  const snack = cuts[SNACK];
-  if (Array.isArray(snack) && hour >= snack[0] && hour < snack[1]) return SNACK;
-  for (const name of MEALS) {
-    const span = cuts[name];
-    if (Array.isArray(span) && hour >= span[0] && hour < span[1]) return name;
+  const cuts = (calc && calc.钟点分界) || {};
+  for (const h of [hour, hour + 24]) {
+    for (const name of SLOTS) {
+      const span = cuts[name];
+      if (Array.isArray(span) && h >= span[0] && h < span[1]) return name;
+    }
   }
   return '晚餐';
+}
+
+// 这一段是不是只计入全天、不进任何节点
+function snackOnly(slot) {
+  return SNACK_SLOTS.includes(slot);
+}
+
+// 钟点表的某一段记进记录时写成哪个餐次。餐次枚举不新增：两段加餐都存「加餐」（负责人 2026-12-06）。
+function mealOfSlot(slot) {
+  return snackOnly(slot) ? '加餐' : slot;
+}
+
+// 回复和查看页里的说法：记成「加餐」的，按发生时间的钟点说成上午加餐或下午加餐；对不上加餐时段的还叫「加餐」。别的餐次原样。
+function mealLabel(餐次, iso, calc) {
+  if (餐次 !== '加餐') return 餐次;
+  const slot = clockSlot(iso, calc);
+  return snackOnly(slot) ? slot : 餐次;
 }
 
 function zeroNut() {
@@ -340,25 +361,31 @@ function slotStatus(value, lo, hi, kind) {
   return '在槽里';
 }
 
+// 把一天里吃过的、喝过的加成全天合计和四个节点的已摄入。
+//   饭：全天加全部；归到哪一餐就进哪个节点，全部营养数都加；记成「加餐」的只进全天（开发说明 v1.4 §6.5「加餐只进全天」）；
+//       归到睡前的，节点里只加蛋白（§6.5「睡前只计蛋白」，睡前能量不单列）。
+//   产品：深蓝、浅蓝按同一张钟点表（负责人 2026-12-06《照片时间与归餐执行指令》第 4 节）。全天加每份的全部；
+//       三餐时段进那一餐的节点，每份的全部营养数都加；睡前时段只把蛋白加进睡前节点；两段加餐只计入全天。
+//   产品落在三餐节点时加的是每份的全部营养数，不只是蛋白：这是照浅蓝原来的做法推到深蓝上的，记在 06e 批次报告里。
 function accumulateIntake(meals, products, calc, contentByProduct) {
   const day = zeroNut();
   const nodes = emptyNodes();
   for (const m of meals) {
     addNut(day, m.估算);
     const node = m.蛋白节点 || proteinNodeOfMeal(m.餐次);
-    if (node && nodes[node]) addNut(nodes[node], m.估算);
+    if (!node || !nodes[node]) continue;
+    if (node === '睡前') addNut(nodes[node], { 蛋白: num(m.估算 && m.估算.蛋白) || 0 });
+    else addNut(nodes[node], m.估算);
   }
   for (const p of products) {
     const c = contentByProduct[p.产品];
     if (!c) continue;
     const times = num(p.份数) || 1;
     addNut(day, c, times);
-    if (p.产品 === '深蓝') addNut(nodes.睡前, { 蛋白: num(c.蛋白) || 0 }, times);
-    else if (p.产品 === '浅蓝') {
-      const where = lightBlueNode(p.发生时间, calc);
-      // 下午加餐那一份已经计入全天，不进三餐节点（和饭记成「加餐」一样）。别的归到哪一餐就进哪个节点。
-      if (where !== SNACK) addNut(nodes[where], c, times);
-    }
+    const slot = clockSlot(p.发生时间, calc);
+    if (snackOnly(slot)) continue;
+    if (slot === '睡前') addNut(nodes.睡前, { 蛋白: num(c.蛋白) || 0 }, times);
+    else addNut(nodes[slot], c, times);
   }
   return { 全天: day, 节点: nodes };
 }
@@ -442,7 +469,13 @@ module.exports = {
   computeTargets,
   mainNutrient,
   proteinNodeOfMeal,
-  lightBlueNode,
+  clockSlot,
+  snackOnly,
+  mealOfSlot,
+  mealLabel,
+  SLOTS,
+  SNACK_SLOTS,
+  CLOCK_MEAL,
   productContent,
   productNames,
   slotStatus,

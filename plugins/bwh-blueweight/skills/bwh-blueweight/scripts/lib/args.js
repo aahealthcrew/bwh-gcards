@@ -2,7 +2,7 @@
 // 命令行参数解析。所有子命令都用简单的 --参数 值（单行命令就能写完，不要求传 JSON 或多行输入）。
 
 const { DataError } = require('./datadir');
-const { parseDt, parseDate, nowIso } = require('./time');
+const { parseDt, parseDate, nowIso, today } = require('./time');
 
 // 把 argv（不含 node 和脚本路径）拆成 { pos: [...], opts: { k: [v1, v2] } }
 function parseArgv(argv) {
@@ -105,17 +105,27 @@ function parseIntStrict(raw, label) {
   return Number(s);
 }
 
+// --发生时间 可以写 now（不分大小写），由脚本换成当前时间。
+// 负责人 2026-12-06《照片时间与归餐执行指令》第 1 节：「当前时间」由脚本提供，助手不自己运行取时间的命令。
+const NOW_WORDS = new Set(['now']);
+
 function parseDtArg(raw, label) {
   const s = String(raw).trim();
-  if (s === 'now') return nowIso();
+  if (NOW_WORDS.has(s.toLowerCase())) return nowIso();
   const dt = parseDt(s);
   if (!dt) throw new DataError('invalid_arg', label + ' 时间格式不对（应为 YYYY-MM-DDTHH:mm:ss±HH:MM，或写 now）：' + raw, { 参数: label, 值: raw });
   return dt;
 }
 
+// 日期参数里可以写「今天」，由脚本换成「现在」归属的那一天（日界线是凌晨 4 点，凌晨 0 点到 4 点之间「今天」还是前一天）。
+// 负责人 2026-12-06《照片时间与归餐执行指令》第 1 节：当前时间由脚本提供，助手不自己运行取时间的命令。
+const TODAY_WORDS = new Set(['今天', 'today', 'now']);
+
 function parseDateArg(raw, label) {
-  const d = parseDate(String(raw).trim());
-  if (!d) throw new DataError('invalid_arg', label + ' 日期格式不对（应为 YYYY-MM-DD）：' + raw, { 参数: label, 值: raw });
+  const text = String(raw).trim();
+  if (TODAY_WORDS.has(text.toLowerCase())) return today();
+  const d = parseDate(text);
+  if (!d) throw new DataError('invalid_arg', label + ' 日期格式不对（应为 YYYY-MM-DD，或写 今天）：' + raw, { 参数: label, 值: raw });
   return d;
 }
 
