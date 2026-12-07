@@ -19,6 +19,10 @@ const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
+// 识别自检的五个参数（负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 3 节）。
+// 自检是助手在识别时自己做的：按产能营养素折算一次能量、和估的能量比，对不上就看第二遍照片、重新评估一次。
+// 脚本只把它报上来的结果照存：不折算、不比较、不改「估算」（执行指令的前提：脚本不算能量、不改营养数）。
+const SELF_CHECK_FLAGS = ['自检-触发第二次', '自检-第一次能量', '自检-第一次蛋白', '自检-第二次能量', '自检-第二次蛋白'];
 
 const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明'];
 const PROFILE_INT = ['出生年份', '平时一天几餐'];
@@ -245,9 +249,29 @@ function productSlotName(iso, skillDir) {
   try { return targets.clockSlot(iso, targets.loadCalc(skillDir)); } catch (e) { return null; }
 }
 
+// --自检-… ：传了其中任何一个才写「自检」这个字段，一个都没传就不写（旧记录也没有这个字段）。
+// 没触发第二次评估时只传 --自检-触发第二次 false；触发了五个都传。
+// 这里只存不算：不检查传来的数合不合理（比如第二次评估和「估算」是不是一致）。
+// 写法不对（不是数字、能量蛋白只传了一半）由 schema 那一层拒绝，和别的字段一样。
+function parseSelfCheck(opts) {
+  if (!SELF_CHECK_FLAGS.some((k) => a.has(opts, k))) return undefined;
+  const out = {};
+  if (a.has(opts, '自检-触发第二次')) out.触发第二次 = a.flagBool(opts, '自检-触发第二次', false);
+  for (const nth of ['第一次', '第二次']) {
+    const 能量 = '自检-' + nth + '能量';
+    const 蛋白 = '自检-' + nth + '蛋白';
+    if (a.has(opts, 能量) || a.has(opts, 蛋白)) {
+      out[nth] = {};
+      if (a.has(opts, 能量)) out[nth].能量 = a.parseNum(a.one(opts, 能量), '--' + 能量);
+      if (a.has(opts, 蛋白)) out[nth].蛋白 = a.parseNum(a.one(opts, 蛋白), '--' + 蛋白);
+    }
+  }
+  return out;
+}
+
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期']);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', ...SELF_CHECK_FLAGS]);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -283,6 +307,9 @@ function mealAdd(ctx, opts) {
     { 餐次, 识别, 分类, 估算, 估算标注: '估算', 来源, 提交方式, 照片摘要: plans.map((p) => p.sha256) }
   );
   if (a.has(opts, '点评')) rec.点评 = a.one(opts, '点评');
+  // 识别自检的结果：照传的存，没传就没有这个字段。只存不算，下面算账本、目标都不读它
+  const 自检 = parseSelfCheck(opts);
+  if (自检 !== undefined) rec.自检 = 自检;
   rec.主营养素 = targets.mainNutrient(分类);
   if (a.has(opts, '蛋白节点')) rec.蛋白节点 = a.one(opts, '蛋白节点');
   else {

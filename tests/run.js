@@ -2480,6 +2480,32 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   assert.strictEqual(schema.记录.档案.专有字段.排便规律.类型, '布尔');
   assert.strictEqual(schema.记录.档案.专有字段.体脂率.类型, '小数');
   assert.strictEqual(schema.记录.档案.专有字段.体脂率.最大, 100);
+
+  // ---------- 负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 2、2a、2b 节：识别加一步自检，允许自行查资料（对话层；这里防漏） ----------
+  for (const s of [
+    '在估完营养之后、追问之前做',
+    '用估出的蛋白、碳水（各 4 千卡 / 克）、脂肪（9 千卡 / 克）、膳食纤维（2 千卡 / 克）折算一次能量，和自己估的能量比',
+    '每餐都对照照片回看一遍，看看有没有漏掉的食物或加的份，不只在折算对不上时才看',
+    '相差超过约 15%：再看一遍照片，重新评估一次，校正自己的结果。不要只改能量去凑折算结果',
+    '先找出误差最可能出在哪一项，优先改那一项', '不新增轮次',
+    '第二次仍对不上：按第二次结果写，置信度降一档。最多两次',
+    '读了营养成分表的单品跳过。自检过程不在回复里展示',
+    '模型可以自行查资料（菜品份量、营养数据等）；查到的和看图估算冲突时，以看图为准',
+    '--自检-触发第二次 false', '脚本只存不算'
+  ]) {
+    assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(nutrition.includes('不查任何外部菜品数据库'), false, 'project/营养卡.md 不应当再写「不查任何外部菜品数据库」');
+  // 自检折算里的纤维系数，和 config/calc.json 里纤维的每克能量是同一个数（两处都出自 WS/T 578.1 表 A.1）。
+  // 另外三个系数只写在细则里：2026-12-07 对照过 sources/ 里的 WS/T 578.1—2017 表 A.1（07b 批次报告），这里只钉住那一句
+  assert.strictEqual(calcConf.纤维.能量每克, 2);
+  assert.ok(nutrition.includes('膳食纤维（' + calcConf.纤维.能量每克 + ' 千卡 / 克）'), 'project/营养卡.md 里自检的纤维系数和 config/calc.json 不一致');
+  // 饮食记录的「自检」字段：选填；触发第二次（布尔）、第一次、第二次（各是能量、蛋白一个对象）。数据格式版本不变
+  assert.strictEqual(schema.记录.饮食.专有字段.自检.类型, '对象');
+  assert.strictEqual(schema.记录.饮食.专有字段.自检.必填, undefined, '「自检」是选填的：以前的记录没有这个字段');
+  assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段), ['触发第二次', '第一次', '第二次']);
+  assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段.第一次.字段), ['能量', '蛋白']);
+  assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段.第二次.字段), ['能量', '蛋白']);
 });
 
 // 负责人 2026-12-06《打卡后自动更新执行指令》第 2 节：写入成功后自动重建，助手不再单独运行 view；重建失败不影响记录，另加一句。
@@ -3211,6 +3237,78 @@ test('两条写入命令同时跑（一次发来多张卡时）：重建写到�
   assert.strictEqual(fs.readFileSync(dataFile, 'utf8').trim().split('\n').length, 2, '重建不改 data/：文件里只多出测试追加的那一条');
   assert.deepStrictEqual(tempFiles(dir), []);
   ok(['validate', '--data-dir', dir], now);
+});
+
+// 负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 3 节：饮食记录加一个「自检」字段。
+// 自检是助手识别时自己做的核对（折算能量、和估的比、对不上重新评估一次），脚本只存不算。
+// 这里盯四件事：存得下、读得出；不带这几个参数就没有这个字段，以前的记录照常能读；只存不算（估算、账本、查看页都不受它影响）；写法不对不写。
+test('识别自检：`--自检-…` 存得下、读得出；不带就没有这个字段，以前的记录照常能读；只存不算；写法不对不写', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  ok(profileBaseArgs(dir), now);
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00+08:00';
+  const est = (能量) => [能量, 1, 1, 1, 1];
+  const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const file = path.join(dir, 'data', '饮食.jsonl');
+
+  // 不带自检参数：没有这个字段，和以前的记录一样
+  const plain = ok(mealArgs(dir, '早餐', '没带自检的一餐', est(3), ['--发生时间', at(7), '--时间来源', '用户说明']), now);
+  assert.strictEqual(has(plain.记录, '自检'), false);
+  // 没触发第二次评估
+  const kept = ok(mealArgs(dir, '午餐', '对得上的一餐', est(4), ['--发生时间', at(12), '--时间来源', '用户说明', '--自检-触发第二次', 'false']), now);
+  assert.deepStrictEqual(kept.记录.自检, { 触发第二次: false });
+  // 触发了：第一次、第二次评估的能量、蛋白都存下
+  const rechecked = ok(mealArgs(dir, '晚餐', '重新评估过的一餐', est(5), ['--发生时间', at(18), '--时间来源', '用户说明',
+    '--自检-触发第二次', 'true', '--自检-第一次能量', '9', '--自检-第一次蛋白', '1', '--自检-第二次能量', '5', '--自检-第二次蛋白', '2']), now);
+  const selfCheck = { 触发第二次: true, 第一次: { 能量: 9, 蛋白: 1 }, 第二次: { 能量: 5, 蛋白: 2 } };
+  assert.deepStrictEqual(rechecked.记录.自检, selfCheck);
+  // 记录里的「估算」还是传来的那五个数：脚本不拿自检里的数去改它（第二次的蛋白和估算里的蛋白不一样，照样各存各的，不比对）
+  assert.deepStrictEqual(rechecked.记录.估算, { 能量: 5, 蛋白: 1, 碳水: 1, 脂肪: 1, 膳食纤维: 1 });
+
+  // 读得出：get、list 原样带出来
+  assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', rechecked.记录.id], now).记录.自检, selfCheck);
+  const rows = ok(['list', '--data-dir', dir, '--类型', '饮食', '--日期', D4], now).记录.sort((x, y) => (x.发生时间 < y.发生时间 ? -1 : 1));
+  assert.deepStrictEqual(rows.map((r) => r.自检), [undefined, { 触发第二次: false }, selfCheck]);
+  ok(['validate', '--data-dir', dir], now);
+
+  // 只存不算：账本和查看页只用「估算」，不读自检。三餐的能量是 3 + 4 + 5，自检里的 9 没有被加进去
+  const book = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
+  assert.strictEqual(book.已摄入.合计.能量, 12);
+  assert.strictEqual(book.已摄入.合计.蛋白, 3);
+  const data = viewData(dir).data;
+  assert.strictEqual(data.账本[D4].已摄入.合计.能量, 12);
+  for (const m of [...book.已摄入.各餐, ...data.账本[D4].已摄入.各餐]) assert.strictEqual(has(m, '自检'), false);
+  for (const text of [JSON.stringify(book), JSON.stringify(data)]) assert.strictEqual(text.includes('触发第二次'), false, '账本和查看页的数据里不该出现自检');
+
+  // 更正这一餐的能量：更正后的记录原样带着原来的自检；correct 不收这几个参数
+  const fixed = ok(['correct', '--data-dir', dir, '--id', rechecked.记录.id, '--能量', '6'], now);
+  assert.deepStrictEqual(fixed.记录.自检, selfCheck);
+  assert.strictEqual(fixed.记录.估算.能量, 6);
+  fail(['correct', '--data-dir', dir, '--id', fixed.记录.id, '--自检-触发第二次', 'false'], 'unknown_option', now);
+  // 原来没有自检的那一餐：更正以后还是没有
+  const fixedPlain = ok(['correct', '--data-dir', dir, '--id', plain.记录.id, '--能量', '4'], now);
+  assert.strictEqual(has(fixedPlain.记录, '自检'), false);
+  ok(['validate', '--data-dir', dir], now);
+
+  // 以前的记录（没有这个字段）：往数据文件里追加一行老写法的，照常能读、能校验、能算
+  const old = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n')[0]);
+  assert.strictEqual(has(old, '自检'), false);
+  old.id = 'MEAL-20261204-060000-0a0a';
+  old.识别 = '以前写的一餐';
+  fs.appendFileSync(file, JSON.stringify(old) + '\n', 'utf8');
+  ok(['validate', '--data-dir', dir], now);
+  assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', old.id], now).记录.估算, { 能量: 3, 蛋白: 1, 碳水: 1, 脂肪: 1, 膳食纤维: 1 });
+  // 这一天的能量：4（更正后）+ 4 + 6（更正后）+ 3
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D4], now).已摄入.合计.能量, 17);
+
+  // 写法不对：不写（格式由 schema 那一层把关；内容不比对，见上面「各存各的」）
+  const before = fs.readFileSync(file, 'utf8');
+  const snack = (name, extra) => mealArgs(dir, '加餐', name, est(2), ['--发生时间', at(15), '--时间来源', '用户说明', ...extra]);
+  fail(snack('只传了一半', ['--自检-触发第二次', 'true', '--自检-第一次能量', '9']), 'schema_invalid', now);
+  fail(snack('负数', ['--自检-第二次能量', '-1', '--自检-第二次蛋白', '1']), 'schema_invalid', now);
+  fail(snack('不是数字', ['--自检-第一次蛋白', '多']), 'invalid_arg', now);
+  fail(snack('不是布尔', ['--自检-触发第二次', '对不上']), 'invalid_arg', now);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before, '被拒绝的调用不得改动数据文件');
 });
 
 function pageRenderedText(dir) {
