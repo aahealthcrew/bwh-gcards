@@ -2516,7 +2516,8 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     '先找出误差最可能出在哪一项，优先改那一项', '不新增轮次',
     '第二次仍对不上：按第二次结果写，置信度降一档。最多两次',
     '读了营养成分表的单品跳过。自检过程不在回复里展示',
-    '模型可以自行查资料（菜品份量、营养数据等）；查到的和看图估算冲突时，以看图为准',
+    // 07d 收尾（负责人 2026-12-07 答复第 2 条）：原来「模型可以自行查资料」那句，收窄成「最多一次」，和速查是同一句
+    '只在用户报了连锁店或外卖平台上的店名、菜名时可以查资料，最多一次；查不到或和看图冲突，以看图为准',
     '--自检-触发第二次 false', '脚本只存不算'
   ]) {
     assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
@@ -3856,7 +3857,8 @@ test('07d 营养卡速查：入口指向它；指令第 2 节要的句子都在�
     '按你掌握的《中国居民膳食指南（2022）》标准份直接估，不查文件、不上网；拿不准的按最接近的整份或半份记', // 2.3
     '只在用户报了连锁店或外卖平台上的店名、菜名时可以查资料，最多一次；查不到或和看图冲突，以看图为准', // 2.5
     '「再看一遍照片」指看对话里已经有的这张图，不用工具裁切、放大或重新读取照片文件。', // 2.4
-    '热量折算心算完成，不调脚本、不调计算工具。' // 2.4
+    '热量折算心算完成，不调脚本、不调计算工具。', // 2.4
+    '占位符换成你自己估的数' // 07d 收尾（负责人 2026-12-07 答复第 3 条）：样例的营养数全是占位符
   ]) need(quick, s, '速查');
   // 2.1：什么情况才去读原文，别的情况不读
   for (const s of ['什么时候才去读细则', '共餐', '一餐分几次吃', '更正', '多张照片合并', '深蓝、浅蓝的包装', '药片、保健品、补剂', '别的情况不读']) need(quick, s, '速查');
@@ -3906,21 +3908,34 @@ test('07d 营养卡速查：入口指向它；指令第 2 节要的句子都在�
     '输入方式': ['照片', '文字描述', '营养成分表', '混合']
   }, '速查里识别时用的分法和识别细则 v1.1 不一致');
 
-  // 细则（原文）这一批没有动：查资料那一句还是原来的一句（速查里的新句子是负责人 2026-12-07 另定的，细则要不要同步由负责人定）
-  need(nutrition, '模型可以自行查资料（菜品份量、营养数据等）；查到的和看图估算冲突时，以看图为准', 'project/营养卡.md');
+  // 负责人 2026-12-07 对 07d 报告的答复第 2 条：「一份」「查资料」两句照速查原话同步进细则，查资料那条加了「最多一次」。
+  // 这里逐字核对：同一句话在速查和细则里一字不差
+  const syncSentences = [
+    '按你掌握的《中国居民膳食指南（2022）》标准份直接估，不查文件、不上网；拿不准的按最接近的整份或半份记',
+    '只在用户报了连锁店或外卖平台上的店名、菜名时可以查资料，最多一次；查不到或和看图冲突，以看图为准'
+  ];
+  for (const s of syncSentences) {
+    need(quick, s, '速查');
+    need(nutrition, s, 'project/营养卡.md');
+  }
+  need(nutrition, '用户报了店名、菜名的照记', 'project/营养卡.md');
+  assert.strictEqual(nutrition.includes('模型可以自行查资料'), false, 'project/营养卡.md 的查资料那一条已换成「最多一次」的说法，旧的「可以自行查资料」要删掉');
   // 速查里不带 work/ 路径、不重复写卡片编号、不写 --自检-… 这种省略的参数名
   assert.strictEqual(quick.includes('work/'), false, '速查里不要带 work/ 路径');
   assert.strictEqual(/BWH-BLUEWEIGHT-0\d/.test(quick), false, '速查里不重复写卡片编号');
   assert.strictEqual(quick.includes('--自检-…'), false, '速查里的参数名要写全');
 });
 
-test('07d 速查里的两条样例照抄就能用：必填参数都齐；Git Bash 和 PowerShell 5.1 下带引号的值都不被吞；不传 --发生时间 时时间取自照片', (root) => {
+test('07d 速查里的两条样例照抄就能用：营养数全是占位符、一个假数都不留（负责人 2026-12-07 答复第 3 条，防锚定）；必填参数都齐；Git Bash 和 PowerShell 5.1 下带引号的值都不被吞；不传 --发生时间 时时间取自照片', (root) => {
   const samples = quickSamples();
   assert.strictEqual(samples.length, 2, '速查里应当有两条样例命令（自检没触发、触发了第二次评估各一条）');
   const head = 'node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal add ';
   const required = ['--餐次', '--识别', '--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维', '--来源'];
+  const PLACEHOLDERS = ['<能量>', '<蛋白>', '<碳水>', '<脂肪>', '<膳食纤维>', '<蛋白类>', '<主食>', '<蔬菜>', '<水果>', '<乳制品>', '<第一次能量>', '<第一次蛋白>', '<第二次能量>', '<第二次蛋白>'];
   const argvs = samples.map((cmd) => {
     assert.ok(cmd.startsWith(head), '样例要以 node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal add 开头：' + cmd.slice(0, 80));
+    // 占位符不是数：样例命令里一个数字都不该有（照片路径、识别里也不带数字）
+    assert.strictEqual(/[0-9]/.test(cmd), false, '样例命令里不应出现任何数字（营养数已改成占位符）：' + cmd.slice(0, 120));
     const argv = shellSplit(cmd);
     for (const f of required) assert.ok(argv.includes(f), '样例里缺少必填参数 ' + f);
     assert.strictEqual(argv.includes('--data-dir'), false, '样例里不传 --data-dir');
@@ -3928,17 +3943,36 @@ test('07d 速查里的两条样例照抄就能用：必填参数都齐；Git Bas
     for (const f of ['--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维']) assert.strictEqual(argv.filter((x) => x === f).length, 1, '样例里 ' + f + ' 只传一次');
     return argv;
   });
-  // 两条样例都是两个单品；自检没触发的那条只传 --自检-触发第二次 false，触发了的那条四个数一起传
+  // 两条样例都是两个单品；自检没触发的那条只传 --自检-触发第二次 false，触发了的那条四个占位符一起传
   const val = (argv, f) => argv[argv.indexOf(f) + 1];
   for (const argv of argvs) assert.strictEqual(val(argv, '--识别').split('；').length, 2, '样例的 --识别 里应当是两个单品');
   assert.deepStrictEqual(argvs[0].slice(argvs[0].indexOf('--自检-触发第二次')), ['--自检-触发第二次', 'false']);
-  assert.deepStrictEqual(argvs[1].slice(argvs[1].indexOf('--自检-触发第二次')), ['--自检-触发第二次', 'true', '--自检-第一次能量', '800', '--自检-第一次蛋白', '20', '--自检-第二次能量', '650', '--自检-第二次蛋白', '25']);
-  // 样例里的数自己对得上：折算的能量（细则自检用的四个系数）和估的能量差不到约 15%
-  const kcal = ([e, p, c, f, fi]) => p * 4 + c * 4 + f * 9 + fi * 2;
-  const nums = (argv) => ['--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维'].map((f) => Number(val(argv, f)));
+  assert.deepStrictEqual(argvs[1].slice(argvs[1].indexOf('--自检-触发第二次')), ['--自检-触发第二次', 'true', '--自检-第一次能量', '<第一次能量>', '--自检-第一次蛋白', '<第一次蛋白>', '--自检-第二次能量', '<第二次能量>', '--自检-第二次蛋白', '<第二次蛋白>']);
+  // 出现的占位符都在登记表里，没有别的写法
   for (const argv of argvs) {
-    const n = nums(argv);
-    assert.ok(Math.abs(kcal(n) / n[0] - 1) < 0.15, '样例最后记下的数，折算和估的应当差不到约 15%');
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i].startsWith('--') && argv[i + 1] && argv[i + 1].includes('<')) {
+        assert.ok(PLACEHOLDERS.includes(argv[i + 1]), '样例里出现了没登记的占位符：' + argv[i + 1]);
+      }
+    }
+  }
+
+  // 「照抄真跑」改成：先把占位符替换成测试数再跑（负责人 2026-12-07 答复第 3 条）。
+  // 测试数是原来的那组假数（只活在测试里，速查里已经没有）；折算的能量（细则自检用的四个系数）和估的能量差不到约 15%
+  const cats = { '<蛋白类>': '1.5', '<主食>': '2', '<蔬菜>': '0', '<水果>': '0', '<乳制品>': '0' };
+  const tables = [
+    Object.assign({ '<能量>': '500', '<蛋白>': '25', '<碳水>': '60', '<脂肪>': '15', '<膳食纤维>': '5' }, cats),
+    Object.assign({ '<能量>': '650', '<蛋白>': '25', '<碳水>': '70', '<脂肪>': '22', '<膳食纤维>': '4', '<第一次能量>': '800', '<第一次蛋白>': '20', '<第二次能量>': '650', '<第二次蛋白>': '25' }, cats)
+  ];
+  const fill = (cmd, table) => cmd.replace(/<[^>]+>/g, (ph) => {
+    if (!(ph in table)) throw new Error('样例里的占位符没有测试数：' + ph);
+    return table[ph];
+  });
+  const filled = samples.map((cmd, i) => fill(cmd, tables[i]));
+  const kcal = ([e, p, c, f, fi]) => p * 4 + c * 4 + f * 9 + fi * 2;
+  for (const argv of filled.map((cmd) => shellSplit(cmd))) {
+    const n = ['--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维'].map((f) => Number(val(argv, f)));
+    assert.ok(Math.abs(kcal(n) / n[0] - 1) < 0.15, '替换用的测试数自己要对得上：折算和估的差不到约 15%');
   }
 
   // 照抄了真跑一遍：照片换成一张文件名带空格的中文测试照片，数据目录（名字也带空格）用 --data-dir 指到临时目录。
@@ -3958,7 +3992,7 @@ test('07d 速查里的两条样例照抄就能用：必填参数都齐；Git Bas
   // 速查里的样例是 Bash 工具的写法（${CLAUDE_PLUGIN_ROOT}）；PowerShell 里环境变量写成 $env:CLAUDE_PLUGIN_ROOT，换过来再跑
   if (process.platform === 'win32') shells.push(['PowerShell 5.1', (cmd) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd.replace('${CLAUDE_PLUGIN_ROOT}', '$env:CLAUDE_PLUGIN_ROOT') + '; exit $LASTEXITCODE'], { encoding: 'utf8', env })]);
   for (const [name, run] of shells) {
-    samples.forEach((cmd, i) => {
+    filled.forEach((cmd, i) => {
       const dir = path.join(root, '样例数据 ' + (i + 1) + ' ' + name);
       const full = cmd.replace(placeholder, "'" + photo.replace(/\\/g, '/') + "'") + ' --data-dir "' + dir + '"';
       const r = run(full);
@@ -4094,7 +4128,7 @@ test('07d 记一餐的报错能照着改：schema 没过时错误码不变，「
 
   // 类别份数是负数；时间来源不在枚举里；两条一起报，一条一句
   const two = fail(mealArgs(dir, '午餐', '测试食物', est, ['--发生时间', at(12), '--时间来源', '猜的', '--蔬菜', '-1']), 'schema_invalid', now);
-  assert.strictEqual(two.message, '这一餐没有记。--时间来源 只能是：用户说明 / 照片时间 / 推定；--蔬菜 不能小于 0：只写数字，不带单位');
+  assert.strictEqual(two.message, '这一餐没有记。--时间来源 只能是：用户说明 / 照片时间 / 推定 / 按餐次推定；--蔬菜 不能小于 0：只写数字，不带单位');
   assert.deepStrictEqual(two.详情.参数, ['--时间来源', '--蔬菜']);
   assert.deepStrictEqual(two.详情.错误.map((e) => e.字段), ['时间来源', '分类.蔬菜']);
   nothing();
@@ -4147,10 +4181,14 @@ test('07d 记一餐读不到时间：报错里写明需要问时间，带「读�
   assert.strictEqual(e.详情.当前时间, NOW);
   assert.deepStrictEqual(e.详情.读到的情况, { 照片: '贴图.png', 格式: 'PNG', 字节: pngBytes.length, 拍摄时间: null, 说明: '文件里没有拍摄时间（不是 JPEG，或者没有 EXIF）' });
   assert.strictEqual(e.详情.默认记在这一天, D4, '默认记在今天');
-  assert.deepStrictEqual(Object.keys(e.详情.怎么接着记), ['用户的话里有时间或餐次', '用户没说', '记不清或不答']);
+  assert.deepStrictEqual(Object.keys(e.详情.怎么接着记), ['用户的话里有时间或餐次', '用户没说', '用户说了是哪一餐、说不清几点', '哪一餐也没说、问了也说不出']);
   for (const s of ['--发生时间 <时间> --时间来源 用户说明', '--发生时间 now --时间来源 用户说明']) assert.ok(e.详情.怎么接着记['用户的话里有时间或餐次'].includes(s), '「怎么接着记」里缺少：' + s);
   assert.ok(e.详情.怎么接着记['用户没说'].includes('并入份量追问那一轮'));
-  assert.ok(e.详情.怎么接着记['记不清或不答'].includes('--发生时间 <默认记在这一天>T<钟点> --时间来源 推定'), e.详情.怎么接着记['记不清或不答']);
+  // 负责人 2026-12-07 对 07d 报告的答复：按餐次取常见钟点只在「说了是哪一餐、说不清几点」时用，来源记「按餐次推定」，不改成 now；
+  // 哪一餐也没说、问了也说不出：不推定，先不记
+  assert.ok(e.详情.怎么接着记['用户说了是哪一餐、说不清几点'].includes('--发生时间 <默认记在这一天>T<钟点> --时间来源 按餐次推定'), e.详情.怎么接着记['用户说了是哪一餐、说不清几点']);
+  assert.ok(e.详情.怎么接着记['用户说了是哪一餐、说不清几点'].includes('不改成 now'), e.详情.怎么接着记['用户说了是哪一餐、说不清几点']);
+  assert.ok(e.详情.怎么接着记['哪一餐也没说、问了也说不出'].includes('不推定') && e.详情.怎么接着记['哪一餐也没说、问了也说不出'].includes('先不记'), e.详情.怎么接着记['哪一餐也没说、问了也说不出']);
   assert.ok(e.详情.时间的写法.includes('YYYY-MM-DDTHH:mm:ss'));
   // 读不到时间：不写入、不存照片
   assert.strictEqual(fs.statSync(mealFile).size, 0, '不知道时间的这一餐不得写入');
@@ -4178,8 +4216,9 @@ test('07d 记一餐读不到时间：报错里写明需要问时间，带「读�
   assert.strictEqual(fixed.记录.发生时间, parseDt('2026-12-04T12:00:00'));
   assert.strictEqual(fixed.记录.时间来源, '用户说明');
   assert.strictEqual(fixed.记在, '今天午餐');
-  // 记不清：按常见的钟点估，标推定
-  ok(mealArgs(dir, '加餐', '下午的奶茶', [300, 6, 50, 8, 0], ['--发生时间', '2026-12-04T15:30:00', '--时间来源', '推定']), now);
+  // 记不清：说了是哪一餐、说不清几点，按常见的钟点估，标「按餐次推定」（负责人 2026-12-07；「推定」这个值留给产品路径和旧写法）
+  const guess = ok(mealArgs(dir, '加餐', '下午的奶茶', [300, 6, 50, 8, 0], ['--发生时间', '2026-12-04T15:30:00', '--时间来源', '按餐次推定']), now);
+  assert.strictEqual(guess.记录.时间来源, '按餐次推定');
   assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 2);
 
   // 5. 产品服用的那一份报错没变（话、详情都和以前一样）
