@@ -9,7 +9,7 @@ BlueWeight 数据层的 Node 脚本（开发说明 v1.4 第 10、11 节，以及
 | 期 | 命令 |
 |---|---|
 | 首期 | `profile set` / `profile get`、`meal add`、`product add`、`day complete`、`suggest add` / `suggest status` / `suggest list`、`ledger`、`check-ul`、`correct`（含 `correct --撤销`）、`view`、`validate` |
-| 首期辅助（不对应卡片，随时可用） | `help`、`where`、`rules add`、`init`、`photo time`、`list`、`get` |
+| 首期辅助（不对应卡片，随时可用） | `help`、`where`、`rules add`、`init`、`photo time`、`meal precheck`、`list`、`get` |
 | 第二期（第二期，首期不调用） | `week`、`month`、`supplement add` |
 
 ## 统一入口与调用方式
@@ -59,6 +59,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" <子命令> [�
 | `rules add` | 写设置（不碰数据目录） | **只在用户明确同意后运行**，不带参数。把 `where` 建议的两条规则里还缺的那几条，追加进用户级设置文件的 `permissions.allow`。只追加这几条规则，文件里别的内容一个字符都不动（缩进、换行、键的顺序都保留）；写入前先把原文件原样备份成 `settings.json.bak-时间`；返回里只有设置文件的位置、这次追加了哪几条（`追加`）、这两条里原本就在、没有重复写的（`已有`）、备份在哪，**不返回设置文件里的任何内容**。设置文件是个链接时，改的是链接指向的那个文件，链接本身保留（返回里多一个 `实际文件`）。文件不是严格 JSON（带注释、多余逗号）或结构不对时拒绝写入、原文件不动；两条规则原本就在时什么都不写 |
 | `init` | 写 | 建立数据目录与五个空 `.jsonl` 文件、写 `VERSION`（已存在时只核对版本）。不记东西，不触发自动重建 |
 | `photo time` | 只读 | `--文件 <路径>`：算 sha256、读 JPEG EXIF 拍摄时间，不复制 |
+| `meal precheck` | 只读 | 记一餐预检（07f）：识别以前先拿照片拍摄时间和归餐结果，读不到时间好把「时间」并进那一轮追问。`--照片 <路径>`（可重复），或 `--发生时间` + `--时间来源`（用户说了时间时），可选 `--确认日期`。返回「结果」三选一：`有时间`（带 `发生时间`、`时间来源`、`记在`、`归属日期`、`归到`）/ `需要确认日期`（照片早于前天，带 `回复原话`）/ `需要问时间`（带 `原因`、`读到的情况`、`默认记在这一天`、`怎么接着记`——时间并进追问轮，不单独多问一轮）。判断和 `meal add` 写入是同一份；不建目录、不写文件、不复制照片 |
 
 ### 写入命令（先校验 `config/schema.json`，通过后才复制照片与追加写入）
 

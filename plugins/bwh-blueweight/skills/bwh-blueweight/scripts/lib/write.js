@@ -75,40 +75,27 @@ function assertValid(schema, type, rec) {
 // forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份（07d，负责人 2026-12-07《记一餐提速执行指令》第 2.2 节）：
 //   话里写明这一餐没有记、需要问时间；「详情」里带「读到的情况」（读的是哪张照片、什么格式、有没有读到拍摄时间）和「怎么接着记」。
 //   助手照着改、照着问，不用另外运行 photo time 再看一遍照片。产品服用那一份报错一字不改。
-function resolveEventTime(opts, photoFiles, forMeal) {
+// 发生时间的「决定」：只判断，不抛 time_required / photo_date_confirm。07f 起 meal precheck（只读预检，负责人
+// 2026-12-07《记一餐提速执行指令》第 3.1 节：识别以前先拿照片拍摄时间和归餐结果，缺时间好并进那一轮追问）
+// 和写入路径共用这一份判断，规则一字不差：
+//   { kind: 'ok', 发生时间, 时间来源 } —— 时间定下来了
+//   { kind: 'confirm', 拍摄时间, 拍摄日期, 归属日期, 回复原话 } —— 早于前天，写入前要先问用户是不是记在那天
+//   { kind: 'need', 原因, extra, 读到的情况, 默认记在这一天 } —— 没有可用的时间
+// 只抛两类输入错误：--发生时间 和 --时间来源 必须成对；照片文件不存在。
+function resolveEventTimeDecision(opts, photoFiles) {
   if (a.has(opts, '发生时间')) {
     const dt = a.parseDtArg(a.one(opts, '发生时间'), '--发生时间');
     if (!a.has(opts, '时间来源')) {
       throw new DataError('missing_arg', '传了 --发生时间，必须同时传 --时间来源（用户说明 / 照片时间 / 推定 / 按餐次推定）', { 参数: '时间来源' });
     }
-    return { 发生时间: dt, 时间来源: a.one(opts, '时间来源') };
+    return { kind: 'ok', 发生时间: dt, 时间来源: a.one(opts, '时间来源') };
   }
   if (a.has(opts, '时间来源')) {
     throw new DataError('missing_arg', '只传 --时间来源 没有用：请同时传 --发生时间；不传发生时间时，时间取自照片', { 参数: '发生时间' });
   }
   // 记一餐专用的「读到的情况」：没有照片时只有一句说明，有照片时在下面读照片的地方填上
   let readInfo = { 照片: null, 说明: '这一次没有传 --照片，脚本没有读照片' };
-  const needTime = (reason, extra) => {
-    const details = Object.assign({ 原因: reason, 当前时间: nowIso() }, extra || null);
-    if (!forMeal) {
-      return new DataError(
-        'time_required',
-        '不知道发生时间：' + reason + '。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定',
-        details
-      );
-    }
-    return new DataError('time_required', '这一餐没有记，需要问时间：' + reason + '。用户的话里有没有时间或餐次见「详情」的「怎么接着记」；要问就问一句，并入份量追问那一轮，不单独多一轮。照片读到的情况在「详情」的「读到的情况」里，不用另外运行命令去看。', Object.assign(details, {
-      读到的情况: readInfo,
-      默认记在这一天: today(),
-      怎么接着记: {
-        用户的话里有时间或餐次: '原样再调一次，加上 --发生时间 <时间> --时间来源 用户说明；只有餐次（如「中午的」）、或说的是「刚吃完」，写 --发生时间 now --时间来源 用户说明',
-        用户没说: '问一句几点吃的，并入份量追问那一轮，每条最多一次；问到以后照上面传',
-        '用户说了是哪一餐、说不清几点': '按这一餐常见的钟点估一个，原样再调一次，加上 --发生时间 <默认记在这一天>T<钟点> --时间来源 按餐次推定。不改成 now：饭菜照片常是事后补发的（负责人 2026-12-07 定）',
-        '哪一餐也没说、问了也说不出': '不推定：这一餐先不记，跟用户说一声想起来了随时发来，我再记（负责人 2026-12-07 定）'
-      },
-      时间的写法: 'YYYY-MM-DDTHH:mm:ss（本机当地时间，不用写时区），或写 now'
-    }));
-  };
+  const need = (原因, extra) => ({ kind: 'need', 原因, extra: extra || null, 读到的情况: readInfo, 默认记在这一天: today() });
   if (photoFiles.length) {
     const first = photoFiles[0];
     if (!fs.existsSync(first) || !fs.statSync(first).isFile()) {
@@ -119,7 +106,7 @@ function resolveEventTime(opts, photoFiles, forMeal) {
     if (pt.拍摄时间) {
       // 合理性检查一：晚于现在，当作没有
       if (q.compareTime(pt.拍摄时间, nowIso()) > 0) {
-        throw needTime('照片的拍摄时间晚于现在，不当作发生时间', { 拍摄时间: pt.拍摄时间 });
+        return need('照片的拍摄时间晚于现在，不当作发生时间', { 拍摄时间: pt.拍摄时间 });
       }
       // 合理性检查二：早于前天（拍的那天在 2 天以前），写入前先问一句。
       // 「几天前」按拍摄那天的日历日期算，问的那句话也照实说拍的那天（凌晨拍的照片不说成前一天）；记下来以后归哪一天另按日界线算
@@ -127,21 +114,85 @@ function resolveEventTime(opts, photoFiles, forMeal) {
       const day = belongDate(pt.拍摄时间);
       if (shotDay < addDays(nowIso().slice(0, 10), -2) && !a.flagBool(opts, '确认日期', false)) {
         const shotWords = dayWord(shotDay).trim();
-        const sentence = '这张照片是 ' + shotWords + '拍的，记在那天吗？';
-        throw new DataError('photo_date_confirm', '这张照片是 ' + shotWords + '拍的，早于前天，写入前要先问用户是不是记在那天', {
-          拍摄时间: pt.拍摄时间,
-          拍摄日期: shotDay,
-          归属日期: day,
-          回复原话: sentence,
-          用户确认后: '原样再调一次，加上 --确认日期 true',
-          用户说不是: '问一句大概是几点吃的 / 喝的，按用户说的记：--发生时间 <时间> --时间来源 用户说明，带上 --照片'
-        });
+        return { kind: 'confirm', 拍摄时间: pt.拍摄时间, 拍摄日期: shotDay, 归属日期: day, 回复原话: '这张照片是 ' + shotWords + '拍的，记在那天吗？' };
       }
-      return { 发生时间: pt.拍摄时间, 时间来源: '照片时间' };
+      return { kind: 'ok', 发生时间: pt.拍摄时间, 时间来源: '照片时间' };
     }
-    throw needTime('照片里没有拍摄时间（EXIF）', null);
+    return need('照片里没有拍摄时间（EXIF）', null);
   }
-  throw needTime('没有传 --发生时间，也没有照片', null);
+  return need('没有传 --发生时间，也没有照片', null);
+}
+
+// 写入路径：把上面的「决定」翻成报错（time_required / photo_date_confirm），话和「详情」一字不改。
+// forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份（07d，负责人 2026-12-07《记一餐提速执行指令》第 2.2 节）：
+//   话里写明这一餐没有记、需要问时间；「详情」里带「读到的情况」（读的是哪张照片、什么格式、有没有读到拍摄时间）和「怎么接着记」。
+//   助手照着改、照着问，不用另外运行 photo time 再看一遍照片。产品服用那一份报错一字不改。
+function resolveEventTime(opts, photoFiles, forMeal) {
+  const d = resolveEventTimeDecision(opts, photoFiles);
+  if (d.kind === 'ok') return { 发生时间: d.发生时间, 时间来源: d.时间来源 };
+  if (d.kind === 'confirm') {
+    throw new DataError('photo_date_confirm', '这张照片是 ' + dayWord(d.拍摄日期).trim() + '拍的，早于前天，写入前要先问用户是不是记在那天', {
+      拍摄时间: d.拍摄时间,
+      拍摄日期: d.拍摄日期,
+      归属日期: d.归属日期,
+      回复原话: d.回复原话,
+      用户确认后: '原样再调一次，加上 --确认日期 true',
+      用户说不是: '问一句大概是几点吃的 / 喝的，按用户说的记：--发生时间 <时间> --时间来源 用户说明，带上 --照片'
+    });
+  }
+  const details = Object.assign({ 原因: d.原因, 当前时间: nowIso() }, d.extra || null);
+  if (!forMeal) {
+    throw new DataError(
+      'time_required',
+      '不知道发生时间：' + d.原因 + '。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定',
+      details
+    );
+  }
+  throw new DataError('time_required', '这一餐没有记，需要问时间：' + d.原因 + '。用户的话里有没有时间或餐次见「详情」的「怎么接着记」；要问就问一句，并入份量追问那一轮，不单独多一轮。照片读到的情况在「详情」的「读到的情况」里，不用另外运行命令去看。', Object.assign(details, {
+    读到的情况: d.读到的情况,
+    默认记在这一天: d.默认记在这一天,
+    怎么接着记: {
+      用户的话里有时间或餐次: '原样再调一次，加上 --发生时间 <时间> --时间来源 用户说明；只有餐次（如「中午的」）、或说的是「刚吃完」，写 --发生时间 now --时间来源 用户说明',
+      用户没说: '问一句几点吃的，并入份量追问那一轮，每条最多一次；问到以后照上面传',
+      '用户说了是哪一餐、说不清几点': '按这一餐常见的钟点估一个，原样再调一次，加上 --发生时间 <默认记在这一天>T<钟点> --时间来源 按餐次推定。不改成 now：饭菜照片常是事后补发的（负责人 2026-12-07 定）',
+      '哪一餐也没说、问了也说不出': '不推定：这一餐先不记，跟用户说一声想起来了随时发来，我再记（负责人 2026-12-07 定）'
+    },
+    时间的写法: 'YYYY-MM-DDTHH:mm:ss（本机当地时间，不用写时区），或写 now'
+  }));
+}
+
+// 07f meal precheck 的返回（只读预检，bw.js 注册为「meal precheck」，compute.js 的 mealPrecheckCmd 调这里）。
+// 和 meal add 的写入用同一份判断（resolveEventTimeDecision），结果只有三种，速查「时间和餐次」照这三种写：
+//   有时间：带发生时间、时间来源和归餐结果（记在、归属日期、归到），写入时不用传时间参数，让脚本再读一遍照片；
+//   需要确认日期：照片早于前天，「回复原话」并进那一轮追问；
+//   需要问时间：时间作为一个问题并进追问轮，不单独再问一轮。
+function mealPrecheckData(opts, photoFiles, skillDir) {
+  const d = resolveEventTimeDecision(opts, photoFiles);
+  if (d.kind === 'ok') {
+    const out = { 结果: '有时间', 发生时间: d.发生时间, 时间来源: d.时间来源 };
+    let slot = null;
+    try { slot = targets.clockSlot(d.发生时间, targets.loadCalc(skillDir)); } catch (e) { slot = null; }
+    if (slot !== null) Object.assign(out, whereWords(d.发生时间, slot));
+    else Object.assign(out, { 归属日期: belongDate(d.发生时间), 说明: '归哪一餐算不出来（钟点表配置读不到）；写入时脚本还会再算一次' });
+    return out;
+  }
+  if (d.kind === 'confirm') {
+    return {
+      结果: '需要确认日期',
+      拍摄时间: d.拍摄时间,
+      拍摄日期: d.拍摄日期,
+      归属日期: d.归属日期,
+      回复原话: d.回复原话,
+      怎么接着记: '把「回复原话」并进这一餐的追问轮里问（不单独多一轮）；用户说是，写入时原样再调一次 meal add、加上 --确认日期 true（带 --照片）；说不是，问一句大概是几点吃的，照用户说的传 --发生时间 <时间> --时间来源 用户说明'
+    };
+  }
+  return {
+    结果: '需要问时间',
+    原因: d.原因,
+    读到的情况: d.读到的情况,
+    默认记在这一天: d.默认记在这一天,
+    怎么接着记: '时间作为一个问题并进这一餐的追问轮（一餐最多一轮、最多三个问题，顺序见速查「追问」），不因为缺时间单独再问一轮；问到照速查「时间和餐次」的表传 --发生时间 和 --时间来源；用户说了是哪一餐、说不清几点，按那一餐常见的钟点传，时间来源「按餐次推定」；哪一餐也没说、问了也说不出：这一餐先不记'
+  };
 }
 
 // 发生时间不能是将来的日子（防止年份或月份写错）
@@ -1175,4 +1226,5 @@ function correctRecord(ctx, opts) {
   return res;
 }
 
-module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord };
+// mealPrecheckData 给只读命令 meal precheck 用（compute.js 的 mealPrecheckCmd 调这里）；其余都是写入命令
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData };

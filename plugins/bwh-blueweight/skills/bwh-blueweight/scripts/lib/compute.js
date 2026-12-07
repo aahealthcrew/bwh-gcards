@@ -1,5 +1,5 @@
 'use strict';
-// 只读、计算、派生和校验命令：where / rules add / init / photo time / profile get / list / get / ledger / check-ul / week / month / view / validate。
+// 只读、计算、派生和校验命令：where / rules add / init / photo time / meal precheck / profile get / list / get / ledger / check-ul / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
 // rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
 // view 重建派生文件和查看页（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
@@ -18,6 +18,7 @@ const { loadParams, loadUl } = require('./params');
 const ledger = require('./ledger');
 const ulLib = require('./ul');
 const rebuild = require('./rebuild');
+const write = require('./write');
 const { today, weekRange, monthRange } = require('./time');
 const a = require('./args');
 
@@ -499,6 +500,16 @@ function photoTimeCmd(ctx, opts) {
   return { 文件: res.file, sha256: res.sha256, 字节: res.字节, 拍摄时间: res.拍摄时间, 说明: res.说明 };
 }
 
+// 07f 记一餐预检（只读，负责人 2026-12-07《记一餐提速执行指令》第 3.1 节）：识别以前先拿照片拍摄时间和归餐结果，
+// 读不到时间好把「时间」作为一个问题并进那一轮追问，不单独多出一轮、也不让写入卡在缺时间上。
+// 不建目录、不写文件、不复制照片；判断和 meal add 写入是同一份（write.js 的 mealPrecheckData → resolveEventTimeDecision）。
+// 约 1 秒：只读一张照片的 EXIF，算一次钟点表。
+function mealPrecheckCmd(ctx, opts) {
+  a.checkAllowed(opts, ['照片', '发生时间', '时间来源', '确认日期']);
+  const photoFiles = a.many(opts, '照片');
+  return write.mealPrecheckData(opts, photoFiles, ctx.skillDir);
+}
+
 function profileGet(ctx, opts) {
   a.checkAllowed(opts, ['历史']);
   const showHistory = a.flagBool(opts, '历史', false);
@@ -799,4 +810,4 @@ function validateCmd(ctx, opts) {
   return summary;
 }
 
-module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, weekCmd, monthCmd, viewCmd, validateCmd };
+module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, weekCmd, monthCmd, viewCmd, validateCmd };

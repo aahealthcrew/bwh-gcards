@@ -1,7 +1,7 @@
 ---
 name: bwh-blueweight
 description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题时使用。
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *)
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Skill(bwh-blueweight:bwh-meal), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *)
 ---
 
 # bwh-blueweight
@@ -19,6 +19,8 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 ## 按卡处理
 
 细则在 `project/` 下：**状态是「已开放」的卡才读，拍到哪张卡，再读那张卡的文件**，别的不用读。**营养卡记一餐（带饭菜照片，或者用文字说记一餐）只读速查 `project/营养卡速查.md` 这一份**，速查里列的情况才读细则；记录时不读 `scripts/`、schema、`config/`。
+
+**记一餐优先走记一餐技能**（07f，负责人 2026-12-07 定，它把推理强度降到 medium、出得快）：本对话要开始记一餐时，先用 Skill 工具调用 `bwh-blueweight:bwh-meal`，照它指的速查做；同一餐已经在记的接着记完就行，不用再调一次。建档、看当天吃得怎么样、产品打卡、给建议仍按本文件和各卡细则做，不走那个技能。
 
 | 卡 | 状态 | `bw` 命令 | 细则 |
 |---|---|---|---|
