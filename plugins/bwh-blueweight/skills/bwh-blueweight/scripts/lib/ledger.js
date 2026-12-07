@@ -222,6 +222,9 @@ function buildDay(all, date, params, asOfValue, timeline) {
         识别: m.识别,
         来源: m.来源 === undefined ? null : m.来源,
         提交方式: m.提交方式 === undefined ? null : m.提交方式,
+        // 07g 多人同桌按人数平分：比例和份量依据跟着记录走，读的时候原样带出，没有就是 null
+        进食比例: m.进食比例 === undefined ? null : m.进食比例,
+        份量依据: m.份量依据 === undefined ? null : m.份量依据,
         估算: m.估算 === undefined ? null : m.估算,
         分类: m.分类 === undefined ? null : m.分类,
         照片: m.照片 === undefined ? [] : m.照片,

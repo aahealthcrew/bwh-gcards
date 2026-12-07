@@ -168,7 +168,8 @@ test('④ 补录、更正以后原记录还在，读取以更正后的为准', (
   // 更正带照片的餐食并改餐次：提示原照片未改名
   const imgKeep = path.join(root, '保留原图.jpg');
   fs.writeFileSync(imgKeep, makeJpeg('2026:12:04 12:10:00', 'keep-photo'));
-  const mWithPhoto = ok(mealArgs(dir, '午餐', '带图餐', [3, 1, 1, 1, 1], ['--来源', '照片', '--照片', imgKeep]), { BWH_NOW: '2026-12-04T12:15:00+08:00' });
+  // 估算按 07g 单餐线以上的假数（蛋白 30、纤维 9 都在线上）：这一条测的是补录和更正，不让这餐真触发单餐建议
+  const mWithPhoto = ok(mealArgs(dir, '午餐', '带图餐', [3, 30, 1, 1, 9], ['--来源', '照片', '--照片', imgKeep]), { BWH_NOW: '2026-12-04T12:15:00+08:00' });
   const mRenamed = ok(['correct', '--data-dir', dir, '--id', mWithPhoto.记录.id, '--餐次', '加餐'], { BWH_NOW: '2026-12-04T12:20:00+08:00' });
   assert.ok(mRenamed.提示 && mRenamed.提示.includes('没有移动或改名'));
 
@@ -818,7 +819,8 @@ test('撤销的保护：数据目录不存在、找不到、已更正的旧记�
   assert.strictEqual(fs.existsSync(dir), false, '撤销不得顺手建数据目录');
 
   ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-05T08:00:00+08:00' });
-  const m1 = ok(mealArgs(dir, '午餐', '午餐', [1, 1, 1, 1, 1], ['--发生时间', '2026-12-05T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-05T12:05:00+08:00' });
+  // 估算按 07g 单餐线以上的假数：这一条测的是撤销，不让这餐真触发单餐建议
+  const m1 = ok(mealArgs(dir, '午餐', '午餐', [3, 30, 1, 1, 9], ['--发生时间', '2026-12-05T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-05T12:05:00+08:00' });
   const p1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', '2026-12-05T09:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-05T09:05:00+08:00' });
   const p2 = ok(['correct', '--data-dir', dir, '--id', p1.记录.id, '--产品', '浅蓝'], { BWH_NOW: '2026-12-05T10:00:00+08:00' });
 
@@ -2778,7 +2780,8 @@ test('写入后自动重建（指令测试 1）：每一种写入命令成功后
   const steps = [
     { run: () => profileBaseArgs(dir), check: (d) => assert.strictEqual(d.档案.昵称, '测试甲') },
     {
-      run: () => mealArgs(dir, '午餐', '自动重建测试餐', [3, 1, 1, 1, 1], ['--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明']),
+      // 估算按 07g 单餐线以上的假数：这条测的是自动重建，不让这餐真触发单餐建议
+      run: () => mealArgs(dir, '午餐', '自动重建测试餐', [3, 30, 1, 1, 9], ['--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明']),
       save: (res) => { mealId = res.记录.id; },
       check: (d) => { assert.deepStrictEqual(d.日期列表, [D4]); assert.strictEqual(d.账本[D4].已摄入.各餐[0].识别, '自动重建测试餐'); }
     },
@@ -3565,7 +3568,8 @@ test('查看页和摘要文件（06c 建议 3、6）：产品卡的照片显示�
   fs.writeFileSync(bowl, makeJpeg('2026:12:03 12:10:00', 'meal-photo'));
   ok(courseProfileArgs(dir), clock);
   // 一餐带小数的估算，加一份浅蓝：合计算出来会带一长串小数尾巴，页面上和摘要里最多留两位小数
-  const meal = ok(mealArgs(dir, '午餐', '带图的午餐', [900.1, 30.2, 100, 20, 5], ['--来源', '照片', '--照片', bowl]), clock).记录;
+  // 纤维按 07g 单餐线（8 克）以上的 9 传：这条测的是摘要和页面的写法，不让这餐真触发单餐建议
+  const meal = ok(mealArgs(dir, '午餐', '带图的午餐', [900.1, 30.2, 100, 20, 9], ['--来源', '照片', '--照片', bowl]), clock).记录;
   assert.strictEqual(meal.时间来源, '照片时间');
   const served = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', card], clock).记录;
   assert.strictEqual(served.时间来源, '照片时间');
@@ -3607,7 +3611,7 @@ test('查看页和摘要文件（06c 建议 3、6）：产品卡的照片显示�
   const withProducts = (n) => round2(meal.估算[n] + c.深蓝[n] + c.浅蓝[n]);
   for (const s of [
     '# 2026-12-03 摘要', '- 数据截止：2026-12-03 21:04', '- 已记录餐数：1', '## 各餐（估算）',
-    '- 12:10 午餐：带图的午餐', `  - 估算：能量 900.1、蛋白 30.2、碳水 100、脂肪 20、膳食纤维 5（估算）`, `  - 照片：${meal.照片[0]}`,
+    '- 12:10 午餐：带图的午餐', `  - 估算：能量 900.1、蛋白 30.2、碳水 100、脂肪 20、膳食纤维 9（估算）`, `  - 照片：${meal.照片[0]}`,
     '## 当日账本', '含已拍卡的产品。账本和「今天的三条」是同一组数。',
     `能量 约 ${withProducts('能量')}、蛋白 约 ${withProducts('蛋白')}、碳水 约 ${withProducts('碳水')}、脂肪 约 ${withProducts('脂肪')}、膳食纤维 约 ${withProducts('膳食纤维')}`,
     '## 今天的三条',
@@ -3625,10 +3629,11 @@ test('查看页和摘要文件（06c 建议 3、6）：产品卡的照片显示�
 
   // 没有产品打卡的一天：账本写明不含产品；没有档案时三条只多说一句
   const dir2 = path.join(root, '没有产品');
-  ok(mealArgs(dir2, '早餐', '测试餐', [300, 10, 40, 5, 2], ['--发生时间', at(8), '--时间来源', '用户说明']));
+  // 纤维按 07g 单餐线（8 克）以上的 9 传：这条目录里没有档案，蛋白线本来就不判，别让纤维再触发单餐建议
+  ok(mealArgs(dir2, '早餐', '测试餐', [300, 10, 40, 5, 9], ['--发生时间', at(8), '--时间来源', '用户说明']));
   const sum2 = fs.readFileSync(path.join(dir2, '派生', '摘要', D + '.md'), 'utf8');
-  assert.ok(sum2.includes('## 当日账本\n不含产品（这一天没有产品打卡）。账本和「今天的三条」是同一组数。\n能量 约 300、蛋白 约 10、碳水 约 40、脂肪 约 5、膳食纤维 约 2\n'));
-  assert.ok(sum2.includes('## 今天的三条\n能量 约 300；蛋白 约 10；膳食纤维 约 2。\n部分目标还没设定，这三条暂时画不出来。\n'), sum2);
+  assert.ok(sum2.includes('## 当日账本\n不含产品（这一天没有产品打卡）。账本和「今天的三条」是同一组数。\n能量 约 300、蛋白 约 10、碳水 约 40、脂肪 约 5、膳食纤维 约 9\n'));
+  assert.ok(sum2.includes('## 今天的三条\n能量 约 300；蛋白 约 10；膳食纤维 约 9。\n部分目标还没设定，这三条暂时画不出来。\n'), sum2);
   assert.ok(sum2.includes('## 产品打卡\n（这一天没有产品打卡）'));
   assert.ok(sum2.includes('- 数据截止：2026-12-04 10:00'), '没有另行指定「现在」时，数据截止是测试固定的那个时刻');
 });
@@ -3906,8 +3911,9 @@ test('07d 营养卡速查：入口指向它；指令第 2 节要的句子都在�
   for (const s of ['太暗、太糊就请用户重拍', '混合菜拆成主要成分', '从下面「枚举值」里选', '标「推定」，用户说明的覆盖推定', '比例尺按顺序找', '不用餐后照片做前后对比', '参照《中国食物成分表》', '优先读表', '其他营养素不估', '「一份」的口径', '置信度（高：食物和份量都看得清', '推定项']) {
     assert.ok(quickSteps.includes(s), '合并后的识别步骤里缺少原 12 步的内容：「' + s + '」');
   }
-  // 07f 新加的两句「看」的要求（不是估算方法）：可以数的先数清个数；容易混的认不准就放进追问，不直接认定
-  for (const s of ['先数清个数再往下做', '先数总数，再问自己吃了几个', '认不准就放进追问，不要直接认定']) {
+  // 07f 新加的两句「看」的要求（不是估算方法）：可以数的先数清个数；容易混的认不准就放进追问，不直接认定。
+  // 07g 改了多人同桌那半句：数总数留下，「再问自己吃了几个」删掉（份量压成一句，见下面 07g 的断言）
+  for (const s of ['先数清个数再往下做', '先数总数', '认不准就放进追问，不要直接认定']) {
     assert.ok(quickSteps.includes(s), '07f 新加的「看」的要求缺少：「' + s + '」');
   }
   // 07f 第 3 节：一轮追问并时间、答完不重想整餐、识别前预检；速查里写明问完就写入、不因缺时间单独再问一轮
@@ -3924,6 +3930,27 @@ test('07d 营养卡速查：入口指向它；指令第 2 节要的句子都在�
   for (const s of ['`${CLAUDE_PLUGIN_ROOT}` 指插件根目录', '换成真实路径', '原样发出去权限检查过不了']) {
     assert.ok(quick.includes(s), '速查里缺少样例占位的替换说明：「' + s + '」');
   }
+  // 07g：主技能自己的 bw.js 样例也要教同样的替换（负责人 2026-12-07 定，07f 报告留给负责人的两件事之一）
+  for (const s of ['`${CLAUDE_PLUGIN_ROOT}` 指插件根目录', '换成真实路径', '原样发出去权限检查过不了']) {
+    assert.ok(skill.includes(s), 'SKILL.md 里缺少 ${CLAUDE_PLUGIN_ROOT} 的替换说明：「' + s + '」');
+  }
+  // 07g 第 3a 节：聚餐怎么提问——份量压成一句、没答按人数平分、三问范例；不再按菜逐样问份量
+  for (const s of [
+    '这桌是几个人吃的？您大概吃了几分之一，哪样特别多或没吃，说一下就行。',
+    '人数和自己吃了多少算**一个问题**',
+    '每个单品按 1 ÷ 人数 记',
+    '`--进食比例`',
+    '`--份量依据`',
+    '按人数平分（推定）',
+    '先确认几件事，回一句就行',
+    '这是几点吃的？（照片里读不到时间才问）',
+    '盘里深色的那样是海带还是咸菜',
+    '第 3 问按细则 §4 的顺序挑',
+    '不按菜逐样问'
+  ]) need(quick, s, '速查');
+  assert.strictEqual(quick.includes('再问自己吃了几个'), false, '07g 起速查不按菜逐样问份量，旧的「再问自己吃了几个」要删掉');
+  // 07g 第 3 节：回复部分——建议句照返回说、不说触发线的数、不自判产品
+  for (const s of ['照返回里「单子」的「条件句」原话说', '不说触发线的数', '不要自己判断要不要推荐产品']) need(quick, s, '速查');
   // 记一餐技能（07f 新增）：effort medium 是负责人 2026-12-07 指令第 1 节定的；指向速查；也要教占位替换
   const mealSkill = readSkill('../bwh-meal/SKILL.md');
   const mealFm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(mealSkill);
@@ -4469,6 +4496,199 @@ test('07f meal precheck：识别前先拿时间和归餐结果——有拍摄时
   const fresh = path.join(root, '新目录');
   ok(['meal', 'precheck', '--照片', withTime, '--data-dir', fresh], now);
   assert.strictEqual(fs.existsSync(fresh), false, '预检不得建数据目录');
+});
+
+// ---------- 07g 单餐产品建议触发 + 聚餐平分（负责人 2026-12-07《单餐产品建议触发 · 规则补丁 v0.1》、《单餐产品建议触发执行指令》） ----------
+// 触发线：蛋白 < 蛋白节点系数.下限 × 计算体重 → 深蓝（睡前）；膳食纤维 < 单餐触发.纤维下限 → 浅蓝。
+// 用例的档案：女 165 cm、60 kg、没有规律运动、减重 → 计算体重 60，蛋白线 = 0.4 × 60 = 24；纤维线按 config 是 8。
+// 这些数只是让边界可分辨的假数，没有健康含义。全部写入走临时目录，不碰默认数据目录。
+function mealTriggerProfileArgs(dir, allergyMilk) {
+  return ['profile', 'set', '--data-dir', dir, '--昵称', '测试乙', '--性别', '女', '--出生年份', '1990',
+    '--身高', '165', '--当前体重', '60', '--腰围', '75', '--运动习惯', '示例活动', '--活动档', '没有规律运动', '--目标方向', '减重',
+    '--过敏-乳', allergyMilk ? 'true' : 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '55', '--期望时间', '示例'];
+}
+const TRIG_EST_LOW = [300, 12, 40, 10, 3];   // 蛋白 12（低于 24）、纤维 3（低于 8）：两条都触发
+const TRIG_EST_EQ = [300, 24, 40, 10, 8];    // 正好在线上：都不触发
+const TRIG_EST_HIGH = [300, 30, 40, 10, 10]; // 都高于线：不触发
+
+test('07g 单餐建议的触发线：蛋白、纤维各三条边界（低于/正好/高于）；加餐、睡前、补发不判；计算体重算不出时蛋白不判、纤维照判；建议写进账本、返回带条件句', (root) => {
+  const now = { BWH_NOW: NOW };
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00';
+
+  // 两条都触发：直接写进当日账本，返回的单子带产品、份数、时间节点和条件句原话
+  const dir1 = path.join(root, '触发');
+  ok(mealTriggerProfileArgs(dir1, false), now);
+  const r1 = ok(mealArgs(dir1, '早餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r1.建议.结果, '已建议');
+  assert.deepStrictEqual(r1.建议.单子.map((x) => x.产品), ['深蓝', '浅蓝']);
+  const deep = r1.建议.单子[0];
+  const light = r1.建议.单子[1];
+  assert.strictEqual(deep.份数, 1);
+  assert.strictEqual(deep.时间节点, '睡前');
+  assert.strictEqual(deep.条件句, '如果今天还没喝深蓝，睡前可以补一份，喝完拍一下深蓝卡。');
+  assert.strictEqual(light.时间节点, null);
+  assert.strictEqual(light.条件句, '如果今天还没喝浅蓝，可以补一份，喝完拍一下浅蓝卡。');
+  assert.ok(r1.建议.记录编号, '写了建议要带记录编号');
+  assert.deepStrictEqual(r1.建议.挡下的, []);
+  const led1 = ok(['ledger', '--data-dir', dir1, '--日期', D4], now);
+  assert.strictEqual(led1.产品.已建议['深蓝'], 1);
+  assert.strictEqual(led1.产品.已建议['浅蓝'], 1);
+
+  // 正好在线上、高于线：不触发，不写建议
+  const dir2 = path.join(root, '在线上');
+  ok(mealTriggerProfileArgs(dir2, false), now);
+  const r2 = ok(mealArgs(dir2, '早餐', '测试餐', TRIG_EST_EQ, ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r2.建议.结果, '无');
+  assert.ok(r2.建议.原因.includes('不触发建议'), '正好在线上要说明不触发');
+  const r2b = ok(mealArgs(dir2, '午餐', '测试餐', TRIG_EST_HIGH, ['--发生时间', at(12), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r2b.建议.结果, '无');
+
+  // 加餐、睡前不判；补发不是当天的餐不给建议（上面 dir2 的几餐都没有触发，账本里已建议仍是 0）
+  const r3 = ok(mealArgs(dir2, '加餐', '测试加餐', TRIG_EST_LOW, ['--发生时间', D4 + 'T10:30:00', '--时间来源', '用户说明']), now);
+  assert.strictEqual(r3.建议.结果, '无');
+  assert.ok(r3.建议.原因.includes('加餐'), '加餐要在原因里说明');
+  const r3b = ok(mealArgs(dir2, '睡前', '测试睡前', TRIG_EST_LOW, ['--发生时间', D4 + 'T22:00:00', '--时间来源', '用户说明']), now);
+  assert.strictEqual(r3b.建议.结果, '无');
+  assert.ok(r3b.建议.原因.includes('睡前'), '睡前要在原因里说明');
+  const r4 = ok(mealArgs(dir2, '早餐', '测试补发', TRIG_EST_LOW, ['--发生时间', '2026-12-03T08:00:00', '--时间来源', '用户说明']), now);
+  assert.strictEqual(r4.建议.结果, '无');
+  assert.ok(r4.建议.原因.includes('补发'), '补发要在原因里说明');
+  const led2 = ok(['ledger', '--data-dir', dir2, '--日期', D4], now);
+  assert.strictEqual(led2.产品.已建议['深蓝'], 0);
+  assert.strictEqual(led2.产品.已建议['浅蓝'], 0);
+
+  // 档案算不出计算体重（性别没填的那组基础档案）：蛋白不判、纤维照判
+  const dir3 = path.join(root, '没体重');
+  ok(profileBaseArgs(dir3), now);
+  const r5 = ok(mealArgs(dir3, '早餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r5.建议.结果, '已建议');
+  assert.deepStrictEqual(r5.建议.单子.map((x) => x.产品), ['浅蓝'], '蛋白不判时只建议浅蓝');
+  assert.strictEqual(r5.建议.未判.length, 1);
+  assert.strictEqual(r5.建议.未判[0].线, '蛋白');
+  assert.ok(r5.建议.未判[0].原因.includes('计算体重'), '蛋白没判要说明是计算体重算不出');
+});
+
+test('07g 单餐建议的核对：已到单日上限挡下并写原因、三餐都低时叠加到上限为止；乳过敏挡深蓝不挡浅蓝；超所选档上沿挡下', (root) => {
+  const now = { BWH_NOW: NOW };
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00';
+
+  // 上限（深蓝上限 3）：先预置两条各 1 份的建议，两餐都低的——第一餐叠到 3/3 还能建议（叠加到上限为止），
+  // 第二餐深蓝被挡（挡下的写明上限）、浅蓝照建议
+  const dir1 = path.join(root, '上限');
+  ok(mealTriggerProfileArgs(dir1, false), now);
+  ok(['suggest', 'add', '--data-dir', dir1, '--归属日期', D4, '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '测试预置一'], now);
+  ok(['suggest', 'add', '--data-dir', dir1, '--归属日期', D4, '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '测试预置二'], now);
+  const r1 = ok(mealArgs(dir1, '早餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r1.建议.结果, '已建议');
+  assert.strictEqual(r1.建议.挡下的.length, 0, '已建议 2 加这餐 1 正好到上限，这一餐还能建议');
+  const r2 = ok(mealArgs(dir1, '午餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(12), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r2.建议.结果, '已建议', '浅蓝不受深蓝的上限影响');
+  assert.deepStrictEqual(r2.建议.单子.map((x) => x.产品), ['浅蓝']);
+  assert.strictEqual(r2.建议.挡下的.length, 1);
+  assert.strictEqual(r2.建议.挡下的[0].产品, '深蓝');
+  assert.ok(r2.建议.挡下的[0].原因.includes('上限'), '挡下的原因要写明是上限');
+  const led1 = ok(['ledger', '--data-dir', dir1, '--日期', D4], now);
+  assert.strictEqual(led1.产品.已建议['深蓝'], 3, '叠加到上限为止');
+
+  // 乳过敏：深蓝挡下（挡下的原因给助手看），浅蓝照建议
+  const dir2 = path.join(root, '乳过敏');
+  ok(mealTriggerProfileArgs(dir2, true), now);
+  const r3 = ok(mealArgs(dir2, '早餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.deepStrictEqual(r3.建议.单子.map((x) => x.产品), ['浅蓝']);
+  assert.strictEqual(r3.建议.挡下的.length, 1);
+  assert.strictEqual(r3.建议.挡下的[0].产品, '深蓝');
+  assert.ok(r3.建议.挡下的[0].原因.includes('乳'), '挡下的原因要写明过敏（和 suggest add 共用核对，话术是「档案里标了「乳」…」）');
+
+  // 所选档上沿：能量 1400 的一餐，加一份产品（79 / 85.9）都越过 1450 的上沿 → 两条都被挡，原因写明上沿
+  const dir3 = path.join(root, '档上沿');
+  ok(mealTriggerProfileArgs(dir3, false), now);
+  const r4 = ok(mealArgs(dir3, '早餐', '测试大餐', [1400, 12, 150, 40, 3], ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.strictEqual(r4.建议.结果, '无');
+  assert.strictEqual(r4.建议.挡下的.length, 2);
+  for (const b of r4.建议.挡下的) assert.ok(b.原因.includes('上沿'), '挡下的原因要写明是所选档上沿');
+});
+
+test('07g 更正重判：改蛋白到线上撤回建议（账本里不再算）；仍在线下保留、不追加状态变更；改成不是当天的、餐次改成加餐的撤回；已服用的不动', (root) => {
+  const now = { BWH_NOW: NOW };
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00';
+  const dir = path.join(root, '更正重判');
+  ok(mealTriggerProfileArgs(dir, false), now);
+  const sugFile = path.join(dir, 'data', '建议.jsonl');
+
+  // 撤回：早餐蛋白 12（纤维 9 在线上）→ 只建议深蓝；更正蛋白到 30 → 撤回，追加「已取消」
+  const r1 = ok(mealArgs(dir, '早餐', '测试餐', [300, 12, 40, 10, 9], ['--发生时间', at(8), '--时间来源', '用户说明']), now);
+  assert.deepStrictEqual(r1.建议.单子.map((x) => x.产品), ['深蓝']);
+  const sugId1 = r1.建议.记录编号;
+  const c1 = ok(['correct', '--data-dir', dir, '--id', r1.记录.id, '--蛋白', '30'], now);
+  assert.strictEqual(c1.建议复查.撤回了.length, 1);
+  assert.strictEqual(c1.建议复查.撤回了[0].编号, sugId1);
+  assert.ok(c1.建议复查.撤回了[0].原因.includes('不在单餐线下'));
+  const cancel1 = fs.readFileSync(sugFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.类型 === '建议状态变更');
+  assert.strictEqual(cancel1.length, 1);
+  assert.strictEqual(cancel1[0].新状态, '已取消');
+  const led1 = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
+  assert.strictEqual(led1.产品.已建议['深蓝'], 0, '撤回后账本里不再算这条建议');
+
+  // 保留：午餐纤维 3 → 建议浅蓝；更正纤维到 5（仍低于 8）→ 保留，不追加状态变更
+  const r2 = ok(mealArgs(dir, '午餐', '测试餐', [300, 30, 40, 10, 3], ['--发生时间', at(12), '--时间来源', '用户说明']), now);
+  assert.deepStrictEqual(r2.建议.单子.map((x) => x.产品), ['浅蓝']);
+  const sugId2 = r2.建议.记录编号;
+  const lineCountBefore = fs.readFileSync(sugFile, 'utf8').trim().split('\n').length;
+  const c2 = ok(['correct', '--data-dir', dir, '--id', r2.记录.id, '--膳食纤维', '5'], now);
+  assert.strictEqual(c2.建议复查.保留了.length, 1);
+  assert.strictEqual(c2.建议复查.保留了[0].编号, sugId2);
+  assert.strictEqual(fs.readFileSync(sugFile, 'utf8').trim().split('\n').length, lineCountBefore, '保留时不追加状态变更');
+
+  // 改成不是当天的：晚餐的建议在时间挪到昨天以后撤回，原因写明补发
+  const r3 = ok(mealArgs(dir, '晚餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(19), '--时间来源', '用户说明']), now);
+  const sugId3 = r3.建议.记录编号;
+  const c3 = ok(['correct', '--data-dir', dir, '--id', r3.记录.id, '--发生时间', '2026-12-03T19:00:00', '--时间来源', '用户说明'], now);
+  assert.strictEqual(c3.建议复查.撤回了.length, 1);
+  assert.strictEqual(c3.建议复查.撤回了[0].编号, sugId3);
+  assert.ok(c3.建议复查.撤回了[0].原因.includes('补发'));
+
+  // 餐次改出正餐：--餐次 加餐 → 单餐线不判，这一餐带来的建议撤回
+  const r3b = ok(mealArgs(dir, '晚餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(18), '--时间来源', '用户说明']), now);
+  const sugId3b = r3b.建议.记录编号;
+  const c3b = ok(['correct', '--data-dir', dir, '--id', r3b.记录.id, '--餐次', '加餐'], now);
+  assert.strictEqual(c3b.建议复查.撤回了.length, 1);
+  assert.strictEqual(c3b.建议复查.撤回了[0].编号, sugId3b);
+  assert.ok(c3b.建议复查.撤回了[0].原因.includes('加餐'), '餐次改出正餐的撤回原因要写明餐次');
+
+  // 已服用的不动：打卡对上建议（自动变已服用），再改蛋白 → 不撤回，只在「没动」里说明
+  const r4 = ok(mealArgs(dir, '早餐', '测试餐', [300, 12, 40, 10, 9], ['--发生时间', at(7), '--时间来源', '用户说明']), now);
+  const sugId4 = r4.建议.记录编号;
+  ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--关联建议', sugId4, '--发生时间', D4 + 'T21:30:00', '--时间来源', '用户说明'], now);
+  const ledCheck = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
+  assert.strictEqual(ledCheck.产品.已建议['深蓝'], 0, '打卡后这条建议是已服用，不再算已建议');
+  const c4 = ok(['correct', '--data-dir', dir, '--id', r4.记录.id, '--蛋白', '30'], now);
+  assert.strictEqual(c4.建议复查.撤回了.length, 0);
+  assert.strictEqual(c4.建议复查.没动.length, 1);
+  assert.strictEqual(c4.建议复查.没动[0].当前状态, '已服用');
+});
+
+test('07g 聚餐平分：进食比例、份量依据能写入能读（记录和账本），合计就是平分后的数；比例越界被拒；更正也能改这两个字段', (root) => {
+  const now = { BWH_NOW: NOW };
+  const dir = path.join(root, '聚餐');
+
+  // 整桌两个人吃：分类份数、估算传平分以后的数（蛋白 12 = 整桌 24 的一半），比例和依据跟着记录走
+  const r1 = ok(mealArgs(dir, '早餐', '两人同桌的测试餐', [300, 12, 40, 10, 3], ['--进食比例', '0.5', '--份量依据', '按人数平分（推定）', '--发生时间', D4 + 'T08:00:00', '--时间来源', '用户说明']), now);
+  assert.strictEqual(r1.记录.进食比例, 0.5);
+  assert.strictEqual(r1.记录.份量依据, '按人数平分（推定）');
+  const led = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
+  assert.strictEqual(led.已摄入.各餐[0].进食比例, 0.5);
+  assert.strictEqual(led.已摄入.各餐[0].份量依据, '按人数平分（推定）');
+  assert.strictEqual(led.已摄入.合计.蛋白, 12, '合计就是传进来的（平分后）的数');
+
+  // 比例越界（大于 1）：schema 拒绝，不写入
+  const e1 = fail(mealArgs(dir, '午餐', '测试餐', [300, 12, 40, 10, 3], ['--进食比例', '1.5', '--发生时间', D4 + 'T12:00:00', '--时间来源', '用户说明']), 'schema_invalid', now);
+  assert.ok(e1.详情.错误.some((x) => x.字段 === '进食比例'), '越界的比例要在错误里点名进食比例');
+
+  // 更正也能改这两个字段
+  const c1 = ok(['correct', '--data-dir', dir, '--id', r1.记录.id, '--进食比例', '0.75', '--份量依据', '按三个人平分（推定）'], now);
+  assert.strictEqual(c1.记录.进食比例, 0.75);
+  assert.strictEqual(c1.记录.份量依据, '按三个人平分（推定）');
 });
 
 t.done();

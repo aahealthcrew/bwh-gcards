@@ -474,9 +474,192 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
   return out;
 }
 
+// ---------- 07g：单餐产品建议触发（负责人 2026-12-07《单餐产品建议触发 · 规则补丁 v0.1》、《单餐产品建议触发执行指令》） ----------
+// meal add 写入这一餐以后，用这一餐的最终估算值判两条线，判断全在这条命令里做：不新增工具调用，不让助手自己算。
+//   蛋白线：这一餐估算蛋白 < 蛋白节点系数.下限 × 计算体重（config/calc.json；就是四个蛋白节点下限的那个数，不另起口径）
+//           → 深蓝，时间指向睡前。
+//   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝。便秘用户的单餐纤维线也按同一个数（负责人原话「低于 8g 就需要给建议」）。
+// 只对早餐、午餐、晚餐判；加餐、睡前不判。档案算不出计算体重：蛋白这一条不判，纤维照判。
+// 不是当天的餐（补发）：不给建议（重过 v0.3 H2）。
+// 触发之后照 suggest add 同一套核对（assertSuggestionLimits）：单日上限（已服用 + 当天有效建议，每餐可叠加、到上限为止）、
+//   所选档上沿、UL（含补剂）、乳过敏不建议深蓝。被挡的不报错、更不让命令失败——这一餐已经记上了，
+//   返回的「建议」块里写明被什么挡住（给助手看，不给用户念）。
+// 过了的直接在本命令里把建议写进当日账本（建议记录，结构和 suggest add 的一样；单餐建议不自动替代别的建议，叠加到上限为止）。
+// 更正（correct）改了蛋白、纤维、餐次或时间时重判这一餐：这一餐带来的建议按新结果撤回或保留，见 rejudgeMealAdvice。
+const MEAL_TRIGGER_MEALS = ['早餐', '午餐', '晚餐'];
+// 条件句（补丁第 2 节「条件句写法」的原话；浅蓝「同样句式」——补丁没给浅蓝的时间节点，句子不带节点，记在批次报告里）。
+// 回复里照这句原话说、不改写（速查「怎么回复」）。
+const MEAL_ADVICE_SENTENCES = {
+  深蓝: { 时间节点: '睡前', 条件句: '如果今天还没喝深蓝，睡前可以补一份，喝完拍一下深蓝卡。' },
+  浅蓝: { 时间节点: null, 条件句: '如果今天还没喝浅蓝，可以补一份，喝完拍一下浅蓝卡。' }
+};
+
+// 判两条线。返回 { 触发, 未判, 系数, 计算体重 }：触发是 [{产品, 线, 线值, 摄入, 缺口}]，未判是 [{线, 原因}]。
+// 线值先取整到两位再比较：0.4 × 计算体重这类小数系数直接乘会有浮点尾巴（0.4 × 60 = 24.000…4），
+// 不取整的话「正好在线上」的一餐会被误判成低于线。配置读不到时触发为空、原因写进未判。
+function judgeMealLines(ctx, all, rec, date) {
+  const 未判 = [];
+  let calc = null;
+  try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
+  if (!calc) {
+    return { 触发: [], 未判: [{ 线: '蛋白、纤维', 原因: '计算配置读不到，单餐线这一餐没有判' }], 系数: null, 计算体重: null };
+  }
+  const fiberLine = calc.单餐触发 && typeof calc.单餐触发.纤维下限 === 'number' ? calc.单餐触发.纤维下限 : null;
+  if (fiberLine === null) 未判.push({ 线: '纤维', 原因: 'config/calc.json 里没有「单餐触发.纤维下限」，纤维这条线这一餐没有判' });
+  let calcWeight = null;
+  const slot = targets.computeTargets(q.profileOn(all, date), calc);
+  if (slot.可用 && typeof slot.计算体重 === 'number') calcWeight = slot.计算体重;
+  let proteinLine = null;
+  let 系数 = null;
+  if (calcWeight === null) {
+    未判.push({ 线: '蛋白', 原因: '档案里算不出计算体重，蛋白这条线这一餐不判；纤维照判' });
+  } else {
+    系数 = calc.蛋白节点系数 && typeof calc.蛋白节点系数.下限 === 'number' ? calc.蛋白节点系数.下限 : null;
+    if (系数 === null) 未判.push({ 线: '蛋白', 原因: 'config/calc.json 里没有「蛋白节点系数.下限」，蛋白这条线这一餐没有判' });
+    else proteinLine = Math.round(系数 * calcWeight * 100) / 100;
+  }
+  const 触发 = [];
+  const 蛋白 = rec.估算 && typeof rec.估算.蛋白 === 'number' ? rec.估算.蛋白 : 0;
+  const 纤维 = rec.估算 && typeof rec.估算.膳食纤维 === 'number' ? rec.估算.膳食纤维 : 0;
+  if (proteinLine !== null && 蛋白 < proteinLine) {
+    触发.push({ 产品: '深蓝', 线: '蛋白', 线值: proteinLine, 摄入: 蛋白, 缺口: Math.round((proteinLine - 蛋白) * 100) / 100 });
+  }
+  if (fiberLine !== null && 纤维 < fiberLine) {
+    触发.push({ 产品: '浅蓝', 线: '纤维', 线值: fiberLine, 摄入: 纤维, 缺口: Math.round((fiberLine - 纤维) * 100) / 100 });
+  }
+  return { 触发, 未判, 系数, 计算体重: calcWeight };
+}
+
+// 单餐建议的「依据」怎么指回这一餐：前缀 + 餐记录编号。更正重判时靠它找出这一餐带来的建议（rejudgeMealAdvice）。
+function suggestMealBasis(mealId, lines) {
+  return '单餐触发：餐记录 ' + mealId + '；' + lines.join('；');
+}
+const SUGGEST_MEAL_BASIS_RE = /^单餐触发：餐记录 ([^\s；]+)/;
+
+// meal add 返回里的「建议」块：判线 → 逐个过 suggest add 同一套核对 → 过了的写进当日账本 → 返回回复要用的单子。
+// 核对和写入都用写入这一餐以后的数据（重新读一遍）：档上沿的检查要看到这一餐自己的能量。
+// 返回的形状：{ 结果: '已建议' | '无', 单子: [{产品, 份数, 时间节点, 条件句}], 挡下的: [{产品, 原因}], 未判: [{线, 原因}],
+//   记录编号（写了建议才有）, 原因（结果是无的时候才有）}。「挡下的」「未判」的原因是给助手看的，不给用户念。
+function singleMealAdvice(ctx, dataDir, rec, date) {
+  const out = { 结果: '无', 单子: [], 挡下的: [], 未判: [], 原因: null };
+  if (!MEAL_TRIGGER_MEALS.includes(rec.餐次)) {
+    out.原因 = '只对早餐、午餐、晚餐判单餐线，' + rec.餐次 + '不判';
+    return out;
+  }
+  if (date !== today()) {
+    out.原因 = '不是当天的餐（补发）：只给分析，不给产品建议';
+    return out;
+  }
+  const judge = judgeMealLines(ctx, q.withStatus(q.loadData(dataDir).records), rec, date);
+  out.未判 = judge.未判;
+  if (!judge.触发.length) {
+    out.原因 = judge.未判.length
+      ? '单餐线没有判全：' + judge.未判.map((x) => x.原因).join('；')
+      : '这一餐的蛋白、纤维都在单餐线以上，不触发建议';
+    return out;
+  }
+  const allNow = q.withStatus(q.loadData(dataDir).records);
+  const advice = [];
+  const 缺口 = {};
+  const basisLines = [];
+  for (const t of judge.触发) {
+    const item = { 产品: t.产品, 份数: 1 };
+    try {
+      assertSuggestionLimits(ctx, allNow, date, [...advice, item], new Map());
+      advice.push(item);
+      缺口[t.线 === '蛋白' ? '蛋白' : '膳食纤维'] = t.缺口;
+      basisLines.push(t.线 === '蛋白'
+        ? '蛋白 ' + t.摄入 + ' 低于线 ' + t.线值 + '（' + judge.系数 + ' × 计算体重 ' + judge.计算体重 + '）'
+        : '膳食纤维 ' + t.摄入 + ' 低于线 ' + t.线值);
+    } catch (e) {
+      out.挡下的.push({ 产品: t.产品, 原因: e && e.message ? e.message : String(e) });
+    }
+  }
+  if (!advice.length) {
+    out.原因 = '触发了单餐线，但建议被挡下了（见「挡下的」），没有写建议';
+    return out;
+  }
+  const now = nowIso();
+  const sugRec = Object.assign(
+    makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
+    { 归属日期: date, 范围: '单餐', 缺口, 食物建议: null, 产品建议: advice, 依据: suggestMealBasis(rec.id, basisLines) }
+  );
+  assertValid(ctx.schema, '建议', sugRec);
+  store.append(fileOf(dataDir, ctx.schema, '建议'), [sugRec]);
+  out.结果 = '已建议';
+  out.记录编号 = sugRec.id;
+  out.单子 = advice.map((item) => ({
+    产品: item.产品,
+    份数: item.份数,
+    时间节点: MEAL_ADVICE_SENTENCES[item.产品].时间节点,
+    条件句: MEAL_ADVICE_SENTENCES[item.产品].条件句
+  }));
+  return out;
+}
+
+// 更正饮食记录后的重判（执行指令第 2.4 节）：这一餐带来的单餐建议（依据指回这一餐的），按更正后的估算值撤回或保留。
+//   撤回：更正后这一餐的线都不再触发、餐次改成了加餐/睡前（单餐线不判）、或这一餐改成不是当天的了
+//     → 追加一条「已取消」的「建议状态变更」；
+//   保留：还有线在触发（或状态已经不是「已建议」——已服用、计划、被替代的不动，只在返回里说明）。
+//   不新加建议：更正只做撤回或保留，不做新增（指令原文「按新结果更新（撤回或保留）」）。
+// 返回里写明做了什么。这一块出错也不影响已经写下的更正：函数自己兜住，返回里说明。
+function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
+  try {
+    const ids = chainIds(all, old);
+    const linked = q.effective(all, '建议').filter((sug) => {
+      const m = SUGGEST_MEAL_BASIS_RE.exec(sug.依据 || '');
+      return m && ids.has(m[1]);
+    });
+    if (!linked.length) return { 说明: '这一餐没有带来单餐建议，不用复查' };
+    const date = belongDate(rec.发生时间);
+    const judge = judgeMealLines(ctx, q.withStatus(q.loadData(dataDir).records), rec, date);
+    const stillOn = new Set(judge.触发.map((t) => t.产品));
+    const notToday = date !== today();
+    const notMeal = !MEAL_TRIGGER_MEALS.includes(rec.餐次); // 餐次改成了加餐、睡前：单餐线不判，这一餐带来的建议撤回
+    if (notMeal) stillOn.clear();
+    const 撤回了 = [];
+    const 保留了 = [];
+    const 没动 = [];
+    const changes = [];
+    for (const sug of linked) {
+      if (sug.当前状态 !== '已建议') {
+        没动.push({ 编号: sug.id, 当前状态: sug.当前状态, 说明: '状态不是「已建议」，不自动撤回，也不改写' });
+        continue;
+      }
+      const products = (sug.产品建议 || []).map((x) => x.产品);
+      const kept = products.filter((p) => stillOn.has(p));
+      if (!notToday && kept.length > 0) {
+        保留了.push({ 编号: sug.id, 说明: '更正后这一餐仍在单餐线上（' + (kept.join('、')) + '），建议保留' });
+        continue;
+      }
+      const why = notToday
+        ? '更正后这一餐不是当天的了，单餐建议撤回（补发不给单餐建议）'
+        : notMeal
+          ? '更正后这一餐的餐次是「' + rec.餐次 + '」，单餐线只对早餐、午餐、晚餐判，单餐建议撤回'
+          : '更正后这一餐的蛋白、纤维都不在单餐线下了，单餐建议撤回';
+      const ch = Object.assign(
+        makeCommon(ctx.schema, '建议状态变更', { 发生时间: nowIso(), 记录时间: nowIso(), 时间来源: null, 状态: '有效', 照片: [] }),
+        { 建议编号: sug.id, 新状态: '已取消', 替代它的建议编号: null, 原因: why + '（07g 更正重判）' }
+      );
+      assertValid(ctx.schema, '建议状态变更', ch);
+      changes.push(ch);
+      撤回了.push({ 编号: sug.id, 原因: why });
+    }
+    if (changes.length) store.append(fileOf(dataDir, ctx.schema, '建议状态变更'), changes);
+    return {
+      说明: '按更正后的数重判了这一餐的单餐线' + (judge.未判.length ? '；' + judge.未判.map((x) => x.原因).join('；') : ''),
+      撤回了,
+      保留了,
+      没动
+    };
+  } catch (e) {
+    return { 说明: '复查这一餐的单餐建议时出错（' + (e && e.message ? e.message : String(e)) + '）；更正已经写入，不受影响。不重试。' };
+  }
+}
+
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', ...SELF_CHECK_FLAGS]);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', '进食比例', '份量依据', ...SELF_CHECK_FLAGS]);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -524,6 +707,9 @@ function mealAdd(ctx, opts) {
     { 餐次, 识别, 分类, 估算, 估算标注: '估算', 来源, 提交方式, 照片摘要: plans.map((p) => p.sha256) }
   );
   if (a.has(opts, '点评')) rec.点评 = a.one(opts, '点评');
+  // 07g 多人同桌按人数平分：比例和份量依据跟着记录走（选填；「分类」「估算」传的已经是按比例折过的数，脚本不再折）
+  if (a.has(opts, '进食比例')) rec.进食比例 = a.parseNum(a.one(opts, '进食比例'), '--进食比例');
+  if (a.has(opts, '份量依据')) rec.份量依据 = a.one(opts, '份量依据');
   // 识别自检的结果：照传的存，没传就没有这个字段。只存不算，下面算账本、目标都不读它
   const 自检 = parseSelfCheck(opts);
   if (自检 !== undefined) rec.自检 = 自检;
@@ -541,12 +727,21 @@ function mealAdd(ctx, opts) {
   store.append(fileOf(info.dir, ctx.schema, '饮食'), [rec]);
   // 记在哪一天哪一餐（「记在今天午餐」）：是不是今天按归属日期算，由脚本给，助手照着说。
   const words = whereWords(rec.发生时间, slotName);
+  // 07g 单餐产品建议：写入这一餐以后判两条线，过了核对的直接写进当日账本。
+  // 整块兜住：这一块出任何错都不影响已经记上的这一餐，返回里说明、这次不说产品。
+  let advice;
+  try {
+    advice = singleMealAdvice(ctx, info.dir, rec, words.归属日期);
+  } catch (e) {
+    advice = { 结果: '无', 单子: [], 挡下的: [], 未判: [], 原因: '单餐建议这一步出错（' + (e && e.message ? e.message : String(e)) + '），这一餐已经记上；这次回复先不提产品，不重试。' };
+  }
   // 回复要用的内容随成功的返回一起给（07d）：助手不用在回复以前再查一次账本
   return Object.assign(
     { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
     words,
     { 只计入全天: 餐次 === '加餐' },
-    mealReplyBlock(ctx, info.dir, rec, words.归属日期)
+    mealReplyBlock(ctx, info.dir, rec, words.归属日期),
+    { 建议: advice }
   );
 }
 
@@ -1080,7 +1275,7 @@ function correctRecord(ctx, opts) {
 
   const allowedByType = {
     档案: [...PROFILE_STR, ...PROFILE_INT, ...PROFILE_NUM, ...PROFILE_BOOL, '过敏-乳', '过敏-乳糖不耐受', '过敏-大豆', '过敏-其他', '发生时间', '照片', '照片类别', '清空照片'],
-    饮食: ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    饮食: ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '进食比例', '份量依据', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     日确认: ['完整', '日期', '时间来源'],
     产品服用: ['产品', '关联建议', '取消关联建议', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     补剂: ['名称', '成分', '清空成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '清空停用日期', '来源', '时间来源', '照片', '照片类别', '清空照片'],
@@ -1117,6 +1312,9 @@ function correctRecord(ctx, opts) {
     for (const n of NUTRIENTS) {
       if (a.has(opts, n)) { rec.估算[n] = a.parseNum(a.one(opts, n), '--' + n); changed = true; }
     }
+    // 07g 聚餐字段：平分比例和份量依据也可以更正
+    if (a.has(opts, '进食比例')) { rec.进食比例 = a.parseNum(a.one(opts, '进食比例'), '--进食比例'); changed = true; }
+    if (a.has(opts, '份量依据')) { rec.份量依据 = a.one(opts, '份量依据'); changed = true; }
     if (changed) rec.主营养素 = targets.mainNutrient(rec.分类);
   } else if (type === '日确认') {
     if (a.has(opts, '完整')) { rec.完整 = a.parseBool(a.one(opts, '完整'), '--完整'); changed = true; }
@@ -1222,6 +1420,10 @@ function correctRecord(ctx, opts) {
   } else if (type === '产品服用') {
     const slot = productSlotName(rec.发生时间, ctx.skillDir);
     Object.assign(res, whereWords(rec.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
+  }
+  // 07g：改了蛋白、膳食纤维、餐次、蛋白节点或时间的饮食记录，重判这一餐的单餐建议（撤回或保留）；只换照片、只改别的字段不用复查
+  if (type === '饮食' && ['蛋白', '膳食纤维', '餐次', '蛋白节点', '发生时间'].some((k) => a.has(opts, k))) {
+    res.建议复查 = rejudgeMealAdvice(ctx, info.dir, all, old, rec);
   }
   return res;
 }
