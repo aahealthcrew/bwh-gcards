@@ -184,7 +184,7 @@ function buildDay(all, date, params, asOfValue, timeline) {
   // 目标按「这一天有效的档案」算（负责人 2026-12-06《打卡后自动更新执行指令》已定 Q3）：改档案只影响改的那天及以后，
   // 改之前的日子照旧。用的哪一条档案写在「档案记录」里，所以派生文件能从 data/ 原样重建。
   const profile = q.profileOn(all, date, timeline);
-  const slot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: null };
+  const slot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: '目标配置没读到，这一项暂时算不了；重新安装或更新 BlueWeight 再试，已经记的饮食和打卡不受影响。' };
   const intake = targets.accumulateIntake(meals, q.productsOn(all, date), calc || {}, content);
   const confirmed = q.dayConfirmation(all, date) === true;
   const verdict = targets.dayVerdict(slot, intake, confirmed, calc || {}, counts.已服用);

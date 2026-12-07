@@ -399,6 +399,8 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
     const day = ledger.buildDay(q.withStatus(q.loadData(dataDir).records), date, loadParams(ctx.skillDir));
     const verdict = day.全天判断 || {};
     out.当日 = { 日期: date, 全天判断: verdict };
+    // 默认档放不下、按「体重维持」兜底时的那一句说明（负责人 2026-12-07 定，07e）：不空就带进回复，说一次
+    out.默认档说明 = (day.能量槽 && day.能量槽.默认档说明) || null;
     const mine = rec.餐次 === '加餐' || !rec.蛋白节点 || !verdict.节点 ? null : verdict.节点[rec.蛋白节点];
     if (mine) {
       const slot = {};

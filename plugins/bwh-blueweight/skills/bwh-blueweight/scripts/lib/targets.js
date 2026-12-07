@@ -202,7 +202,13 @@ function computeTargets(profile, calc) {
   const goal = p.目标方向;
   if (goal !== '减重' && goal !== '维持' && goal !== '增重') missing.push('目标方向');
   if (missing.length) {
-    return { 可用: false, 暂未覆盖: missing, 提示: null };
+    // 「暂未覆盖」后面跟一句人话（负责人 2026-12-07 定，07e）：说清缺哪一项、怎么补、别的功能不受影响。
+    // 缺的几项叫「活动档」「目标方向」这些，是建档时问过的说法，不是内部参数名；数不在这里写
+    return {
+      可用: false,
+      暂未覆盖: missing,
+      提示: '能量槽还算不出来：' + missing.join('、') + '还没有设定。补上这几项就能算（拍身份卡补建档，或者在对话里告诉我）；已经记的饮食和打卡不受影响。'
+    };
   }
 
   const coeff = calc.活动系数[activity];
@@ -275,6 +281,16 @@ function computeTargets(profile, calc) {
   }
   let actual = selectedName;
   if (merged.into[actual]) actual = merged.into[actual];
+  // 默认档不在时的回退（负责人 2026-12-07 对 07c 报告的答复，07e）：按计算逻辑 v1.0 第 3.3 节第 5 条的合并方向，
+  // 取上方较温和的相邻档当默认——减重档的上方就是「体重维持」；一个减重档都没有，默认也是「体重维持」。
+  // 回复里照「默认档说明」说明一次。档位的公式没有改（A11 三处边界里，边界 2、3 的档形照旧），不新增任何数值。
+  let 默认档说明 = null;
+  if (goal === '减重' && selectedFrom === '默认' && (!actual || !bands[actual]) && bands['体重维持']) {
+    actual = '体重维持';
+    默认档说明 = 没有减重空间
+      ? '先按「体重维持」算：按你现在的活动量，减重空间很小，建议先增加活动。'
+      : '「正常减重」这一档在你现在的情况下放不下，先按「体重维持」算；想要减重的目标，跟我说一声，我帮你改选「加速减重」。';
+  }
   if (actual && !bands[actual] && goal === '减重') actual = null;
 
   const selected = actual && bands[actual] ? bands[actual] : null;
@@ -324,6 +340,8 @@ function computeTargets(profile, calc) {
     所选档来源: selectedFrom,
     所选档实际: actual,
     所选: selected,
+    // 默认档放不下、回退到「体重维持」时的那一句说明；没回退时是 null。助手在回复里带上一次
+    默认档说明,
     蛋白: { 下限: proteinLo, 上限: proteinHi },
     碳水下限: carbMin,
     脂肪: fat,
@@ -418,9 +436,17 @@ function maxAddedEnergy(taken, calc) {
 
 function dayVerdict(slot, intake, confirmed, calc, takenCounts) {
   if (!slot || !slot.可用 || !slot.所选) {
+    // 「暂未覆盖」后面跟一句人话（负责人 2026-12-07 定，07e）：说清哪一项没覆盖、现在还能做什么，不出现内部参数名。
+    // 档案缺信息用「提示」那句；默认档已按「体重维持」兜底，走到这里的只剩用户自己选的档放不下
+    let why;
+    if (slot && slot.可用 && !slot.所选 && slot.所选档) {
+      why = '你选的那一档（' + slot.所选档 + '）在现在的情况下放不下，重新选一档就能算，跟我说一声就行。';
+    } else {
+      why = (slot && slot.提示) || '目标暂时算不出来：档案里的基本信息还没有设定，补上就能算。';
+    }
     return {
       已做全天判断: false,
-      说明: slot && slot.提示 ? slot.提示 : '暂未覆盖',
+      说明: why,
       全天产品推荐: null
     };
   }

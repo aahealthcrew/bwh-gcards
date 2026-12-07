@@ -2264,7 +2264,8 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // 入口里必须有的几句话
   for (const s of [
     '读写用户数据只通过 scripts/ 命令',
-    '这项功能还在开发中，暂未覆盖。',
+    // 未开放卡的回复（负责人 2026-12-07 定，07e）：保留「暂未覆盖」，后面跟一句大白话——哪一项没覆盖、现在还能做什么
+    '这项功能还在开发中，暂未覆盖：这张卡记的内容还记不了。饮食记录和深蓝、浅蓝的打卡不受影响，照常用就行。',
     '本内容为健康科普，不构成诊疗建议。',
     '可以省略某一节，不可以打乱顺序',
     'core/` 是旧版内核，内核升级前只作参考，和 `project/` 冲突时以 `project/` 为准',
@@ -4084,6 +4085,18 @@ test('07d 记一餐的返回里带回复要用的内容：「这一餐」的合�
   assert.strictEqual(noProfile.这一餐.槽的说明, noProfile.当日.全天判断.说明);
   assert.deepStrictEqual(noProfile.当日, { 日期: D4, 全天判断: ledgerOf(dir3) });
 
+  // 07e（负责人 2026-12-07 对 07c 报告的答复）：默认的「正常减重」放不下时，脚本按「体重维持」算，
+  // 记一餐的返回里带「默认档说明」，全天判断照做；档案正常的人返回里这一项是 null
+  const dirSlot = path.join(root, '默认档放不下');
+  const slotArgs = courseProfileArgs(dirSlot).map((s) => (s === '160' ? '175' : s === '有规律运动' ? '没有规律运动' : s));
+  ok(slotArgs, now);
+  const fallback = ok(mealArgs(dirSlot, '午餐', '午饭', [400, 20, 50, 12, 4], ['--发生时间', at(12), '--时间来源', '用户说明']), now);
+  assert.ok(fallback.默认档说明 && fallback.默认档说明.startsWith('「正常减重」这一档'), fallback.默认档说明);
+  assert.ok(fallback.默认档说明.includes('加速减重'));
+  // 全天判断做真的判断：能量有槽的状态，不再是一句「算不了」的说明（确认「今天就这些了」由用户说，这里还没确认）
+  assert.ok(['在槽里', '没满', '溢出'].includes(fallback.当日.全天判断.能量), '回退以后全天判断做真的判断：' + fallback.当日.全天判断.能量);
+  assert.strictEqual(lunch.默认档说明, null, '默认档在的人返回里不带这句');
+
   // 脚本算这一天的账时出错（参数文件读不到）：记录照常写入，返回里不带槽和当日，带一句说明
   const dir4 = path.join(root, '账算不出来');
   ok(courseProfileArgs(dir4), now);
@@ -4094,6 +4107,51 @@ test('07d 记一餐的返回里带回复要用的内容：「这一餐」的合�
   assert.deepStrictEqual(still.这一餐.缺的类别, ['蛋白类', '主食', '蔬菜']);
   assert.strictEqual(still.记在, '今天午餐');
   assert.strictEqual(fs.readFileSync(path.join(dir4, 'data', '饮食.jsonl'), 'utf8').trim().split('\n').length, 1, '记录应当已经写进去');
+});
+
+// 07e（负责人 2026-12-07 对 07c 报告的答复）：A5 用药开场、A11 默认档回退、三处「暂未覆盖」文案。
+// 对话层测不了，这里把规则原文钉住；targets.js / ledger.js 里那几句人话的行为在 tests/营养卡/run.js 和上面记一餐的测试里。
+test('07e 静态检查：触发说明覆盖用药话题；用药决策不给倾向性意见、不写进助手记忆；三处「暂未覆盖」后面都跟人话；A11 回退写进三份细则', () => {
+  const skill = readSkill('SKILL.md');
+  const identity = readSkill('project/身份卡.md');
+  const nutrition = readSkill('project/营养卡.md');
+  const quick = readSkill('project/营养卡速查.md');
+  const need = (text, s, where) => assert.ok(text.includes(s), where + ' 里缺少：「' + s + '」');
+
+  // A5：技能的触发说明要覆盖用药话题，这类消息也能加载技能，免责语才说得出口
+  const desc = /^description:[ \t]*(.+)$/m.exec(skill)[1];
+  for (const s of ['要记录用药', '提到用药', 'GLP-1', '药物加减量']) {
+    assert.ok(desc.includes(s), 'SKILL.md 的触发说明里缺少：「' + s + '」');
+  }
+  // 用药决策只指向医生：不给倾向性意见，也不给按情况分档的方案
+  need(skill, '一律回答「这需要开药医生判断」', 'SKILL.md');
+  need(skill, '不给倾向性意见：不说「可能需要减」「可以先加到」这类话，也不给按情况分档的方案', 'SKILL.md');
+  // 助手自己的记忆也不写
+  need(skill, '不写入数据（也不写进助手自己的记忆）', 'SKILL.md');
+  need(skill, '不记录（也不写进助手自己的记忆）', 'SKILL.md');
+
+  // 三处「暂未覆盖」（负责人 2026-12-07 定）：保留这个词，后面跟一句大白话——哪一项没覆盖、现在还能做什么，不带内部参数名
+  need(skill, '这项功能还在开发中，暂未覆盖：这张卡记的内容还记不了。饮食记录和深蓝、浅蓝的打卡不受影响，照常用就行。', 'SKILL.md');
+  need(nutrition, '缺了就照脚本返回的「提示」说——它已经把缺哪一项、怎么补、别的功能不受影响说成了大白话，不要只念「暂未覆盖」四个字，也不补数字。', 'project/营养卡.md');
+  need(nutrition, '用户没选档而「正常减重」在他现在的情况下放不下时，脚本自动按「体重维持」算，返回的「默认档说明」带着要说明的那一句，回复里带上一次（负责人 2026-12-07 定）。', 'project/营养卡.md');
+
+  // A11 回退写进三份细则：身份卡两处（分轮提问、参数对照），速查的回复一节一处
+  assert.ok(identity.split('默认档说明').length - 1 >= 2, 'project/身份卡.md 里回退的说明应当出现在两处（分轮提问、参数对照）');
+  for (const s of ['脚本自动按「体重维持」算', '默认档说明', '负责人 2026-12-07 定']) {
+    need(identity, s, 'project/身份卡.md');
+  }
+  need(quick, '返回里 `默认档说明` 不为空：是默认的「正常减重」这一档放不下、脚本改按「体重维持」算时要说明的那一句，回复里带上它，只说一次（负责人 2026-12-07 定）。', '速查');
+
+  // 脚本里那几句人话原样钉住（行为测试锁返回的字段，这里锁句子本身）
+  const targetsSrc = fs.readFileSync(path.join(SKILL_DIR, 'scripts', 'lib', 'targets.js'), 'utf8');
+  const ledgerSrc = fs.readFileSync(path.join(SKILL_DIR, 'scripts', 'lib', 'ledger.js'), 'utf8');
+  need(targetsSrc, '能量槽还算不出来：', 'targets.js');
+  need(targetsSrc, '还没有设定。补上这几项就能算（拍身份卡补建档，或者在对话里告诉我）；已经记的饮食和打卡不受影响。', 'targets.js');
+  need(targetsSrc, '先按「体重维持」算：按你现在的活动量，减重空间很小，建议先增加活动。', 'targets.js');
+  need(targetsSrc, '「正常减重」这一档在你现在的情况下放不下，先按「体重维持」算；想要减重的目标，跟我说一声，我帮你改选「加速减重」。', 'targets.js');
+  need(targetsSrc, '你选的那一档（', 'targets.js');
+  need(targetsSrc, '）在现在的情况下放不下，重新选一档就能算，跟我说一声就行。', 'targets.js');
+  need(ledgerSrc, '目标配置没读到，这一项暂时算不了；重新安装或更新 BlueWeight 再试，已经记的饮食和打卡不受影响。', 'ledger.js');
 });
 
 test('07d 记一餐的报错能照着改：schema 没过时错误码不变，「怎么改」一条一句写着哪个参数、允许的值；餐次不对在取时间以前就报；照着改一次就能记上，不留半条记录和孤立照片', (root) => {

@@ -233,9 +233,9 @@ test('A11 档位顺序：分档 v0.6、宏量设定 v0.2 里的极端例子，�
   }
 });
 
-// 三处已知的边界（07c 批次报告「待确认」）。改它们要动档位的公式，是健康数值，07c 没有改，等负责人定。
-// 值是 true 的那一处：全网格扫描里命中它的人允许乱序，别的人一律不许。负责人定了、改好 targets.js 以后，把对应的一项改成 false，
-// 那一处就变成「不许乱序」；下面按这一处写的例子也随之不再验。
+// 三处已知的边界（07c 批次报告「待确认」）。负责人 2026-12-07 已定（07e）：不动档位的公式，默认选不出档时
+// 回退到「体重维持」并给一句「默认档说明」。档形的三处边界照旧存在，开关保持 true——命中它们的人档位仍允许乱序，
+// 别的人一律不许。哪一天负责人改了公式，把对应的一项改成 false，那一处就变成「不许乱序」。
 const KNOWN_GAPS = {
   超重正常减重倒挂: true,
   肥胖加速减重倒挂: true,
@@ -244,7 +244,8 @@ const KNOWN_GAPS = {
 
 // 这个人命中的是哪几处已知原因。三处都是分支公式在边界上的空隙（计算逻辑 v1.0 第 3.2 节的超重、肥胖两段）：
 //   超重正常减重倒挂：超重那一段，正常减重的下沿是「调整体重 × 系数」（不高于平衡热量）。个头高、体重刚过线的人，这个数不低于
-//     「平衡热量 − 维持带」，正常减重没有宽度，被底线检查取消；加速减重的上沿压过体重维持；默认选的正常减重选不到，也不提示。
+//     「平衡热量 − 维持带」，正常减重没有宽度，被底线检查取消；加速减重的上沿压过体重维持。默认选的正常减重选不到——
+//     07e 起这一半由「回退体重维持」兜住，档形那一半仍是已知边界，开关保持 true。
 //   肥胖加速减重倒挂：肥胖那一段，加速减重的下沿是「平衡热量 − 最大缺口」和「限能量上端」里较高的那个。个头矮的人它高于上沿
 //     （平衡热量 × 肥胖摄入比例），加速减重被取消；极速减重的上沿压过正常减重的下沿。
 //   下沿低于不健康线：超重、肥胖两段算下沿时没有拿不健康线当底线，另外两道底线（最大缺口、宏量底线）也没把它托上来。
@@ -303,14 +304,19 @@ test('A11 档位顺序：全网格扫描（身高 140 到 200 cm、BMI 18 到 52
     const tall = targets.computeTargets(person('女', 175, 75, '没有规律运动'), calc);
     assert.strictEqual(tall.人群, '超重');
     assert.strictEqual(tall.档位.正常减重, undefined);
-    // 默认选的正常减重不存在：选不到档，也没有提示，全天判断只能说「暂未覆盖」
-    assert.strictEqual(tall.所选, null);
-    assert.strictEqual(tall.提示, null);
+    // 默认选的正常减重不存在：07e 起回退到「体重维持」，带一句「默认档说明」（负责人 2026-12-07 定）
+    assert.strictEqual(tall.所选档实际, '体重维持');
+    assert.strictEqual(tall.所选, tall.档位.体重维持);
+    assert.ok(tall.默认档说明 && tall.默认档说明.includes('体重维持'));
+    // 全天判断做真的判断，不再停在「暂未覆盖」
     const none = targets.accumulateIntake([], [], calc, {});
-    assert.strictEqual(targets.dayVerdict(tall, none, true, calc, {}).说明, '暂未覆盖');
-    // 自己选「加速减重」选得到，但它的上沿压过体重维持
+    const vd = targets.dayVerdict(tall, none, true, calc, {});
+    assert.strictEqual(vd.已做全天判断, true);
+    assert.strictEqual(vd.能量, '没满');
+    // 自己选「加速减重」选得到，但它的上沿压过体重维持；自己选的档不回退
     const picked = targets.computeTargets(person('女', 175, 75, '没有规律运动', { 所选档: '加速减重' }), calc);
     assert.strictEqual(picked.所选档实际, '加速减重');
+    assert.strictEqual(picked.默认档说明, null);
     assert.ok(picked.所选.上沿 > picked.档位.体重维持.下沿);
   }
   if (KNOWN_GAPS.肥胖加速减重倒挂) {
@@ -326,13 +332,52 @@ test('A11 档位顺序：全网格扫描（身高 140 到 200 cm、BMI 18 到 52
   }
 });
 
-test('缺活动档或性别不是男/女：暂未覆盖，不从运动习惯猜', () => {
+// 默认档放不下时的回退（负责人 2026-12-07 对 07c 报告的答复，07e）：默认的正常减重选不到时按「体重维持」算，
+// 「默认档说明」带着要说明的那一句；减重空间很小的换「先增加活动」那一句；用户自己选的档不回退，全天判断给一句人话。
+test('默认档放不下：回退到体重维持并带说明；用户自己选的档不回退', () => {
+  // 边界 1（超重、个头高）：正常减重放不下，说明里指路「加速减重」
+  const tall = targets.computeTargets(person('女', 175, 75, '没有规律运动'), calc);
+  assert.strictEqual(tall.所选档, '正常减重');
+  assert.strictEqual(tall.所选档来源, '默认');
+  assert.strictEqual(tall.所选档实际, '体重维持');
+  assert.ok(tall.默认档说明.startsWith('「正常减重」这一档'));
+  assert.ok(tall.默认档说明.includes('加速减重'));
+  // 没有减重空间的（06 批锁过的女 150 cm、45 kg）：减重档全没有，说明换成「先增加活动」，提示照旧
+  const noRoom = targets.computeTargets(person('女', 150, 45, '没有规律运动'), calc);
+  assert.strictEqual(noRoom.没有减重空间, true);
+  assert.strictEqual(noRoom.所选档实际, '体重维持');
+  assert.ok(noRoom.默认档说明.startsWith('先按「体重维持」算'));
+  assert.ok(noRoom.默认档说明.includes('先增加活动'));
+  assert.strictEqual(noRoom.提示, '按你现在的活动量，减重空间很小，建议先增加活动');
+  assert.strictEqual(noRoom.默认档说明, '先按「体重维持」算：按你现在的活动量，减重空间很小，建议先增加活动。');
+  // 用户自己选的档放不下时不回退；全天判断只说这一句，不再出现「暂未覆盖」
+  const stuck = targets.computeTargets(person('女', 150, 45, '没有规律运动', { 所选档: '正常减重' }), calc);
+  assert.strictEqual(stuck.所选档, '正常减重');
+  assert.strictEqual(stuck.所选档实际, null);
+  assert.strictEqual(stuck.所选, null);
+  assert.strictEqual(stuck.默认档说明, null);
+  const v = targets.dayVerdict(stuck, targets.accumulateIntake([], [], calc, {}), true, calc, {});
+  assert.strictEqual(v.已做全天判断, false);
+  assert.strictEqual(v.说明, '你选的那一档（正常减重）在现在的情况下放不下，重新选一档就能算，跟我说一声就行。');
+  // 不缺档的人没有回退句
+  const normal = targets.computeTargets(person('女', 160, 75, '有规律运动'), calc);
+  assert.strictEqual(normal.所选档实际, '正常减重');
+  assert.strictEqual(normal.默认档说明, null);
+});
+
+test('缺活动档或性别不是男/女：暂未覆盖，提示是句人话，不从运动习惯猜', () => {
   const noActivity = targets.computeTargets({ 性别: '女', 身高: 160, 当前体重: 75, 运动习惯: '每周跑三次', 目标方向: '减重' }, calc);
   assert.strictEqual(noActivity.可用, false);
   assert.ok(noActivity.暂未覆盖.includes('活动档'));
+  // 提示把缺哪一项、怎么补、别的功能不受影响说成一句人话（负责人 2026-12-07 定，07e）
+  assert.strictEqual(noActivity.提示, '能量槽还算不出来：活动档还没有设定。补上这几项就能算（拍身份卡补建档，或者在对话里告诉我）；已经记的饮食和打卡不受影响。');
   const otherSex = targets.computeTargets(person('其他', 160, 75, '有规律运动'), calc);
   assert.strictEqual(otherSex.可用, false);
   assert.ok(otherSex.暂未覆盖.includes('性别'));
+  // 全天判断也用提示那句，不再出现内部参数名
+  const v = targets.dayVerdict(otherSex, targets.accumulateIntake([], [], calc, {}), true, calc, {});
+  assert.strictEqual(v.已做全天判断, false);
+  assert.strictEqual(v.说明, otherSex.提示);
 });
 
 // 负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条：建档时问一句「最近排便规律吗？」，只用于膳食纤维提醒。
