@@ -296,7 +296,9 @@ function productSlotName(iso, skillDir) {
   try { return targets.clockSlot(iso, targets.loadCalc(skillDir)); } catch (e) { return null; }
 }
 
-// --自检-… ：传了其中任何一个才写「自检」这个字段，一个都没传就不写（旧记录也没有这个字段）。
+// --自检-… ：meal add 里 --自检-触发第二次 每次必传（负责人 2026-12-07 定：速查要求自检结果每次都传，
+// 模型测试组 2 的单餐2 漏传过一次，改为脚本强制，检查在 mealAdd 开头、取时间以前）；其余几个传了才存。
+// 「自检」字段在 schema 里仍是选填：这条规则生效以前的记录没有它，照常能读、能校验。
 // 没触发第二次评估时只传 --自检-触发第二次 false；触发了把第一次、第二次评估的能量和蛋白都传上。
 // 「第二次仍没对上」（第二次评估以后仍对不上的标记）和「原因」（回看后分项没问题、能量按折算结果写的原因）
 // 只在触发了第二次评估时才有：没触发却传了，由 schema 那一层拒绝（validateRecord）。
@@ -354,6 +356,9 @@ function mealFixHint(e) {
   if (e.问题 === '不能是空的') return flag + ' 不能是空的：写上内容，或者去掉这个参数';
   m = /^自检\.(第一次|第二次)\./.exec(e.字段);
   if (e.问题 === '缺少这个字段' && m) return '--自检-' + m[1] + '能量 和 --自检-' + m[1] + '蛋白 要一起传，各一个数字';
+  if (e.字段 === '自检.触发第二次' && e.问题 === '缺少这个字段') {
+    return '--自检-触发第二次 每次必传：自检做了就传结果，没触发第二次评估传 --自检-触发第二次 false；触发了传 true，并把 --自检-第一次能量 --自检-第一次蛋白 --自检-第二次能量 --自检-第二次蛋白 四个一起传';
+  }
   if (e.问题 === '缺少这个字段') return flag + ' 缺少：补上';
   if (e.字段 === '自检.第二次仍没对上' || e.字段 === '自检.原因') {
     return flag + ' 说的是第二次评估里的事：没触发第二次评估就去掉它；触发了要先传 --自检-触发第二次 true';
@@ -428,10 +433,18 @@ function mealAdd(ctx, opts) {
   const 餐次Arg = a.reqStr(opts, '餐次');
   const 识别 = a.reqStr(opts, '识别');
   const 来源 = a.reqStr(opts, '来源');
-  // 餐次不在枚举里（也不是「按钟点」）：先报错，话里带允许的值（07d）。放在取时间以前：餐次不对这一餐就记不成，不用先去问用户时间
+  // 取时间以前先卡住的两类漏传，命令拼错了先改命令，不用先去问用户时间（和 07d 餐次的做法一样）：
+  // ① 餐次不在枚举里（也不是「按钟点」），话里带允许的值；
+  // ② --自检-触发第二次 没传（负责人 2026-12-07 定：自检的结果每次必传，速查本来就这么要求，
+  //    模型测试组 2 的单餐2 漏传过一次，改为脚本强制——缺了报 schema_invalid，照「怎么改」补上再调）
+  const earlyErrors = [];
   if (餐次Arg !== targets.CLOCK_MEAL && !ctx.schema.枚举.餐次.includes(餐次Arg)) {
-    throw mealSchemaError([{ 字段: '餐次', 问题: '只能是：' + ctx.schema.枚举.餐次.join(' / ') }]);
+    earlyErrors.push({ 字段: '餐次', 问题: '只能是：' + ctx.schema.枚举.餐次.join(' / ') });
   }
+  if (!a.has(opts, '自检-触发第二次')) {
+    earlyErrors.push({ 字段: '自检.触发第二次', 问题: '缺少这个字段' });
+  }
+  if (earlyErrors.length) throw mealSchemaError(earlyErrors);
   const 提交方式 = a.one(opts, '提交方式') || '单餐';
   const 分类 = {};
   for (const c of CATEGORIES) 分类[c] = a.has(opts, c) ? a.parseNum(a.one(opts, c), '--' + c) : 0;

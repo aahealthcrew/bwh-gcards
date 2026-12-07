@@ -18,12 +18,15 @@ const test = t.test;
 
 // 一餐的参数（假数）。est 是 [能量, 蛋白, 碳水, 脂肪, 膳食纤维]；extra 接在后面。
 // 来源默认是「文字」；extra 里自己写了 --来源 就用 extra 里的。
+// --自检-触发第二次 每次必传（负责人 2026-12-07 定，07d 模型测试漏传以后改为脚本强制）：这里默认带上没触发的值；
+// 专门测漏传、传别的值的，extra 里自己写（写了就不重复加）。
 function mealArgs(dir, meal, name, est, extra) {
   const [en, pr, ca, fa, fi] = est;
   const rest = extra || [];
   const source = rest.includes('--来源') ? [] : ['--来源', '文字'];
+  const selfCheck = rest.includes('--自检-触发第二次') ? [] : ['--自检-触发第二次', 'false'];
   return ['meal', 'add', '--data-dir', dir, '--餐次', meal, '--识别', name,
-    '--能量', en, '--蛋白', pr, '--碳水', ca, '--脂肪', fa, '--膳食纤维', fi, ...source, ...rest];
+    '--能量', en, '--蛋白', pr, '--碳水', ca, '--脂肪', fa, '--膳食纤维', fi, ...source, ...rest, ...selfCheck];
 }
 
 // 读出查看页的外壳（html）、数据文件（js）和数据文件里的数据（data）。
@@ -39,9 +42,9 @@ test('① 同一批记录换个写入顺序，当天的记录相同', (root) => 
   const dirA = path.join(root, '顺序甲');
   const dirB = path.join(root, '顺序乙');
   const entries = [
-    ['meal', 'add', '--餐次', '早餐', '--识别', '早', '--蛋白类', '1', '--主食', '1', '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明'],
-    ['meal', 'add', '--餐次', '午餐', '--识别', '午', '--蛋白类', '2', '--蔬菜', '1', '--能量', '4', '--蛋白', '3', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '2', '--来源', '文字', '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明'],
-    ['meal', 'add', '--餐次', '晚餐', '--识别', '晚', '--蛋白类', '1', '--水果', '1', '--能量', '3', '--蛋白', '2', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T18:30:00+08:00', '--时间来源', '用户说明'],
+    ['meal', 'add', '--餐次', '早餐', '--识别', '早', '--蛋白类', '1', '--主食', '1', '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false'],
+    ['meal', 'add', '--餐次', '午餐', '--识别', '午', '--蛋白类', '2', '--蔬菜', '1', '--能量', '4', '--蛋白', '3', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '2', '--来源', '文字', '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false'],
+    ['meal', 'add', '--餐次', '晚餐', '--识别', '晚', '--蛋白类', '1', '--水果', '1', '--能量', '3', '--蛋白', '2', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T18:30:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false'],
     ['product', 'add', '--产品', '深蓝', '--发生时间', '2026-12-03T15:00:00+08:00', '--时间来源', '用户说明'],
     ['product', 'add', '--产品', '浅蓝', '--发生时间', '2026-12-03T16:00:00+08:00', '--时间来源', '用户说明']
   ];
@@ -227,7 +230,7 @@ test('⑦ 不符合 schema 的写入被拒绝，不留半条记录和孤立照�
   ok(['init', '--data-dir', dir]);
 
   // 缺必填字段
-  fail(['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试食物', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', img], 'missing_arg');
+  fail(['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试食物', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'], 'missing_arg');
   // 非法枚举
   fail(mealArgs(dir, '夜宵', '测试食物', [2, 1, 1, 1, 1], ['--来源', '照片', '--照片', img]), 'schema_invalid');
   // 负数
@@ -3321,8 +3324,8 @@ test('两条写入命令同时跑（一次发来多张卡时）：重建写到�
 
 // 负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 3 节：饮食记录加一个「自检」字段。
 // 自检是助手识别时自己做的核对（折算能量、和估的比、对不上重新评估一次），脚本只存不算。
-// 这里盯四件事：存得下、读得出；不带这几个参数就没有这个字段，以前的记录照常能读；只存不算（估算、账本、查看页都不受它影响）；写法不对不写。
-test('识别自检：`--自检-…` 存得下、读得出；不带就没有这个字段，以前的记录照常能读；只存不算；写法不对不写', (root) => {
+// 这里盯四件事：存得下、读得出；缺 --自检-触发第二次 不写（负责人 2026-12-07 定每次必传），以前的记录没有这个字段照常能读；只存不算（估算、账本、查看页都不受它影响）；写法不对不写。
+test('识别自检：`--自检-…` 存得下、读得出；缺 `--自检-触发第二次` 不写、报 schema_invalid，以前的记录没有自检照常能读；只存不算；写法不对不写', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: NOW };
   ok(profileBaseArgs(dir), now);
@@ -3331,9 +3334,16 @@ test('识别自检：`--自检-…` 存得下、读得出；不带就没有这�
   const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const file = path.join(dir, 'data', '饮食.jsonl');
 
-  // 不带自检参数：没有这个字段，和以前的记录一样
-  const plain = ok(mealArgs(dir, '早餐', '没带自检的一餐', est(3), ['--发生时间', at(7), '--时间来源', '用户说明']), now);
-  assert.strictEqual(has(plain.记录, '自检'), false);
+  // 缺 --自检-触发第二次：报 schema_invalid、不写入（负责人 2026-12-07 定每次必传；以前「不带就没有这个字段」的写入行为取消，
+  // 旧记录没有这个字段照常能读，见下面「以前的记录」）。「怎么改」说清补哪个参数、怎么补
+  const fileBefore = fs.readFileSync(file, 'utf8');
+  const noFlag = (name) => ['meal', 'add', '--data-dir', dir, '--餐次', '早餐', '--识别', name,
+    '--能量', '3', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字',
+    '--发生时间', at(7), '--时间来源', '用户说明'];
+  const missing = fail(noFlag('没带自检的一餐'), 'schema_invalid', now);
+  assert.deepStrictEqual(missing.详情.参数, ['--自检-触发第二次']);
+  assert.ok(missing.详情.怎么改[0].startsWith('--自检-触发第二次 每次必传'), missing.message);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), fileBefore, '缺自检参数的调用不得写入');
   // 没触发第二次评估
   const kept = ok(mealArgs(dir, '午餐', '对得上的一餐', est(4), ['--发生时间', at(12), '--时间来源', '用户说明', '--自检-触发第二次', 'false']), now);
   assert.deepStrictEqual(kept.记录.自检, { 触发第二次: false });
@@ -3348,15 +3358,15 @@ test('识别自检：`--自检-…` 存得下、读得出；不带就没有这�
   // 读得出：get、list 原样带出来
   assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', rechecked.记录.id], now).记录.自检, selfCheck);
   const rows = ok(['list', '--data-dir', dir, '--类型', '饮食', '--日期', D4], now).记录.sort((x, y) => (x.发生时间 < y.发生时间 ? -1 : 1));
-  assert.deepStrictEqual(rows.map((r) => r.自检), [undefined, { 触发第二次: false }, selfCheck]);
+  assert.deepStrictEqual(rows.map((r) => r.自检), [{ 触发第二次: false }, selfCheck]);
   ok(['validate', '--data-dir', dir], now);
 
-  // 只存不算：账本和查看页只用「估算」，不读自检。三餐的能量是 3 + 4 + 5，自检里的 9 没有被加进去
+  // 只存不算：账本和查看页只用「估算」，不读自检。两餐的能量是 4 + 5，自检里的 9 没有被加进去
   const book = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
-  assert.strictEqual(book.已摄入.合计.能量, 12);
-  assert.strictEqual(book.已摄入.合计.蛋白, 3);
+  assert.strictEqual(book.已摄入.合计.能量, 9);
+  assert.strictEqual(book.已摄入.合计.蛋白, 2);
   const data = viewData(dir).data;
-  assert.strictEqual(data.账本[D4].已摄入.合计.能量, 12);
+  assert.strictEqual(data.账本[D4].已摄入.合计.能量, 9);
   for (const m of [...book.已摄入.各餐, ...data.账本[D4].已摄入.各餐]) assert.strictEqual(has(m, '自检'), false);
   for (const text of [JSON.stringify(book), JSON.stringify(data)]) assert.strictEqual(text.includes('触发第二次'), false, '账本和查看页的数据里不该出现自检');
 
@@ -3365,21 +3375,21 @@ test('识别自检：`--自检-…` 存得下、读得出；不带就没有这�
   assert.deepStrictEqual(fixed.记录.自检, selfCheck);
   assert.strictEqual(fixed.记录.估算.能量, 6);
   fail(['correct', '--data-dir', dir, '--id', fixed.记录.id, '--自检-触发第二次', 'false'], 'unknown_option', now);
-  // 原来没有自检的那一餐：更正以后还是没有
-  const fixedPlain = ok(['correct', '--data-dir', dir, '--id', plain.记录.id, '--能量', '4'], now);
-  assert.strictEqual(has(fixedPlain.记录, '自检'), false);
   ok(['validate', '--data-dir', dir], now);
 
-  // 以前的记录（没有这个字段）：往数据文件里追加一行老写法的，照常能读、能校验、能算
+  // 以前的记录（没有这个字段）：往数据文件里追加一行老写法的（拷现在的第一行、去掉自检），照常能读、能校验、能算；
+  // 它更正以后还是没有自检（correct 不收这几个参数，也不凭空造一个出来）
   const old = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n')[0]);
-  assert.strictEqual(has(old, '自检'), false);
+  delete old.自检;
   old.id = 'MEAL-20261204-060000-0a0a';
   old.识别 = '以前写的一餐';
   fs.appendFileSync(file, JSON.stringify(old) + '\n', 'utf8');
   ok(['validate', '--data-dir', dir], now);
-  assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', old.id], now).记录.估算, { 能量: 3, 蛋白: 1, 碳水: 1, 脂肪: 1, 膳食纤维: 1 });
-  // 这一天的能量：4（更正后）+ 4 + 6（更正后）+ 3
-  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D4], now).已摄入.合计.能量, 17);
+  assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', old.id], now).记录.估算, { 能量: 4, 蛋白: 1, 碳水: 1, 脂肪: 1, 膳食纤维: 1 });
+  const fixedOld = ok(['correct', '--data-dir', dir, '--id', old.id, '--能量', '3'], now);
+  assert.strictEqual(has(fixedOld.记录, '自检'), false);
+  // 这一天的能量：4 + 6（更正后）+ 3（老记录更正后）
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D4], now).已摄入.合计.能量, 13);
 
   // 写法不对：不写（格式由 schema 那一层把关；内容不比对，见上面「各存各的」）
   const before = fs.readFileSync(file, 'utf8');
@@ -3639,7 +3649,7 @@ test('A1 同一批照片换三种发送顺序：条数、归餐、份数、当�
   const cardAM = photo('浅蓝卡原图_上午', exif(10, 30));
   const cardPM = photo('浅蓝卡原图_下午', exif(16, 30));
   // 11 条：4 餐 + 3 份深蓝 + 4 份浅蓝（正好都是单日上限）
-  const mealEntry = ([meal, name, est, img]) => ['meal', 'add', '--餐次', meal, '--识别', name, '--能量', est[0], '--蛋白', est[1], '--碳水', est[2], '--脂肪', est[3], '--膳食纤维', est[4], '--来源', '照片', '--照片', img];
+  const mealEntry = ([meal, name, est, img]) => ['meal', 'add', '--餐次', meal, '--识别', name, '--能量', est[0], '--蛋白', est[1], '--碳水', est[2], '--脂肪', est[3], '--膳食纤维', est[4], '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'];
   const entries = [
     ...meals.map(mealEntry),
     ...[1, 2, 3].map(() => ['product', 'add', '--产品', '深蓝', '--照片', cardNight]),
@@ -4218,6 +4228,44 @@ test('07d 记一餐的报错能照着改：schema 没过时错误码不变，「
   assert.strictEqual(fixed.记录.照片.length, 1);
   assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 1, '只写下改对以后的这一条');
   assert.strictEqual(fs.readdirSync(photoDir).length, 1, '只存下这一张照片');
+});
+
+// 负责人 2026-12-07 对 07d 模型测试的裁定：--自检-触发第二次 每次必传（速查「自检做了就传」，组 2 的单餐2 漏传过一次）。
+// 缺了报 schema_invalid、照「怎么改」补；命令拼错先于问时间（照片读不到时间时也先报这一条）；补上以后照常记。
+test('07d 裁定：--自检-触发第二次 每次必传——缺了先于 time_required 报 schema_invalid、不写入；照「怎么改」补上以后照常记', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  const mealFile = path.join(dir, 'data', '饮食.jsonl');
+  const png = path.join(root, '没有时间.png');
+  fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+  ok(['init', '--data-dir', dir]);
+
+  // 没带自检参数，照片也没有拍摄时间：先报缺参数这一条，不报「需要问时间」
+  const noFlag = ['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试食物',
+    '--能量', '2', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', png];
+  const missing = fail(noFlag, 'schema_invalid', now);
+  assert.deepStrictEqual(missing.详情.参数, ['--自检-触发第二次']);
+  assert.deepStrictEqual(missing.详情.错误, [{ 字段: '自检.触发第二次', 问题: '缺少这个字段' }]);
+  assert.strictEqual(missing.详情.怎么改.length, 1);
+  assert.ok(missing.详情.怎么改[0].startsWith('--自检-触发第二次 每次必传'), missing.message);
+  assert.ok(missing.详情.怎么改[0].includes('没触发第二次评估传 --自检-触发第二次 false'), missing.message);
+  assert.ok(missing.详情.怎么改[0].includes('--自检-第一次能量'), '触发了怎么补，「怎么改」里也要写清');
+  assert.strictEqual(missing.详情.下一步, '按报错改一次重试；第二次仍失败，告诉用户并停，不读代码。');
+  assert.strictEqual(fs.statSync(mealFile).size, 0, '缺自检参数的调用不得写入');
+  // 餐次也不对时两条一起报，一条一句
+  const both = fail(noFlag.map((x) => (x === '午餐' ? '夜宵' : x)), 'schema_invalid', now);
+  assert.deepStrictEqual(both.详情.错误.map((e) => e.字段), ['餐次', '自检.触发第二次']);
+  assert.deepStrictEqual(both.详情.参数, ['--餐次', '--自检-触发第二次']);
+  assert.strictEqual(fs.statSync(mealFile).size, 0);
+
+  // 照「怎么改」补上自检参数：照片仍读不到时间，这才轮到「需要问时间」
+  fail([...noFlag, '--自检-触发第二次', 'false'], 'time_required', now);
+  assert.strictEqual(fs.statSync(mealFile).size, 0);
+  // 时间也补上：记上，自检字段照存
+  const done = ok([...noFlag, '--自检-触发第二次', 'false', '--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明'], now);
+  assert.deepStrictEqual(done.记录.自检, { 触发第二次: false });
+  assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 1, '只写下补对以后的这一条');
+  ok(['validate', '--data-dir', dir], now);
 });
 
 test('07d 记一餐读不到时间：报错里写明需要问时间，带「读到的情况」和「怎么接着记」，不写入；产品服用的那一份报错没变；--发生时间 不写时区也认', (root) => {
