@@ -1,7 +1,8 @@
 'use strict';
 // 测试公用的小工具。测试里用的数都是假数，没有健康含义。
-// 数据一律写在系统临时目录里（目录名以 bwh-test- 开头），测完删掉，不碰真实的数据目录。只用 Node 自带模块。
-// 运行：node tests/run.js（首期）；node tests/第二期/run.js（第二期）。
+// 数据一律写在临时目录里（目录名以 bwh-test- 开头），测完删掉，不碰真实的数据目录。只用 Node 自带模块。
+// 运行：node tests/run.js（首期）；node tests/营养卡/run.js；node tests/第二期/run.js。
+// 设了环境变量 BWH_TEST_TMP，临时目录就建在它下面（07c 的 A9：数据目录放在含中文和空格的路径下，把三套测试各跑一遍）。
 
 const assert = require('assert');
 const fs = require('fs');
@@ -126,15 +127,25 @@ function parseViewData(js) {
   return JSON.parse(m[1]);
 }
 
+// 临时目录建在哪一个目录下面：默认是系统临时目录；设了环境变量 BWH_TEST_TMP 就建在它下面（先把它建出来）。
+// 所有测试都只通过这里拿临时目录，所以换一个上一级目录就能把全部测试挪到别的路径下跑
+function tmpBase() {
+  if (!process.env.BWH_TEST_TMP) return os.tmpdir();
+  const base = path.resolve(process.env.BWH_TEST_TMP);
+  fs.mkdirSync(base, { recursive: true });
+  return base;
+}
+
 // 一组测试。test() 给每个用例一个空的临时目录，用完删掉；done() 打印合计，有失败时退出码 1。
 function suite(title) {
   let passed = 0;
   let failed = 0;
   const failures = [];
+  const base = tmpBase();
   process.stdout.write(title + '\n');
   return {
     test(name, fn) {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwh-test-'));
+      const root = fs.mkdtempSync(path.join(base, 'bwh-test-'));
       try {
         fn(root);
         passed += 1;

@@ -67,3 +67,5 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" <子命令> --�
 ## 不用读的文件
 
 `config/schema.json`、`params.json`、`ul.json`、`settings.json` 是给脚本用的；`templates/查看记录.html` 是查看页的外壳模板，脚本重建查看页时用（用户数据目录里的 `查看记录.html` 是外壳，数据在同目录的 `派生/查看页数据.js`，两个文件要放在一起）；`knowledge/` 还是空的。`core/` 是旧版内核，内核升级前只作参考，和 `project/` 冲突时以 `project/` 为准。
+
+细则「规则出处」里列的文档（开发说明、修订单、负责人给的指令、各份讨论稿）只作出处，不在插件里：不用去找，不用去读；要照做的规则都写在细则里了。

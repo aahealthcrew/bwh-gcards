@@ -12,6 +12,9 @@
   header h1 { font-size: 18px; margin: 0 0 4px; }
   header p { margin: 0; color: var(--soft); font-size: 13px; }
   main { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 16px; align-items: start; }
+  /* 表格宽过屏幕（手机宽度）时在表格自己那一块里左右滑动，不把整页撑宽 */
+  #content { min-width: 0; }
+  .table-wrap { overflow-x: auto; }
   nav { position: sticky; top: 16px; }
   nav input { width: 100%; padding: 6px 8px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
   nav button { display: block; width: 100%; text-align: left; padding: 6px 8px; margin-bottom: 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
@@ -83,6 +86,22 @@
   function approx(v) { return v === null || v === undefined ? show(v) : String(Math.round(Number(v) * 100) / 100); }
   function photoSrc(rel) { return String(rel).split('/').map(encodeURIComponent).join('/'); }
   function clock(iso) { return typeof iso === 'string' && iso.length >= 16 ? iso.slice(11, 16) : ''; }
+  // 页头「数据截止」给人看的写法：2026-12-06T20:04:00+08:00 → 2026-12-06 20:04
+  function stamp(iso) { return typeof iso === 'string' && iso.length >= 16 ? iso.slice(0, 10) + ' ' + iso.slice(11, 16) : ''; }
+  // 表格外面包一层：宽过屏幕时在这一层里左右滑动
+  function tableWrap(table) { var w = el('div', 'table-wrap'); w.appendChild(table); return w; }
+  // 一组照片的小图（饭和产品卡通用）
+  function photoBox(list, alt) {
+    var photos = el('div', 'photos');
+    (list || []).forEach(function (rel) {
+      var img = el('img');
+      img.src = photoSrc(rel);
+      img.alt = alt;
+      img.loading = 'lazy';
+      photos.appendChild(img);
+    });
+    return photos;
+  }
 
   var dates = D.日期列表 || [];
   var current = null;
@@ -125,7 +144,7 @@
       tr.appendChild(el('td', null, show((w.建议 || {}).已服用)));
       table.appendChild(tr);
     });
-    box.appendChild(table);
+    box.appendChild(tableWrap(table));
     box.appendChild(el('p', 'muted', '平均值的分母是用户确认完整的天数；实际服用只统计拍过的产品卡。参数是占位的项显示「暂未覆盖」。'));
   }
   /*BWH_WEEK_JS_END*/
@@ -143,15 +162,7 @@
       tr.appendChild(el('td', null, mealName));
       var food = el('td');
       food.appendChild(el('div', null, m.识别));
-      var photos = el('div', 'photos');
-      (m.照片 || []).forEach(function (rel) {
-        var img = el('img');
-        img.src = photoSrc(rel);
-        img.alt = mealName + '的照片';
-        img.loading = 'lazy';
-        photos.appendChild(img);
-      });
-      food.appendChild(photos);
+      food.appendChild(photoBox(m.照片, mealName + '的照片'));
       tr.appendChild(food);
       ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'].forEach(function (n) {
         tr.appendChild(el('td', null, m.估算标注 === '估算' ? '约 ' + show((m.估算 || {})[n]) : show((m.估算 || {})[n])));
@@ -218,7 +229,7 @@
     var meals = ((ledger.已摄入 || {}).各餐) || [];
 
     box.appendChild(el('h3', null, '各餐（估算）'));
-    if (meals.length) box.appendChild(mealTable(meals)); else box.appendChild(el('p', 'empty', '这一天没有饮食记录'));
+    if (meals.length) box.appendChild(tableWrap(mealTable(meals))); else box.appendChild(el('p', 'empty', '这一天没有饮食记录'));
 
     // 当日账本和「今天的三条」用同一组数：都含已拍卡的产品，都带「约」（负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条）。
     var served = ((ledger.产品 || {}).已服用) || {};
@@ -233,11 +244,11 @@
       tr.appendChild(el('td', null, '约 ' + approx(total[n])));
       sum.appendChild(tr);
     });
-    box.appendChild(sum);
+    box.appendChild(tableWrap(sum));
     box.appendChild(renderBars(ledger));
     // 内部标记（完整确认、产品已建议 / 计划的份数、还没定的参数名）不显示：对用户没有意义（同上指令修第 4 条）。
 
-    // 产品打卡：每一份算在哪一餐（和回复里说的是同一个），落在加餐时段的写明只计入全天
+    // 产品打卡：每一份算在哪一餐（和回复里说的是同一个），落在加餐时段的写明只计入全天。带照片的也显示出来
     var servings = (D.产品服用 || {})[date] || [];
     box.appendChild(el('h3', null, '产品打卡'));
     if (servings.length) {
@@ -248,11 +259,12 @@
         var pc = el('td');
         pc.appendChild(el('div', null, p.产品 + ' ' + show(p.份数) + ' 份'));
         if (p.算在) pc.appendChild(el('div', 'muted', '算在' + p.算在 + (p.只计入全天 ? '，只计入全天' : '')));
+        pc.appendChild(photoBox(p.照片, p.产品 + '卡的照片'));
         tr.appendChild(pc);
         tr.appendChild(el('td', 'muted', p.服用方式 === '对上建议' ? '对上了当天的建议' : '自行服用'));
         st.appendChild(tr);
       });
-      box.appendChild(st);
+      box.appendChild(tableWrap(st));
     } else box.appendChild(el('p', 'empty', '这一天没有产品打卡'));
 
     // 建议表不列状态（已建议 / 计划 / 被替代这些是内部说法）；已经不起作用的建议（取消、被新的建议取代）在行里用一句话说明
@@ -272,7 +284,7 @@
         tr.appendChild(basis);
         sg.appendChild(tr);
       });
-      box.appendChild(sg);
+      box.appendChild(tableWrap(sg));
     } else box.appendChild(el('p', 'empty', '这一天没有建议'));
 
     var corrected = (D.已更正 || {})[date] || [];
@@ -296,13 +308,13 @@
         tr.appendChild(el('td', 'muted', summary));
         ct.appendChild(tr);
       });
-      box.appendChild(ct);
+      box.appendChild(tableWrap(ct));
     }
   }
 
   $('search').addEventListener('input', function () { renderNav($('search').value.trim()); });
   var profile = D.档案 || null;
-  $('meta').textContent = (profile && profile.昵称 ? profile.昵称 + ' · ' : '') + (dates.length ? '共 ' + dates.length + ' 天有记录' : '还没有记录') + (D.计算基准时间 ? ' · 数据截止 ' + D.计算基准时间 : '') + ' · 本页离线可用，数据只存在这台电脑上';
+  $('meta').textContent = (profile && profile.昵称 ? profile.昵称 + ' · ' : '') + (dates.length ? '共 ' + dates.length + ' 天有记录' : '还没有记录') + (D.计算基准时间 ? ' · 数据截止 ' + stamp(D.计算基准时间) : '') + ' · 本页离线可用，数据只存在这台电脑上';
   /*BWH_WEEK_CALL_START*/
   renderWeeks();
   /*BWH_WEEK_CALL_END*/

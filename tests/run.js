@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 'use strict';
 // 测试用假数，没有健康含义。
-// BWH BlueWeight 首期测试，按开发说明 v1.3 第 12.2 节的十条首期验收排列（①～⑩）；
+// BWH BlueWeight 首期测试，按开发说明 v1.4 第 12.2 节的首期验收排列：①～⑩ 是 v1.3 留下的十条编号（v1.4 删了第 10 条「不出现数值目标」，编号空着不补），
+// v1.4 加的四条（计算和课程例子一致、极端例子档位顺序、建议不超单日上限、全天判断只在确认后做）在 tests/营养卡/run.js；
+// 之后各批加的验收在文件后面各自成段（07a 的写入后自动重建，07c 的首期验收 A1～A16）。
 // 十条以外、首期命令依赖的行为放在后面「首期数据层的其他检查」里。
-// 第 ⑤、⑩ 两条验收的是对话，脚本测不了对话，这里只做静态检查，两条都要人工在对话里验收；
-// 第 ⑥ 条里「浏览器里打开看得到」也要人工验收，这里只查生成出来的页面。
+// ⑤ 验收的是对话，脚本测不了对话，这里只做静态检查，要人工在对话里验收；07c 的 A5、A15 和 A16 的对话部分同理（07c 报告里有真实模型对话的原话）；
+// ⑥ 里「浏览器里打开看得到」也要人工验收，这里只查生成出来的页面。
 // 第二期的测试在 tests/第二期/run.js，可以不跑。
-// 运行：node tests/run.js
+// 运行：node tests/run.js。环境变量 BWH_TEST_TMP 指定时，临时目录建在它下面（07c 的 A9：放在含中文和空格的路径下把三套测试各跑一遍）。
 
+const { spawnSync } = require('child_process');
 const h = require('./helpers');
 const { assert, fs, path, vm, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, runBw, NOW, viewFiles } = h;
-const t = suite('BlueWeight 首期测试（开发说明 v1.3 第 12.2 节）');
+const t = suite('BlueWeight 首期测试（开发说明 v1.4 第 12.2 节，含 v1.5 修订单和之后各批的修订）');
 const test = t.test;
 
 // 一餐的参数（假数）。est 是 [能量, 蛋白, 碳水, 脂肪, 膳食纤维]；extra 接在后面。
@@ -29,7 +32,7 @@ function viewData(dir) {
   return viewFiles(dir);
 }
 
-// ---------- 首期验收（开发说明 v1.3 第 12.2 节） ----------
+// ---------- 首期验收（开发说明 v1.3 第 12.2 节的十条编号；v1.4 删了第 10 条） ----------
 
 // ① 同一批照片换不同的发送顺序，记录结果相同
 test('① 同一批记录换个写入顺序，当天的记录相同', (root) => {
@@ -83,7 +86,7 @@ test('② 同一张深蓝卡发 3 次：记 3 份，不去重', (root) => {
   ok(['validate', '--data-dir', dir]);
 });
 
-// ③ 产品卡饮用时间取照片时间；没有拍摄时间按 6.4 处理
+// ③ 产品卡的时间取照片的拍摄时间；没有拍摄时间先问用户（负责人 2026-12-06《照片时间与归餐执行指令》，v1.3 的「没有拍摄时间按 6.4 处理」已作废）
 test('③ 产品卡的饮用时间取照片的拍摄时间；没有拍摄时间时不带时间会被拒绝，问了用户或估一个才写入', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const cardExif = path.join(root, '深蓝卡原图.jpg');
@@ -397,7 +400,8 @@ test('⑨ 中文路径、UTF-8 无 BOM、写 LF 读 CRLF、目录定位与版本
   fail(profileBaseArgs(dir), 'migration_needed');
 });
 
-// ⑩ 营养卡回复里不出现任何数值目标；需要参数的地方回答「暂未覆盖」（对话层；这里只做静态检查）
+// ⑩ 原 v1.3 第 10 条「营养卡回复里不出现任何数值目标」已被 v1.4 删除，不验（编号空着不补）。
+// 下面查的是第 6 步留下的两件事：旧参数表仍是占位；UL 已按对照表填了不随年龄变化的成人值
 test('⑩（静态检查）旧参数表仍是占位；UL 已按对照表填了不随年龄变化的成人值', () => {
   const params = JSON.parse(readSkill('config/params.json')).参数;
   const names = Object.keys(params);
@@ -2427,6 +2431,18 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // 修第 3 条：回复只说状态和缺什么类别，不给具体的饮食指令
   assert.ok(nutrition.includes('只说状态和缺什么类别，不给具体的饮食指令'), 'project/营养卡.md 里缺少「只说状态和缺什么类别，不给具体的饮食指令」');
   assert.strictEqual(nutrition.includes('再加一句结构描述'), false, 'project/营养卡.md 不再要求单餐回复加结构描述以外的话');
+  // 07c：识别步骤、置信度、单品明细不在回复里展开（识别细则 v1.1 第 8 节定的，走查脚本的共同检查项也列了；以前营养卡细则里没有这一句，真实模型对话里逐样列了营养数）
+  for (const s of ['识别步骤、置信度、单品明细不在回复里展开', '不逐样列出每样食物各自的能量、蛋白这些数']) {
+    assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
+  }
+  // 07c：细则的「规则出处」只写文档名，不带 work/ 路径。带了路径，真实模型对话里助手会照着路径去插件外面找这份文档
+  // （找不到，还对用户说「那份资料在技能目录之外」）。入口文件里也写明这些文档只作出处、不用去找、不用去读。
+  assert.strictEqual(nutrition.includes('work/'), false, 'project/营养卡.md 的「规则出处」里不要带 work/ 路径');
+  assert.strictEqual(identity.includes('work/'), false, 'project/身份卡.md 的「规则出处」里不要带 work/ 路径');
+  for (const s of ['《食物照片识别细则 v1.1》第 8 节', '这些文档只作出处，不在插件里，不用去找、不用去读']) {
+    assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
+  }
+  assert.ok(skill.includes('只作出处，不在插件里：不用去找，不用去读'), 'SKILL.md「不用读的文件」里缺少「规则出处的文档只作出处、不用去找、不用去读」那一句');
   // 给建议到上限的拒绝话换成了单独的一句（第 0 节第 4 点）：细则要说明两句不是同一句、照「回复原话」说
   for (const s of ['和拍卡记份数的拒绝话不是同一句', '「回复原话」', '最多还能建议几份']) {
     assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
@@ -2474,6 +2490,9 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   for (const s of ['分两轮问', '有没有体脂秤；', '最近有没有便秘', '补几项生活习惯', '要不要补选填']) {
     assert.strictEqual(identity.includes(s), false, 'project/身份卡.md 不应当再写：「' + s + '」');
   }
+  // 07c：问档时极速减重带「慎重选择」的标注（计算逻辑 v1.0 第 3.2 节、能量分档 v0.6 的 V1 定的，以前漏了）；传给脚本的值不带括号
+  assert.ok(identity.includes('正常减重、加速减重、极速减重（慎重选择），传 `--所选档`'), 'project/身份卡.md 问档时要把极速减重写成「极速减重（慎重选择）」');
+  assert.ok(identity.includes('传的值仍是 `极速减重`'), 'project/身份卡.md 要写明「慎重选择」只是问话里的标注，传的值不带括号');
   // 档案的两个新字段；数据格式版本不变
   const schema = JSON.parse(readSkill('config/schema.json'));
   assert.strictEqual(schema.版本, '1.0', '数据格式版本仍是 1.0');
@@ -2500,12 +2519,51 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // 另外三个系数只写在细则里：2026-12-07 对照过 sources/ 里的 WS/T 578.1—2017 表 A.1（07b 批次报告），这里只钉住那一句
   assert.strictEqual(calcConf.纤维.能量每克, 2);
   assert.ok(nutrition.includes('膳食纤维（' + calcConf.纤维.能量每克 + ' 千卡 / 克）'), 'project/营养卡.md 里自检的纤维系数和 config/calc.json 不一致');
-  // 饮食记录的「自检」字段：选填；触发第二次（布尔）、第一次、第二次（各是能量、蛋白一个对象）。数据格式版本不变
+  // 饮食记录的「自检」字段：选填；触发第二次（布尔）、第一次、第二次（各是能量、蛋白一个对象）；
+  // 第二次评估里才有的两个：「第二次仍没对上」（布尔）、「原因」（一句话）。数据格式版本不变
   assert.strictEqual(schema.记录.饮食.专有字段.自检.类型, '对象');
   assert.strictEqual(schema.记录.饮食.专有字段.自检.必填, undefined, '「自检」是选填的：以前的记录没有这个字段');
-  assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段), ['触发第二次', '第一次', '第二次']);
+  assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段), ['触发第二次', '第一次', '第二次', '第二次仍没对上', '原因']);
   assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段.第一次.字段), ['能量', '蛋白']);
   assert.deepStrictEqual(Object.keys(schema.记录.饮食.专有字段.自检.字段.第二次.字段), ['能量', '蛋白']);
+  assert.strictEqual(schema.记录.饮食.专有字段.自检.字段.第二次仍没对上.类型, '布尔');
+  assert.strictEqual(schema.记录.饮食.专有字段.自检.字段.原因.类型, '字符串');
+
+  // 负责人 2026-12-07 对 07b 报告的答复第 3、4 条：自检里加一条「分项对、整体能量偏了」，和两个新参数。规则原文（上面 1～5 点）一个字没动
+  for (const s of [
+    '先想想有没有看漏的油、酱、糖。重看后如果判断蛋白、碳水、脂肪、纤维都没问题，能量按折算结果写，在 `自检` 里记明原因。不重看就直接改能量，算凑数，不允许。',
+    '`--自检-第二次仍没对上 true`', '`--自检-原因 \'<一句话>\'`',
+    '这两个只在触发了第二次评估时才传，没触发时传了会被拒绝'
+  ]) {
+    assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(nutrition.split('第二次仍对不上：按第二次结果写，置信度降一档。最多两次').length, 2, '「置信度降一档」那一句规则原文不改，只出现一次');
+
+  // scripts/README.md 的分期和 bw help 一致（06c 报告建议第 5 条）：「第二期，首期不调用」只标在期是「第二期」的命令上
+  const readme = readSkill('scripts/README.md');
+  const readmeLines = readme.split(/\r?\n/);
+  for (const c of help.命令) {
+    const row = readmeLines.find((line) => line.startsWith('| `' + c.命令 + '` |'));
+    assert.ok(row, 'scripts/README.md 里缺少命令 ' + c.命令 + ' 的那一行');
+    assert.strictEqual(row.includes('第二期，首期不调用'), c.期 === '第二期', 'scripts/README.md 里 ' + c.命令 + ' 的分期标注和 bw help 不一致：期是「' + c.期 + '」，这一行是：' + row.slice(0, 60));
+    if (c.期 !== '第二期') assert.strictEqual(row.includes('【第二期'), false, 'scripts/README.md 里 ' + c.命令 + ' 不该带【第二期】');
+  }
+  for (const s of ['开发说明 v1.4 第 10、11 节', '`--活动档`', '`--目标方向`', '`--所选档`', '`--自检-第二次仍没对上 true`', '`--自检-原因', '只在 `--自检-触发第二次 true` 时才能传']) {
+    assert.ok(readme.includes(s), 'scripts/README.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(readme.includes('开发说明 v1.3 第 10、11 节'), false, 'scripts/README.md 的抬头还写着 v1.3');
+  // bw help 里 meal add 的说明不写死参数个数（以后加参数就不用再改）
+  assert.ok(help.命令.find((c) => c.命令 === 'meal add').说明.includes('--自检-… 参数记识别自检的结果，只存不算'));
+  // 写入模块和计算模块的分期注释，以 bw.js 的「期」为准：不再把 suggest、ledger、check-ul 标成第二期
+  for (const rel of ['scripts/lib/write.js', 'scripts/lib/compute.js', 'scripts/lib/ledger.js', 'scripts/lib/ul.js']) {
+    const src = readSkill(rel);
+    for (const name of ['suggestAdd', 'suggestStatus', 'ledgerCmd', 'checkUlCmd']) {
+      for (const line of src.split(/\r?\n/)) {
+        if (line.includes(name) && line.includes('第二期，首期不调用')) assert.fail(rel + ' 这一行还把 ' + name + ' 标成第二期：' + line.trim());
+      }
+    }
+    assert.strictEqual(/整个属于第二期/.test(src), false, rel + ' 的分期注释过时了');
+  }
 });
 
 // 负责人 2026-12-06《打卡后自动更新执行指令》第 2 节：写入成功后自动重建，助手不再单独运行 view；重建失败不影响记录，另加一句。
@@ -3311,8 +3369,386 @@ test('识别自检：`--自检-…` 存得下、读得出；不带就没有这�
   assert.strictEqual(fs.readFileSync(file, 'utf8'), before, '被拒绝的调用不得改动数据文件');
 });
 
+// ---------- 07c 首期验收里补成测试的几条（指令《第7步验收指令_07c_2026-12-07》第 0、1 节） ----------
+// 上面各段已经测过的验收项不重复写，07c 报告的总表里记着每一项用的是哪个用例。这一段用的数都是假数。
+const round2 = (v) => Math.round(v * 100) / 100;
+const NUTS5 = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
+// 课程例的档案（女 160 cm、75 kg、有规律运动、减重），目标算得出来，页面上「今天的三条」才有数
+function courseProfileArgs(dir) {
+  return ['profile', 'set', '--data-dir', dir, '--昵称', '课程例', '--性别', '女', '--出生年份', '1990',
+    '--身高', '160', '--当前体重', '75', '--腰围', '80', '--运动习惯', '有规律运动', '--活动档', '有规律运动', '--目标方向', '减重',
+    '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无', '--目标体重', '60', '--期望时间', '示例'];
+}
+
+// 负责人 2026-12-07 对 07b 报告的答复第 3、4 条：「自检」里加两个字段。
+//   第二次仍没对上：标记。第二次评估以后，折算的能量和自己估的仍对不上时写 true。记录里现在没有单品置信度（缺口-06），「置信度降一档」先用它记一笔。
+//   原因：一句话。重看以后判断蛋白、碳水、脂肪、纤维都没问题，能量按折算结果写的，记明原因。
+// 两个都只在触发了第二次评估时才能写（写入和 validate 是同一条检查）。规则原文（project/营养卡.md 自检第 1～5 条）没改，由「入口文件自检」盯着。
+test('识别自检（07c 答复第 3、4 条）：「第二次仍没对上」的标记和「原因」存得下、读得出、更正时原样带着、只存不算；没触发第二次却传了被拒绝，不写入', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00+08:00';
+  const est = [5, 1, 1, 1, 1];
+  const file = path.join(dir, 'data', '饮食.jsonl');
+  ok(profileBaseArgs(dir), now);
+  // 触发了第二次评估时一起传的四项：第一次、第二次评估的能量和蛋白
+  const twice = ['--自检-触发第二次', 'true', '--自检-第一次能量', '9', '--自检-第一次蛋白', '1', '--自检-第二次能量', '5', '--自检-第二次蛋白', '2'];
+  const add = (meal, hour, extra) => ok(mealArgs(dir, meal, '测试餐', est, ['--发生时间', at(hour), '--时间来源', '用户说明', ...extra]), now);
+
+  // 第二次仍没对上：加一个标记。记录里的「估算」还是传来的那五个数
+  const marked = add('早餐', 7, [...twice, '--自检-第二次仍没对上', 'true']);
+  const marks = { 触发第二次: true, 第一次: { 能量: 9, 蛋白: 1 }, 第二次: { 能量: 5, 蛋白: 2 }, 第二次仍没对上: true };
+  assert.deepStrictEqual(marked.记录.自检, marks);
+  assert.deepStrictEqual(marked.记录.估算, { 能量: 5, 蛋白: 1, 碳水: 1, 脂肪: 1, 膳食纤维: 1 });
+  // 重看后分项没问题、能量按折算结果写：记一句原因。原因照传的存，不改写
+  const why = '重看后蛋白、碳水、脂肪、纤维都没问题，酱里的油原先看漏了，能量按折算结果写';
+  const explained = add('午餐', 12, [...twice, '--自检-原因', why]);
+  const withWhy = { 触发第二次: true, 第一次: { 能量: 9, 蛋白: 1 }, 第二次: { 能量: 5, 蛋白: 2 }, 原因: why };
+  assert.deepStrictEqual(explained.记录.自检, withWhy);
+
+  // 读得出；validate 通过（A7：带这两个字段和不带，都能通过）
+  assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', marked.记录.id], now).记录.自检, marks);
+  assert.deepStrictEqual(ok(['get', '--data-dir', dir, '--id', explained.记录.id], now).记录.自检, withWhy);
+  ok(['validate', '--data-dir', dir], now);
+
+  // 只存不算：账本只加了「估算」里的数（5 + 5）；账本、查看页数据、摘要文件里都不出现自检
+  const book = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
+  assert.strictEqual(book.已摄入.合计.能量, 10);
+  assert.strictEqual(book.已摄入.合计.蛋白, 2);
+  const summary = fs.readFileSync(path.join(dir, '派生', '摘要', D4 + '.md'), 'utf8');
+  for (const text of [JSON.stringify(book), JSON.stringify(viewData(dir).data), summary]) {
+    for (const s of ['触发第二次', '第二次仍没对上', '看漏了']) assert.strictEqual(text.includes(s), false, '账本、查看页、摘要里不该出现自检：「' + s + '」');
+  }
+
+  // 更正：自检原样带过去（标记和原因都跟着走）；correct 不收这几个参数
+  const fixedM = ok(['correct', '--data-dir', dir, '--id', marked.记录.id, '--能量', '6'], now).记录;
+  const fixedE = ok(['correct', '--data-dir', dir, '--id', explained.记录.id, '--能量', '6'], now).记录;
+  assert.deepStrictEqual(fixedM.自检, marks);
+  assert.deepStrictEqual(fixedE.自检, withWhy);
+  const raw = fs.readFileSync(file, 'utf8');
+  fail(['correct', '--data-dir', dir, '--id', fixedM.id, '--自检-第二次仍没对上', 'false'], 'unknown_option', now);
+  fail(['correct', '--data-dir', dir, '--id', fixedE.id, '--自检-原因', '改不了'], 'unknown_option', now);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), raw, '被拒绝的调用不得改动数据文件');
+
+  // 没触发第二次却传了：拒绝，不写入。错误里指明是哪个字段
+  const rejected = fail(mealArgs(dir, '加餐', '只传了标记', est, ['--发生时间', at(15), '--时间来源', '用户说明', '--自检-第二次仍没对上', 'true']), 'schema_invalid', now);
+  assert.ok(rejected.详情.错误.some((e) => e.字段 === '自检.第二次仍没对上'), JSON.stringify(rejected.详情));
+  const noTrigger = fail(mealArgs(dir, '加餐', '没触发却写了原因', est, ['--发生时间', at(15), '--时间来源', '用户说明', '--自检-触发第二次', 'false', '--自检-原因', '没触发却写了原因']), 'schema_invalid', now);
+  assert.ok(noTrigger.详情.错误.some((e) => e.字段 === '自检.原因'), JSON.stringify(noTrigger.详情));
+  // 空的原因、不是布尔的标记
+  fail(mealArgs(dir, '加餐', '空的原因', est, ['--发生时间', at(15), '--时间来源', '用户说明', ...twice, '--自检-原因', '']), 'schema_invalid', now);
+  fail(mealArgs(dir, '加餐', '标记不是布尔', est, ['--发生时间', at(15), '--时间来源', '用户说明', ...twice, '--自检-第二次仍没对上', '对不上']), 'invalid_arg', now);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), raw, '被拒绝的调用不得改动数据文件');
+
+  // 手改数据才会出现的矛盾：标了「第二次仍没对上」，却没有触发第二次。validate 要认得
+  const line = JSON.parse(raw.trim().split('\n')[0]);
+  line.id = 'MEAL-20261204-060000-0b0b';
+  line.识别 = '手改的一餐';
+  line.自检 = { 触发第二次: false, 第二次仍没对上: true, 原因: '没触发却写了原因' };
+  fs.appendFileSync(file, JSON.stringify(line) + '\n', 'utf8');
+  const bad = fail(['validate', '--data-dir', dir], 'data_invalid', now);
+  assert.ok(bad.详情.问题.some((p) => p.字段 === '自检.第二次仍没对上'), JSON.stringify(bad.详情));
+  assert.ok(bad.详情.问题.some((p) => p.字段 === '自检.原因'), JSON.stringify(bad.详情));
+});
+
+// A4 补录、更正后，原记录仍在，读取以更正后为准。这里重演 07b 报告里那一次 12-06 午餐的更正：
+// 那一餐原来是 900 / 30 / 80 / 35 / 4，更正成 860 / 38 / 126 / 21 / 2；那一天还拍了 1 份深蓝、2 份浅蓝。
+// 每份产品的数从 config/calc.json 读；带产品的合计是照它加出来的，和 07b 报告里写的那一组相同。
+test('A4 更正以后原记录还在、读取以更正后的为准：重演 07b 那一次午餐更正，账本和「今天的三条」跟着变；之后再补录，已有的行不动', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const D = '2026-12-06';
+  const at = (h) => D + 'T' + String(h).padStart(2, '0') + ':00:00+08:00';
+  const thatDay = { BWH_NOW: D + 'T16:00:00+08:00' };
+  const nextDay = { BWH_NOW: '2026-12-07T08:40:13+08:00' };
+  const content = calcConf.产品含量;
+  ok(courseProfileArgs(dir), thatDay);
+  const file = path.join(dir, 'data', '饮食.jsonl');
+  const lunch = ok(mealArgs(dir, '午餐', '要更正的午餐', [900, 30, 80, 35, 4], ['--发生时间', at(12), '--时间来源', '用户说明']), thatDay).记录;
+  const one = (n) => content.深蓝[n] + 2 * content.浅蓝[n];
+  ok(servedArgs(dir, '深蓝', at(21)), thatDay);
+  ok(servedArgs(dir, '浅蓝', at(10)), thatDay);
+  ok(servedArgs(dir, '浅蓝', at(15)), thatDay);
+
+  // 更正以前：只算食物是 900 / 30 / 80 / 35 / 4；加上产品是 1150.8 / 46.12 / 117.45 / 35.1 / 20
+  const original = [900, 30, 80, 35, 4];
+  const before = ok(['ledger', '--data-dir', dir, '--日期', D], nextDay);
+  assert.deepStrictEqual(NUTS5.map((n) => before.已摄入.合计[n]), original);
+  assert.deepStrictEqual(NUTS5.map((n) => round2(before.含产品摄入.全天[n])), original.map((v, i) => round2(v + one(NUTS5[i]))));
+  assert.deepStrictEqual(NUTS5.map((n) => round2(before.含产品摄入.全天[n])), [1150.8, 46.12, 117.45, 35.1, 20]);
+  assert.deepStrictEqual(before.产品.已服用, { 深蓝: 1, 浅蓝: 2 });
+  const shownBefore = renderViewPage(dir).day;
+  for (const s of ['能量 约 1150.8', '蛋白 约 46.12', '膳食纤维 约 20']) assert.ok(shownBefore.includes(s), '更正以前的三条应当有「' + s + '」');
+
+  // 第二天更正这一餐：旧行一个字不动
+  const rawBefore = fs.readFileSync(file, 'utf8');
+  const fixed = ok(['correct', '--data-dir', dir, '--id', lunch.id, '--能量', '860', '--蛋白', '38', '--碳水', '126', '--脂肪', '21', '--膳食纤维', '2'], nextDay).记录;
+  assert.strictEqual(fixed.更正自, lunch.id);
+  assert.strictEqual(fs.readFileSync(file, 'utf8').startsWith(rawBefore), true, '更正时旧行一个字都不能动');
+
+  // 原记录还在，读取以更正后的为准
+  const old = ok(['get', '--data-dir', dir, '--id', lunch.id], nextDay);
+  assert.strictEqual(old.记录.当前状态, '已更正');
+  assert.strictEqual(old.最新有效编号, fixed.id);
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食', '--日期', D], nextDay).记录.map((r) => r.id), [fixed.id]);
+  const corrected = [860, 38, 126, 21, 2];
+  const after = ok(['ledger', '--data-dir', dir, '--日期', D], nextDay);
+  assert.deepStrictEqual(NUTS5.map((n) => after.已摄入.合计[n]), corrected);
+  assert.deepStrictEqual(NUTS5.map((n) => round2(after.含产品摄入.全天[n])), [1110.8, 54.12, 163.45, 21.1, 18]);
+  assert.deepStrictEqual(after.产品.已服用, { 深蓝: 1, 浅蓝: 2 }, '产品的份数不受这一次更正影响');
+
+  // 派生的当日账本、查看页数据是更正以后的；历史记录里列着原来那一条
+  const { data } = viewData(dir);
+  assert.deepStrictEqual(data.账本[D], JSON.parse(fs.readFileSync(path.join(dir, '派生', '账本', D + '.json'), 'utf8')));
+  assert.deepStrictEqual(data.账本[D].已摄入.各餐.map((m) => m.id), [fixed.id]);
+  assert.strictEqual(data.账本[D].已摄入.各餐[0].估算.能量, 860);
+  assert.deepStrictEqual(data.已更正[D].map((x) => [x.id, x.被更正为]), [[lunch.id, fixed.id]]);
+  // 「今天的三条」跟着变：1110.8 / 54.12 / 18
+  const shownAfter = renderViewPage(dir).day;
+  for (const s of ['能量 约 1110.8', '蛋白 约 54.12', '膳食纤维 约 18', '已更正的历史记录（不参与计算）', '午餐：要更正的午餐']) assert.ok(shownAfter.includes(s), '更正以后的页面应当有「' + s + '」');
+  for (const s of ['1150.8', '46.12']) assert.strictEqual(shownAfter.includes(s), false, '更正以后的页面不应当再有「' + s + '」');
+
+  // 之后再补录一餐：只在后面追加，已有的行不动；账本是更正后的那一餐加补录的这一餐
+  const rawAfter = fs.readFileSync(file, 'utf8');
+  ok(mealArgs(dir, '早餐', '后来补记的早餐', [2, 1, 1, 1, 1], ['--发生时间', at(7), '--时间来源', '用户说明']), nextDay);
+  assert.strictEqual(fs.readFileSync(file, 'utf8').startsWith(rawAfter), true, '补录不能改动已有的行');
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食', '--日期', D], nextDay).记录.map((r) => [r.识别, r.估算.能量]), [['要更正的午餐', 860], ['后来补记的早餐', 2]]);
+  const last = ok(['ledger', '--data-dir', dir, '--日期', D], nextDay);
+  assert.strictEqual(last.已摄入.餐数, 2);
+  assert.strictEqual(last.已摄入.合计.能量, 862);
+  assert.strictEqual(round2(last.含产品摄入.全天.能量), 1112.8);
+  ok(['validate', '--data-dir', dir], nextDay);
+});
+
+// 06c 报告建议第 3、6 条（查看页的小毛病、摘要文件还是第二期的写法），07c 定为实现细节、本批修。这里盯修完的样子：
+// 产品卡的照片显示出来；页头的「数据截止」写到分钟；表格宽过屏幕时在自己那一块里滑动；摘要和页面同一个口径，不列内部标签、不带小数尾巴。
+test('查看页和摘要文件（06c 建议 3、6）：产品卡的照片显示出来，页头「数据截止」写到分钟，每张表都能在自己那一块里滑动；摘要只写给人看的话', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const D = '2026-12-03';
+  const clock = { BWH_NOW: D + 'T21:04:00+08:00' };
+  const at = (h) => D + 'T' + String(h).padStart(2, '0') + ':00:00+08:00';
+  const card = path.join(root, '深蓝卡原图.jpg');
+  const bowl = path.join(root, '午餐原图.jpg');
+  fs.writeFileSync(card, makeJpeg('2026:12:03 15:20:00', 'card-photo'));
+  fs.writeFileSync(bowl, makeJpeg('2026:12:03 12:10:00', 'meal-photo'));
+  ok(courseProfileArgs(dir), clock);
+  // 一餐带小数的估算，加一份浅蓝：合计算出来会带一长串小数尾巴，页面上和摘要里最多留两位小数
+  const meal = ok(mealArgs(dir, '午餐', '带图的午餐', [900.1, 30.2, 100, 20, 5], ['--来源', '照片', '--照片', bowl]), clock).记录;
+  assert.strictEqual(meal.时间来源, '照片时间');
+  const served = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', card], clock).记录;
+  assert.strictEqual(served.时间来源, '照片时间');
+  const lite = ok(servedArgs(dir, '浅蓝', at(16)), clock).记录;
+
+  // 数据文件里带着照片的路径
+  const { data, html } = viewData(dir);
+  assert.deepStrictEqual(data.账本[D].已摄入.各餐[0].照片, meal.照片);
+  assert.deepStrictEqual(data.产品服用[D].map((p) => [p.产品, p.照片]), [['深蓝', served.照片], ['浅蓝', []]]);
+
+  // 页面上：饭的照片、产品卡的照片都是小图（路径按段转义，和 photoSrc 一样）
+  const page = renderViewPage(dir);
+  const src = (rel) => rel.split('/').map(encodeURIComponent).join('/');
+  assert.deepStrictEqual(page.findAll((e) => e.tag === 'img').map((i) => [i.src, i.alt]), [[src(meal.照片[0]), '午餐的照片'], [src(served.照片[0]), '深蓝卡的照片']]);
+  // 每一张表都包在一层 .table-wrap 里（宽过屏幕时在这一层里左右滑动）
+  const tables = page.findAll((e) => e.tag === 'table');
+  const wraps = page.findAll((e) => e.tag === 'div' && e.className === 'table-wrap');
+  assert.ok(tables.length >= 3, '这一页至少有各餐、当日账本、产品打卡三张表');
+  assert.strictEqual(wraps.reduce((n, w) => n + w.children.filter((c) => c.tag === 'table').length, 0), tables.length, '每张表都包在 .table-wrap 里');
+  // 页头：数据截止写到分钟
+  assert.strictEqual(page.meta, '课程例 · 共 1 天有记录 · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上');
+  // 三条和账本是同一组数，最多两位小数
+  const total = data.账本[D].含产品摄入.全天;
+  for (const s of [`能量 约 ${round2(total.能量)}`, `蛋白 约 ${round2(total.蛋白)}`, `膳食纤维 约 ${round2(total.膳食纤维)}`]) assert.ok(page.day.includes(s), '三条里应当有「' + s + '」');
+  assert.strictEqual(/约 -?\d+\.\d{3,}/.test(page.day), false, '页面上不留小数尾巴');
+
+  // 模板源文件：防撑宽的两条样式在；不引外链；数据文件还是用 <script src> 载入
+  const template = readSkill('templates/查看记录.html');
+  for (const s of ['.table-wrap { overflow-x: auto; }', '#content { min-width: 0; }', '<script src="派生/查看页数据.js" charset="utf-8"></script>']) {
+    assert.ok(template.includes(s), 'templates/查看记录.html 里应当有：「' + s + '」');
+  }
+  assert.strictEqual(/https?:\/\//i.test(template), false, '查看页模板不得包含外链');
+  assert.strictEqual(/https?:\/\//i.test(html), false, '数据目录里的查看页不得包含外链');
+
+  // 摘要文件（派生/摘要/日期.md）：和页面同一个口径
+  const summary = fs.readFileSync(path.join(dir, '派生', '摘要', D + '.md'), 'utf8');
+  const c = calcConf.产品含量;
+  // 这一天的合计：这一餐加一份深蓝、一份浅蓝
+  const withProducts = (n) => round2(meal.估算[n] + c.深蓝[n] + c.浅蓝[n]);
+  for (const s of [
+    '# 2026-12-03 摘要', '- 数据截止：2026-12-03 21:04', '- 已记录餐数：1', '## 各餐（估算）',
+    '- 12:10 午餐：带图的午餐', `  - 估算：能量 900.1、蛋白 30.2、碳水 100、脂肪 20、膳食纤维 5（估算）`, `  - 照片：${meal.照片[0]}`,
+    '## 当日账本', '含已拍卡的产品。账本和「今天的三条」是同一组数。',
+    `能量 约 ${withProducts('能量')}、蛋白 约 ${withProducts('蛋白')}、碳水 约 ${withProducts('碳水')}、脂肪 约 ${withProducts('脂肪')}、膳食纤维 约 ${withProducts('膳食纤维')}`,
+    '## 今天的三条',
+    `能量 约 ${withProducts('能量')}；蛋白 约 ${withProducts('蛋白')}；膳食纤维 约 ${withProducts('膳食纤维')}。`,
+    '还没有确认这一天记全了，不做全天判断。',
+    '## 产品打卡', '- 15:20 深蓝 1 份（自行服用）', `  - 照片：${served.照片[0]}`, '- 16:00 浅蓝 1 份（自行服用）', '  - 照片：无',
+    '## 建议', '（这一天没有建议）'
+  ]) {
+    assert.ok(summary.includes(s), '摘要里应当有：「' + s + '」\n' + summary);
+  }
+  for (const s of ['参数还是占位', '暂未覆盖', '已建议：', '计划：', '完整：', '[已取消]', '[已建议]', '不含产品']) {
+    assert.strictEqual(summary.includes(s), false, '摘要里不应当再有：「' + s + '」');
+  }
+  assert.strictEqual(/约 -?\d+\.\d{3,}/.test(summary), false, '摘要里不留小数尾巴');
+
+  // 没有产品打卡的一天：账本写明不含产品；没有档案时三条只多说一句
+  const dir2 = path.join(root, '没有产品');
+  ok(mealArgs(dir2, '早餐', '测试餐', [300, 10, 40, 5, 2], ['--发生时间', at(8), '--时间来源', '用户说明']));
+  const sum2 = fs.readFileSync(path.join(dir2, '派生', '摘要', D + '.md'), 'utf8');
+  assert.ok(sum2.includes('## 当日账本\n不含产品（这一天没有产品打卡）。账本和「今天的三条」是同一组数。\n能量 约 300、蛋白 约 10、碳水 约 40、脂肪 约 5、膳食纤维 约 2\n'));
+  assert.ok(sum2.includes('## 今天的三条\n能量 约 300；蛋白 约 10；膳食纤维 约 2。\n部分目标还没设定，这三条暂时画不出来。\n'), sum2);
+  assert.ok(sum2.includes('## 产品打卡\n（这一天没有产品打卡）'));
+  assert.ok(sum2.includes('- 数据截止：2026-12-04 10:00'), '没有另行指定「现在」时，数据截止是测试固定的那个时刻');
+});
+
+// A1 同一批照片换不同的发送顺序，记录结果相同。① 测的是文字记录；这里带上照片（餐食 4 张、产品卡 7 张），
+// 按时间顺序、倒序、交错三种顺序各写一遍，比记录条数、归餐、份数、当日账本和派生文件。
+// 记录编号里带随机数；同一时刻、同一产品拍了几张时，照片文件名带第几张的序号，先后写的会差一个序号。比较时只把这两样换成固定的写法。
+test('A1 同一批照片换三种发送顺序：条数、归餐、份数、当日账本和派生文件都相同', (root) => {
+  const D = '2026-12-03';
+  const exif = (h, m) => `2026:12:03 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+  const photo = (name, dt) => { const f = path.join(root, name + '.jpg'); fs.writeFileSync(f, makeJpeg(dt, name)); return f; };
+  const meals = [
+    ['早餐', '豆浆鸡蛋', [3, 1, 2, 1, 1], photo('早餐原图', exif(8, 0))],
+    ['午餐', '米饭鸡肉', [5, 3, 4, 2, 2], photo('午餐原图', exif(12, 30))],
+    ['加餐', '一个苹果', [1, 0, 1, 0, 1], photo('加餐原图', exif(15, 40))],
+    ['晚餐', '面条青菜', [4, 2, 2, 1, 2], photo('晚餐原图', exif(19, 0))]
+  ];
+  const cardNight = photo('深蓝卡原图', exif(21, 30));
+  const cardAM = photo('浅蓝卡原图_上午', exif(10, 30));
+  const cardPM = photo('浅蓝卡原图_下午', exif(16, 30));
+  // 11 条：4 餐 + 3 份深蓝 + 4 份浅蓝（正好都是单日上限）
+  const mealEntry = ([meal, name, est, img]) => ['meal', 'add', '--餐次', meal, '--识别', name, '--能量', est[0], '--蛋白', est[1], '--碳水', est[2], '--脂肪', est[3], '--膳食纤维', est[4], '--来源', '照片', '--照片', img];
+  const entries = [
+    ...meals.map(mealEntry),
+    ...[1, 2, 3].map(() => ['product', 'add', '--产品', '深蓝', '--照片', cardNight]),
+    ...[1, 2].map(() => ['product', 'add', '--产品', '浅蓝', '--照片', cardAM]),
+    ...[1, 2].map(() => ['product', 'add', '--产品', '浅蓝', '--照片', cardPM])
+  ];
+  const orders = { 时间顺序: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 倒序: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], 交错: [7, 2, 10, 0, 5, 8, 3, 9, 1, 6, 4] };
+  const norm = (text) => text.replace(/[A-Z]+-\d{8}-\d{6}-[0-9a-f]{4}/g, 'ID').replace(/_\d{2}\.jpg/g, '_NN.jpg');
+  const snaps = {};
+  for (const [label, order] of Object.entries(orders)) {
+    const dir = path.join(root, label);
+    for (const i of order) ok([...entries[i], '--data-dir', dir]);
+    ok(['validate', '--data-dir', dir]);
+    // 条数、份数、时间来源、照片文件都在
+    const rows = ok(['list', '--data-dir', dir, '--日期', D]).记录;
+    assert.strictEqual(rows.length, 11, label);
+    assert.strictEqual(rows.filter((r) => r.类型 === '饮食').length, 4, label);
+    assert.strictEqual(rows.filter((r) => r.产品 === '深蓝').length, 3, label);
+    assert.strictEqual(rows.filter((r) => r.产品 === '浅蓝').length, 4, label);
+    for (const r of rows) {
+      assert.strictEqual(r.时间来源, '照片时间', label);
+      assert.strictEqual(r.照片.length, 1, label);
+      assert.ok(fs.existsSync(path.join(dir, ...r.照片[0].split('/'))), label + '：' + r.照片[0]);
+    }
+    // 归餐：4 餐各归各的，记成「加餐」的那一餐按钟点说成下午加餐；产品按钟点表算在哪一餐
+    const book = ok(['ledger', '--data-dir', dir, '--日期', D]);
+    assert.deepStrictEqual(book.已摄入.各餐.map((m) => m.餐次说法 || m.餐次), ['早餐', '午餐', '下午加餐', '晚餐'], label);
+    assert.deepStrictEqual(book.已摄入.合计, { 能量: 13, 蛋白: 6, 碳水: 9, 脂肪: 4, 膳食纤维: 6 }, label);
+    assert.deepStrictEqual(book.产品.已服用, { 深蓝: 3, 浅蓝: 4 }, label);
+    assert.deepStrictEqual(book.产品合计份数, { 深蓝: 3, 浅蓝: 4 }, label);
+    const view = viewData(dir);
+    assert.deepStrictEqual(view.data.产品服用[D].map((p) => [p.产品, p.算在, p.只计入全天]), [
+      ['浅蓝', '上午加餐', true], ['浅蓝', '上午加餐', true], ['浅蓝', '下午加餐', true], ['浅蓝', '下午加餐', true],
+      ['深蓝', '睡前', false], ['深蓝', '睡前', false], ['深蓝', '睡前', false]
+    ], label);
+    // 快照：记录（逐条换成固定写法后排好序）、当日账本、查看页数据、派生/ 下的全部文件、外壳
+    const derived = readTree(path.join(dir, '派生'));
+    snaps[label] = {
+      rows: rows.map((r) => norm(JSON.stringify(r))).sort(),
+      ledger: norm(JSON.stringify(book)),
+      view: norm(view.js),
+      derived: Object.keys(derived).sort().map((k) => k + '\n' + norm(derived[k])),
+      shell: view.html
+    };
+  }
+  // 快照不是空的：11 条记录；派生/ 里有当日账本、摘要、查看页数据
+  assert.strictEqual(snaps.时间顺序.rows.length, 11);
+  const derivedNames = snaps.时间顺序.derived.map((x) => x.split('\n')[0]);
+  for (const name of ['账本/2026-12-03.json', '摘要/2026-12-03.md', '查看页数据.js', '目标.json']) assert.ok(derivedNames.includes(name), '派生/ 里应当有 ' + name);
+  assert.deepStrictEqual(snaps.倒序, snaps.时间顺序, '倒着发和时间顺序发，结果相同');
+  assert.deepStrictEqual(snaps.交错, snaps.时间顺序, '交错着发和时间顺序发，结果相同');
+});
+
+// A9 中文路径、带空格路径、Windows（CRLF 环境）下读写正常。
+// ⑨ 和上面「Windows 环境」那一条测的是数据文件是 CRLF；这里测两件还没覆盖到的：
+//   1. 插件自己的文件是 CRLF（在会自动转换行符的环境里检出，或被别的软件存过）：把技能目录整份拷到临时目录、文本文件全改成 CRLF，
+//      用拷贝里的 bw.js 把建档、记餐（带照片）、记产品、更正、生成查看页、校验各走一遍，结果和仓库里的脚本一样；
+//   2. 手工造一个 CRLF 行结尾的饮食记录文件：读得出、数得对、校验得过，以后在后面接着写也没问题。
+// 数据目录放在含中文和空格的路径下。三套测试整体挪到中文路径下跑，见 helpers.js 的 BWH_TEST_TMP（命令输出在 07c 报告里）。
+test('A9 插件自己的文件是 CRLF 时照常读写；手工造的 CRLF 饮食记录文件读得出、校验得过、以后接着写也没问题', (root) => {
+  const copy = path.join(root, 'CRLF 插件副本');
+  let converted = 0;
+  const clone = (from, to) => {
+    fs.mkdirSync(to, { recursive: true });
+    for (const name of fs.readdirSync(from)) {
+      const a = path.join(from, name);
+      const b = path.join(to, name);
+      if (fs.statSync(a).isDirectory()) clone(a, b);
+      else if (/\.(js|json|md|html)$/.test(name)) {
+        fs.writeFileSync(b, fs.readFileSync(a, 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
+        converted += 1;
+      } else fs.copyFileSync(a, b);
+    }
+  };
+  clone(SKILL_DIR, copy);
+  assert.ok(converted >= 30, '技能目录里的文本文件都拷了');
+  const target = fs.readFileSync(path.join(copy, 'scripts', 'lib', 'targets.js'), 'utf8');
+  assert.strictEqual(target.includes('\r\n'), true, '拷贝里确实是 CRLF');
+  assert.strictEqual(target.replace(/\r\n/g, '').includes('\n'), false, '拷贝里只有 CRLF 一种行尾');
+  const runCopy = (args, env) => {
+    const r = spawnSync(process.execPath, [path.join(copy, 'scripts', 'bw.js'), ...args], { encoding: 'utf8', env: Object.assign({}, process.env, { BWH_NOW: NOW }, env || {}) });
+    const j = JSON.parse(r.stdout.trim());
+    assert.strictEqual(j.ok, true, '拷贝里的脚本应当成功: ' + r.stdout.slice(0, 300));
+    return j.data;
+  };
+
+  const dir = path.join(root, '中文 目录（CRLF）', 'BWH健康记录');
+  const img = path.join(root, '午餐 原图.jpg');
+  fs.writeFileSync(img, makeJpeg('2026:12:03 12:10:00', 'crlf-plugin'));
+  runCopy(profileBaseArgs(dir));
+  const meal = runCopy(mealArgs(dir, '午餐', 'CRLF 插件记的一餐', [3, 1, 1, 1, 1], ['--来源', '照片', '--照片', img])).记录;
+  assert.strictEqual(meal.照片[0], '照片/2026-12-03/1210_午餐_01.jpg');
+  runCopy(servedArgs(dir, '浅蓝', '2026-12-03T15:30:00+08:00'));
+  runCopy(['correct', '--data-dir', dir, '--id', meal.id, '--能量', '4']);
+  runCopy(['validate', '--data-dir', dir]);
+  // 用拷贝生成的查看页数据文件和 派生/ 下的文件，和用仓库里的脚本生成的逐字一样（拷贝只改了行尾）；
+  // 外壳是用哪一份模板生成的就像哪一份：拷贝生成的是 CRLF，仓库里的脚本再生成一次就换回 LF 的模板
+  runCopy(['view', '--data-dir', dir]);
+  const withCopy = viewData(dir);
+  const derivedCopy = readTree(path.join(dir, '派生'));
+  assert.strictEqual(withCopy.html.includes('\r\n'), true, '拷贝的模板是 CRLF，生成的外壳也是 CRLF');
+  assert.strictEqual(withCopy.js.includes('\r'), false, '数据文件永远只用 LF');
+  ok(['view', '--data-dir', dir]);
+  const withRepo = viewData(dir);
+  assert.deepStrictEqual(withRepo.js, withCopy.js);
+  assert.deepStrictEqual(readTree(path.join(dir, '派生')), derivedCopy);
+  assert.strictEqual(withRepo.html, withCopy.html.replace(/\r\n/g, '\n'));
+
+  // 手工造 CRLF 行结尾的饮食记录文件：把换行全改成 CRLF（文件末尾也以 CRLF 结束）
+  const file = path.join(dir, 'data', '饮食.jsonl');
+  const lf = fs.readFileSync(file, 'utf8');
+  const crlf = lf.replace(/\n/g, '\r\n');
+  assert.strictEqual(lf.replace(/\n/g, '').includes('\r'), false, '脚本自己写出来的是 LF');
+  fs.writeFileSync(file, crlf, 'utf8');
+  // 两行都是 CRLF：连已更正的那一行一起读，是两条；平时列出的只有更正后的那一条
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食', '--含已更正']).记录.map((r) => [r.识别, r.估算.能量, r.当前状态]), [['CRLF 插件记的一餐', 3, '已更正'], ['CRLF 插件记的一餐', 4, '有效']]);
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食']).记录.map((r) => r.估算.能量), [4]);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).已摄入.合计.能量, 4);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已服用.浅蓝, 1);
+  ok(['validate', '--data-dir', dir]);
+  // 接着写：新的一行是 LF，文件里两种行尾混用；原来 CRLF 的两行照样读得出，新的一行没有粘在上一行后面
+  ok(mealArgs(dir, '晚餐', 'CRLF 以后记的晚餐', [2, 1, 1, 1, 1], ['--发生时间', '2026-12-03T18:00:00+08:00', '--时间来源', '用户说明']));
+  assert.strictEqual(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).length, 3);
+  assert.deepStrictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食']).记录.map((r) => [r.识别, r.估算.能量]), [['CRLF 插件记的一餐', 4], ['CRLF 以后记的晚餐', 2]]);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).已摄入.合计.能量, 6);
+  ok(['validate', '--data-dir', dir]);
+});
+
 function pageRenderedText(dir) {
   return renderViewPage(dir).day;
 }
 
 t.done();
+

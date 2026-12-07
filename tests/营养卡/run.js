@@ -96,6 +96,236 @@ test('女 150 cm、45 kg、系数 25：平衡热量是 1125，不是低于下限
   assert.ok(r.提示 && r.提示.includes('建议先增加活动'));
 });
 
+// ---------- A10、A11（07c《第 7 步验收指令》第 1 节：v1.4 新加的两条验收） ----------
+
+const val = (entry) => (entry && Object.prototype.hasOwnProperty.call(entry, '值') ? entry.值 : entry);
+const EPS = 1e-6;
+const LOSS_BANDS = ['极速减重', '加速减重', '正常减重'];
+
+// A10：计算结果和课程例子逐项一致（T1，《营养卡计算逻辑 v1.0》第 7 节第 3 条）。
+// 例子是课上的那一位：女、身高 1 米 6、75 公斤；系数 30（《营养卡能量分档 v0.6》第 3 节验算表「课程例」一行）。
+// 断言里等号右边的数都是课上原样写的，哪一行写在断言上面。出处：sources/SRC-GLP/course/07. 如何保护我们珍贵的肌肉？ 修改后.md（07 讲）、
+// 09. 减重营养清单、补剂与胃肠道对策 修改后.md（09 讲）。
+// 课上另有两个数卡片没有照用，按负责人的裁定走了，这里只对配置、不写课上的数：热量下限（09 讲第 24 行，裁定 V1）、
+// 膳食纤维（09 讲第 30 行，裁定 X6）。
+test('A10 课程例子逐项对得上：女 160 cm、75 kg、系数 30（T1）', (root) => {
+  const r = targets.computeTargets(person('女', 160, 75, '有规律运动'), calc);
+  // 07 讲第 32 行：理想体重大约是 55 公斤（身高厘米数减 105）；实际体重 75 公斤，超重 20 公斤
+  assert.strictEqual(r.理想体重, 55);
+  assert.strictEqual(75 - r.理想体重, 20);
+  // 07 讲第 30 行：调整体重等于理想体重加上超重部分的四分之一。第 32 行：四分之一就是 5 公斤，调整体重就是 60 公斤
+  assert.strictEqual((75 - r.理想体重) / 4, 5);
+  assert.strictEqual(r.调整体重, 60);
+  // 07 讲第 28 行：肥胖人群按调整体重计算
+  assert.strictEqual(r.人群, '肥胖');
+  assert.strictEqual(r.计算体重, 60);
+  assert.strictEqual(r.系数, 30);
+  // 07 讲第 32 行：按每公斤 1.5 到 2.0 克算，每天的蛋白质目标大约是 90 到 120 克
+  assert.deepStrictEqual([r.蛋白.下限, r.蛋白.上限], [90, 120]);
+  // 07 讲第 34 行：四个摄入点，三餐再加睡前；每个点每公斤调整体重 0.4 到 0.5 克，一个点就是 24 到 30 克
+  assert.deepStrictEqual(Object.keys(r.节点), ['早餐', '午餐', '晚餐', '睡前']);
+  for (const name of ['早餐', '午餐', '晚餐', '睡前']) {
+    assert.deepStrictEqual([r.节点[name].蛋白.下沿, r.节点[name].蛋白.上沿], [24, 30], name);
+  }
+  // 09 讲第 28 行：一天碳水低于 130 克，通常就算低碳水饮食了
+  assert.strictEqual(r.碳水下限, 130);
+  // 课上的另外两个数按裁定走：热量下线是配置里的不健康线（V1），纤维是配置里没有便秘的那一档（X6）
+  assert.strictEqual(r.不健康线, calc.不健康线.女);
+  assert.strictEqual(r.纤维下限, calc.纤维.无便秘下限);
+
+  // 走脚本：建这份档案以后，账本里的能量槽是同一组数
+  const dir = path.join(root, '课程例');
+  ok([
+    'profile', 'set', '--data-dir', dir, '--昵称', '课程例', '--性别', '女', '--出生年份', '1990',
+    '--身高', '160', '--当前体重', '75', '--腰围', '80',
+    '--运动习惯', '有规律运动', '--活动档', '有规律运动', '--目标方向', '减重',
+    '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '60', '--期望时间', '示例'
+  ]);
+  const D = '2026-12-03';
+  const slot = ok(['ledger', '--data-dir', dir, '--日期', D]).能量槽;
+  for (const key of ['人群', '理想体重', '调整体重', '计算体重', '蛋白', '碳水下限', '纤维下限']) assert.deepStrictEqual(slot[key], r[key], key);
+  for (const name of ['早餐', '午餐', '晚餐', '睡前']) assert.deepStrictEqual(slot.节点[name].蛋白, r.节点[name].蛋白, name);
+  // 「低于 130 克算低碳水」用到全天判断上：129 克提示接近低碳水，130 克不算。全天判断要用户确认记全了以后才做（A13）。
+  const meal = ok([
+    'meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试餐',
+    '--能量', '600', '--蛋白', '30', '--碳水', '129', '--脂肪', '20', '--膳食纤维', '5',
+    '--来源', '文字', '--发生时间', D + 'T12:00:00+08:00', '--时间来源', '用户说明'
+  ]).记录;
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D]).全天判断.已做全天判断, false);
+  ok(['day', 'complete', '--data-dir', dir, '--日期', D, '--完整', 'true']);
+  const verdict = ok(['ledger', '--data-dir', dir, '--日期', D]).全天判断;
+  assert.strictEqual(verdict.已做全天判断, true);
+  assert.strictEqual(verdict.碳水, '提示接近低碳水');
+  ok(['correct', '--data-dir', dir, '--id', meal.id, '--碳水', '130']);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D]).全天判断.碳水, '在槽里');
+});
+
+// A11：档位顺序在极端例子里都正确。极端例子是《营养卡能量分档 v0.6》第 3 节「极端值验算」表里的五个人（都是肥胖人群），
+// 加上 06 批测试里锁过的「没有减重空间」那一位（女 150 cm、45 kg）。验算表下面写着「各档顺序在所有例子里都正确」，这里把它锁成测试。
+// 「顺序正确」按 orderProblems 验，每一条都是《营养卡计算逻辑 v1.0》第 3 节已经写明的规则，这里不另立规矩。
+function orderProblems(r) {
+  const bands = r.档位;
+  const problems = [];
+  const maintain = val(calc.维持带);
+  const top = r.平衡热量 - maintain;
+  // 体重维持是平衡热量上下各一个维持带；体重增加是一个点，在体重维持上面
+  if (Math.abs(bands.体重维持.下沿 - top) > EPS || Math.abs(bands.体重维持.上沿 - (r.平衡热量 + maintain)) > EPS) problems.push('体重维持不是平衡热量上下各一个维持带');
+  if (!(bands.体重增加.下沿 === bands.体重增加.上沿 && bands.体重增加.下沿 > bands.体重维持.上沿)) problems.push('体重增加不在体重维持上面');
+  // 减重档从极速、加速、正常到体重维持，从低到高排好，相邻两档首尾相接（不重叠、不留空档）
+  const present = LOSS_BANDS.filter((name) => bands[name]);
+  for (let i = 0; i < present.length - 1; i++) {
+    const low = bands[present[i]];
+    const high = bands[present[i + 1]];
+    if (low.上沿 > high.下沿 + EPS) problems.push(present[i] + '压过' + present[i + 1]);
+    else if (Math.abs(low.上沿 - high.下沿) > EPS) problems.push(present[i] + '和' + present[i + 1] + '之间有空档');
+  }
+  if (present.length) {
+    const last = bands[present[present.length - 1]].上沿;
+    const name = present[present.length - 1];
+    if (last > top + EPS) problems.push(name + '压过体重维持');
+    else if (Math.abs(last - top) > EPS) problems.push(name + '和体重维持之间有空档');
+  }
+  for (const name of present) {
+    const b = bands[name];
+    // 底线：不健康线、最大缺口、宏量底线（计算逻辑第 3.3 节的保护规则）
+    if (b.下沿 < r.不健康线 - EPS) problems.push(name + '的下沿低于不健康线');
+    if (b.下沿 < r.平衡热量 - val(calc.最大缺口) - EPS) problems.push(name + '的下沿低于最大缺口');
+    if (b.下沿 < r.宏量底线 - EPS) problems.push(name + '的下沿低于宏量底线');
+    if (b.宽度 <= 0) problems.push(name + '的宽度不是正数');
+    // 窄于最小档宽的并进上一档；最上面那一档没处并，留着的要在「合并」里说明
+    if (b.宽度 < val(calc.最小档宽) - EPS && !r.合并.some((s) => s.startsWith(name + '窄于最小档宽'))) problems.push(name + '窄于最小档宽，没并进去也没说明');
+  }
+  // 有减重档时默认选的档要选得到；一个减重档都没有时，一定给了「减重空间很小」的提示
+  if (present.length && !r.所选) problems.push('有减重档却选不出');
+  if (present.length && r.没有减重空间) problems.push('有减重档却说没有减重空间');
+  if (!present.length && !(r.没有减重空间 && r.提示)) problems.push('没有减重档却不提示');
+  return problems;
+}
+
+// 这个人的档位什么样，用在断言的失败信息里
+function bandText(r) {
+  const text = ['极速减重', '加速减重', '正常减重', '体重维持'].filter((name) => r.档位[name]);
+  return text.map((name) => `${name} ${r.档位[name].下沿}~${r.档位[name].上沿}`).join('；') + `；合并：${r.合并.join('、') || '无'}；选到 ${r.所选档实际}`;
+}
+
+test('A11 档位顺序：分档 v0.6、宏量设定 v0.2 里的极端例子，从极速减重到体重维持排好、首尾相接、不越过底线', () => {
+  const examples = [
+    ['女', 150, 63, '没有规律运动'],   // 分档 v0.6 第 3 节验算表：BMI 28.0、系数 25
+    ['女', 160, 75, '有规律运动'],    // 课程例：系数 30
+    ['女', 175, 150, '有规律运动'],
+    ['男', 175, 90, '没有规律运动'],
+    ['男', 190, 180, '有规律运动'],
+    ['女', 150, 45, '没有规律运动']    // 没有减重空间的那一位（06 批测试里锁过的）
+  ];
+  for (const [sex, height, weight, activity] of examples) {
+    const r = targets.computeTargets(person(sex, height, weight, activity), calc);
+    const who = `${sex} ${height} cm、${weight} kg、${activity}`;
+    assert.deepStrictEqual(orderProblems(r), [], who);
+    // 各餐节点的能量是所选档乘三餐比；睡前不单列能量
+    if (r.所选) {
+      for (const meal of ['早餐', '午餐', '晚餐']) {
+        const ratio = calc.三餐比[meal];
+        assert.deepStrictEqual(r.节点[meal].能量, { 下沿: r.所选.下沿 * ratio, 上沿: r.所选.上沿 * ratio }, who + ' ' + meal);
+      }
+      assert.strictEqual(r.节点.睡前.能量, null, who);
+    }
+  }
+});
+
+// 三处已知的边界（07c 批次报告「待确认」）。改它们要动档位的公式，是健康数值，07c 没有改，等负责人定。
+// 值是 true 的那一处：全网格扫描里命中它的人允许乱序，别的人一律不许。负责人定了、改好 targets.js 以后，把对应的一项改成 false，
+// 那一处就变成「不许乱序」；下面按这一处写的例子也随之不再验。
+const KNOWN_GAPS = {
+  超重正常减重倒挂: true,
+  肥胖加速减重倒挂: true,
+  下沿低于不健康线: true
+};
+
+// 这个人命中的是哪几处已知原因。三处都是分支公式在边界上的空隙（计算逻辑 v1.0 第 3.2 节的超重、肥胖两段）：
+//   超重正常减重倒挂：超重那一段，正常减重的下沿是「调整体重 × 系数」（不高于平衡热量）。个头高、体重刚过线的人，这个数不低于
+//     「平衡热量 − 维持带」，正常减重没有宽度，被底线检查取消；加速减重的上沿压过体重维持；默认选的正常减重选不到，也不提示。
+//   肥胖加速减重倒挂：肥胖那一段，加速减重的下沿是「平衡热量 − 最大缺口」和「限能量上端」里较高的那个。个头矮的人它高于上沿
+//     （平衡热量 × 肥胖摄入比例），加速减重被取消；极速减重的上沿压过正常减重的下沿。
+//   下沿低于不健康线：超重、肥胖两段算下沿时没有拿不健康线当底线，另外两道底线（最大缺口、宏量底线）也没把它托上来。
+// 没有减重空间的人（平衡热量 − 维持带不高于不健康线）减重档全不给、给提示，是对的，不算命中。
+function knownGaps(r, sex) {
+  const hits = [];
+  const maintain = val(calc.维持带);
+  if (r.人群 === '正常或偏低' || r.平衡热量 - maintain <= r.不健康线) return hits;
+  const overweightLow = Math.min(r.调整体重 * r.系数, r.平衡热量);
+  if (r.人群 === '超重' && overweightLow >= r.平衡热量 - maintain - EPS) hits.push('超重正常减重倒挂');
+  const fastLow = Math.max(r.平衡热量 - val(calc.最大缺口), calc.限能量上端[sex]);
+  const eighty = r.平衡热量 * val(calc.肥胖摄入比例);
+  if (r.人群 === '肥胖' && fastLow > eighty + EPS) hits.push('肥胖加速减重倒挂');
+  const low = Math.max(r.人群 === '肥胖' ? eighty : overweightLow, r.平衡热量 - val(calc.最大缺口), r.宏量底线);
+  if (low < r.不健康线 - EPS) hits.push('下沿低于不健康线');
+  return hits;
+}
+
+test('A11 档位顺序：全网格扫描（身高 140 到 200 cm、BMI 18 到 52、男女、两档活动量），乱序只出在上面三处已知的边界上', () => {
+  const keys = Object.keys(KNOWN_GAPS);
+  let people = 0;
+  let excused = 0;
+  const seen = {};
+  for (const sex of ['女', '男']) {
+    for (const activity of ['没有规律运动', '有规律运动']) {
+      for (let height = 140; height <= 200; height++) {
+        for (let bmi = 18; bmi <= 52; bmi += 0.25) {
+          const weight = Math.round(bmi * Math.pow(height / 100, 2) * 100) / 100;
+          const r = targets.computeTargets({ 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 目标方向: '减重' }, calc);
+          people += 1;
+          const who = `${sex} ${height} cm、${weight} kg、${activity}：${bandText(r)}`;
+          const problems = orderProblems(r);
+          const hits = knownGaps(r, sex);
+          for (const k of hits) seen[k] = true;
+          if (problems.length) {
+            // 乱了一定要说得出是哪一处已知原因
+            assert.ok(hits.length, '这个人的档位乱了，但不属于已知的三处：' + who + '；' + problems.join('、'));
+            // 这一处已经处理过（开关是 false）的，不许再乱
+            assert.ok(hits.some((k) => KNOWN_GAPS[k]), '这一处已经处理过，档位还乱：' + who + '；' + problems.join('、'));
+            excused += 1;
+          }
+          // 命中了已知的一处，档位却齐了：这一处可能已经修好，把开关改成 false
+          if (hits.length) assert.ok(problems.length, '命中了已知的一处，档位却是齐的：' + who);
+        }
+      }
+    }
+  }
+  assert.strictEqual(people, 2 * 2 * 61 * 137);
+  // 三处都真的扫到了；被放行的只是一小部分人（现在不到一成），放行的范围不许悄悄变大
+  assert.deepStrictEqual(Object.keys(seen).sort(), [...keys].sort());
+  assert.ok(excused > 0);
+  assert.ok(excused * 10 < people, `被放行的有 ${excused} 人，超过全网格的一成`);
+
+  // 三处各拿一个人，看用户实际会碰到的样子（扫描里挑出来的三个人，只比大小，不写数）
+  if (KNOWN_GAPS.超重正常减重倒挂) {
+    const tall = targets.computeTargets(person('女', 175, 75, '没有规律运动'), calc);
+    assert.strictEqual(tall.人群, '超重');
+    assert.strictEqual(tall.档位.正常减重, undefined);
+    // 默认选的正常减重不存在：选不到档，也没有提示，全天判断只能说「暂未覆盖」
+    assert.strictEqual(tall.所选, null);
+    assert.strictEqual(tall.提示, null);
+    const none = targets.accumulateIntake([], [], calc, {});
+    assert.strictEqual(targets.dayVerdict(tall, none, true, calc, {}).说明, '暂未覆盖');
+    // 自己选「加速减重」选得到，但它的上沿压过体重维持
+    const picked = targets.computeTargets(person('女', 175, 75, '没有规律运动', { 所选档: '加速减重' }), calc);
+    assert.strictEqual(picked.所选档实际, '加速减重');
+    assert.ok(picked.所选.上沿 > picked.档位.体重维持.下沿);
+  }
+  if (KNOWN_GAPS.肥胖加速减重倒挂) {
+    const short = targets.computeTargets(person('男', 160, 72, '没有规律运动'), calc);
+    assert.strictEqual(short.人群, '肥胖');
+    assert.strictEqual(short.档位.加速减重, undefined);
+    assert.ok(short.档位.极速减重.上沿 > short.档位.正常减重.下沿);
+  }
+  if (KNOWN_GAPS.下沿低于不健康线) {
+    const low = targets.computeTargets(person('男', 150, 56, '没有规律运动'), calc);
+    assert.strictEqual(low.人群, '超重');
+    assert.ok(low.档位.正常减重.下沿 < low.不健康线);
+  }
+});
+
 test('缺活动档或性别不是男/女：暂未覆盖，不从运动习惯猜', () => {
   const noActivity = targets.computeTargets({ 性别: '女', 身高: 160, 当前体重: 75, 运动习惯: '每周跑三次', 目标方向: '减重' }, calc);
   assert.strictEqual(noActivity.可用, false);

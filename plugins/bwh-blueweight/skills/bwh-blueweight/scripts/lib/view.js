@@ -4,8 +4,8 @@
 // 页面分两个文件（负责人 2026-12-06《打卡后自动更新执行指令》第 3 节）：
 //   查看记录.html       外壳，基本不变，用 <script src> 载入数据文件；
 //   派生/查看页数据.js  数据文件，每次重建都换新的。不用 fetch 读 JSON（file:// 下浏览器一般不允许）。
-// 分期（开发说明 v1.3 第 1 节）：首期只用查看页「按日期浏览照片、记录、产品打卡」这一部分；
-// 目标.json、账本/、周报/、摘要/ 和页面里的「周对比」是第二期的内容，代码留着，不删。
+// 分期：首期的查看页是「按日期浏览照片、记录、产品打卡」和「当日账本」「今天的三条」。负责人 2026-12-06《打卡后自动更新执行指令》
+// 以后每次写入都重建 派生/（目标.json、账本/、摘要/、周报/）和查看页；周报和页面里的「周对比」是第二期的内容，代码留着，不删。
 // 查看页默认不嵌入周对比。环境变量 BWH_SHOW_WEEK=1 才写进数据并保留外壳里那一块。派生/周报仍照旧生成。
 
 const path = require('path');
@@ -97,6 +97,7 @@ function pageData(all, params, asOf, problems) {
     page.建议[d] = q.suggestionsOn(all, d).map(pickSuggestion);
     page.产品服用[d] = q.productsOn(all, d).map((p) => ({
       id: p.id, 发生时间: p.发生时间, 产品: p.产品, 份数: p.份数 === undefined ? null : p.份数, 服用方式: p.服用方式 === undefined ? null : p.服用方式,
+      照片: p.照片 === undefined ? [] : p.照片,
       算在: calc ? targets.clockSlot(p.发生时间, calc) : null,
       只计入全天: calc ? targets.snackOnly(targets.clockSlot(p.发生时间, calc)) : null
     }));
@@ -109,13 +110,24 @@ function pageData(all, params, asOf, problems) {
   return page;
 }
 
-// 某一天的摘要（派生/摘要/日期.md）
+// 「2026-12-06T20:04:00+08:00」→「2026-12-06 20:04」：照记录里写的钟点，给人看的写法（和页面上「时间」一列只取钟点是同一个办法）
+function dayStamp(iso) {
+  return typeof iso === 'string' && iso.length >= 16 ? iso.slice(0, 10) + ' ' + iso.slice(11, 16) : '—';
+}
+
+// 合计数最多留两位小数，和查看页的 approx 是同一个办法：几餐和产品的数加起来会带出一长串小数尾巴
+function approx(v) {
+  return v === null || v === undefined ? show(v) : String(Math.round(Number(v) * 100) / 100);
+}
+
+// 某一天的摘要（派生/摘要/日期.md）。口径和查看页一样（负责人 2026-12-06《第 6 步收尾修复指令》修 4 条）：
+// 只写给人看的话：不列内部标签（产品·已建议 / 产品·计划、完整：未确认、记录编号、建议的当前状态）和还没定的参数名；
+// 「当日账本」和「今天的三条」是同一组数，都含已拍卡的产品、都带「约」，写明含不含产品。
 function summaryMarkdown(day, suggestions, servings) {
   const lines = [];
   lines.push(`# ${day.日期} 摘要`);
   lines.push('');
-  lines.push(`- 数据截止：${day.计算基准时间}`);
-  lines.push(`- 完整：${day.完整 === true ? '用户已确认记全' : day.完整 === false ? '用户确认不完整' : '用户还没有确认'}`);
+  lines.push(`- 数据截止：${dayStamp(day.计算基准时间)}`);
   lines.push(`- 已记录餐数：${day.已摄入.餐数}`);
   lines.push('');
   lines.push('## 各餐（估算）');
@@ -126,30 +138,38 @@ function summaryMarkdown(day, suggestions, servings) {
     lines.push(`  - 照片：${(m.照片 || []).length ? m.照片.join('、') : '无'}`);
   }
   lines.push('');
-  lines.push('## 已摄入合计（估算，不含产品）');
-  lines.push(ledger.NUTRIENTS.map((n) => `${n} ${show(day.已摄入.合计[n])}`).join('、'));
-  if (day.能量槽 && day.能量槽.可用 && day.含产品摄入) {
+  // 当日账本和「今天的三条」：同一组数（含已拍卡的产品），和页面一样。目标定不下来时三条只多说一句，不列参数名
+  const slot = day.能量槽 || {};
+  const served = (day.产品 || {}).已服用 || {};
+  const withProducts = (Number(served.深蓝) || 0) + (Number(served.浅蓝) || 0) > 0;
+  lines.push('## 当日账本');
+  if (day.含产品摄入) {
     const got = day.含产品摄入.全天 || {};
+    lines.push(withProducts ? '含已拍卡的产品。账本和「今天的三条」是同一组数。' : '不含产品（这一天没有产品打卡）。账本和「今天的三条」是同一组数。');
+    lines.push(ledger.NUTRIENTS.map((n) => `${n} 约 ${approx(got[n])}`).join('、'));
     lines.push('');
-    lines.push('## 含已拍卡产品（约）');
-    lines.push(`能量 ${show(got.能量)}、蛋白 ${show(got.蛋白)}、膳食纤维 ${show(got.膳食纤维)}`);
-    if (day.全天判断 && day.全天判断.已做全天判断) lines.push(`全天：能量${day.全天判断.能量}，蛋白${day.全天判断.蛋白}，纤维${day.全天判断.纤维}`);
-    else lines.push('还没确认今天记全了，不做全天产品推荐。');
+    lines.push('## 今天的三条');
+    lines.push(`能量 约 ${approx(got.能量)}；蛋白 约 ${approx(got.蛋白)}；膳食纤维 约 ${approx(got.膳食纤维)}。`);
+    if (!slot.可用) lines.push('部分目标还没设定，这三条暂时画不出来。');
+    else if (day.全天判断 && day.全天判断.已做全天判断) lines.push(`全天：能量${day.全天判断.能量}，蛋白${day.全天判断.蛋白}，纤维${day.全天判断.纤维}。`);
+    else lines.push('还没有确认这一天记全了，不做全天判断。');
   }
   lines.push('');
-  lines.push('## 产品');
-  lines.push(`已服用：深蓝 ${day.产品.已服用.深蓝}、浅蓝 ${day.产品.已服用.浅蓝}；已建议：深蓝 ${day.产品.已建议.深蓝}、浅蓝 ${day.产品.已建议.浅蓝}；计划：深蓝 ${day.产品.计划.深蓝}、浅蓝 ${day.产品.计划.浅蓝}`);
-  for (const p of servings) lines.push(`- ${p.发生时间.slice(11, 16)} ${p.产品} ${p.份数} 份（${p.服用方式 === '对上建议' ? '对上了当天的建议' : '自行服用'}）`);
+  lines.push('## 产品打卡');
+  if (!servings.length) lines.push('（这一天没有产品打卡）');
+  for (const p of servings) {
+    lines.push(`- ${p.发生时间.slice(11, 16)} ${p.产品} ${p.份数} 份（${p.服用方式 === '对上建议' ? '对上了当天的建议' : '自行服用'}）`);
+    lines.push(`  - 照片：${(p.照片 || []).length ? p.照片.join('、') : '无'}`);
+  }
   lines.push('');
   lines.push('## 建议');
   if (!suggestions.length) lines.push('（这一天没有建议）');
   for (const s of suggestions) {
     const products = (s.产品建议 || []).map((x) => `${x.产品} ${x.份数} 份`).join('、') || '无';
-    lines.push(`- [${s.当前状态}] ${s.范围}：产品 ${products}${s.食物建议 ? `；食物建议：${s.食物建议}` : ''}。依据：${s.依据}`);
+    // 不列当前状态；已经不起作用的建议用一句话说明（和页面一样）
+    const gone = s.当前状态 === '已取消' ? '这条建议已经取消。' : s.当前状态 === '被替代' ? '这条建议已经被新的建议取代。' : '';
+    lines.push(`- ${s.范围}：产品 ${products}${s.食物建议 ? `；食物建议：${s.食物建议}` : ''}。依据：${s.依据}${gone ? ' ' + gone : ''}`);
   }
-  lines.push('');
-  lines.push('## 暂未覆盖');
-  lines.push(day.暂未覆盖.length ? `参数还是占位，下面几项没有算：${day.暂未覆盖.join('、')}` : '无');
   lines.push('');
   return lines.join('\n');
 }

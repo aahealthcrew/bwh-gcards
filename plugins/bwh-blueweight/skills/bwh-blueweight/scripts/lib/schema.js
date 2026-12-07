@@ -7,6 +7,8 @@ const path = require('path');
 const { parseDt, parseDate } = require('./time');
 
 const ID_RE = /^[A-Z]+-\d{8}-\d{6}-[0-9a-f]{4}$/;
+// 饮食记录「自检」里只能在做了第二次评估时才写的两个字段
+const SELF_CHECK_SECOND_ONLY = ['第二次仍没对上', '原因'];
 const cache = {};
 
 function loadSchema(skillDir) {
@@ -163,6 +165,15 @@ function validateRecord(schema, type, rec) {
   }
   if (type === '饮食' && Array.isArray(rec.照片) && Array.isArray(rec.照片摘要) && rec.照片.length !== rec.照片摘要.length) {
     errors.push({ 字段: '照片摘要', 问题: '「照片」和「照片摘要」的个数要一样' });
+  }
+  // 识别自检的「第二次仍没对上」「原因」说的是第二次评估里的事：只在做了第二次评估（触发第二次是 true）时才能写。
+  // 负责人 2026-12-07 对 07b 报告的答复第 3、4 条。写入和 validate 走的是同一条检查
+  if (type === '饮食' && isPlainObject(rec.自检)) {
+    for (const name of SELF_CHECK_SECOND_ONLY) {
+      if (rec.自检[name] !== undefined && rec.自检.触发第二次 !== true) {
+        errors.push({ 字段: '自检.' + name, 问题: '说的是第二次评估里的事，「自检.触发第二次」是 true 时才能写' });
+      }
+    }
   }
   // 饮食、产品服用等记录的发生时间必须写明来源（开发说明 v1.1 第 10.1 节）；只有「时间来源为空的类型」里列的可以写 null
   const nullSource = Boolean(schema.时间来源为空的类型 && Array.isArray(schema.时间来源为空的类型.类型) && schema.时间来源为空的类型.类型.includes(type));

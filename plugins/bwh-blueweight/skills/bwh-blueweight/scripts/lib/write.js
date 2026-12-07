@@ -1,8 +1,8 @@
 'use strict';
 // 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正、撤销。
 // 规则：所有写入先校验 schema.json，通过再复制照片和追加 JSONL；旧行从不改写。
-// 分期（开发说明 v1.3 第 1、10.6 节）：supplementAdd、suggestAdd、suggestStatus 是第二期命令（第二期，首期不调用），
-// 代码已经写好、测试能过，留着不删；其余是首期的写入命令。
+// 分期（以 `bw.js` 每个命令的「期」为准）：只有 supplementAdd 是第二期命令（第二期，首期不调用），代码已经写好、测试能过，留着不删。
+// suggestAdd、suggestStatus 从第 6 步（营养卡）起是首期命令，和其余的写入命令一样。
 
 const fs = require('fs');
 const path = require('path');
@@ -19,10 +19,11 @@ const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
-// 识别自检的五个参数（负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 3 节）。
+// 识别自检的参数：前五个是负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 3 节；
+// 「第二次仍没对上」「原因」是负责人 2026-12-07 对 07b 报告的答复第 3、4 条。
 // 自检是助手在识别时自己做的：按产能营养素折算一次能量、和估的能量比，对不上就看第二遍照片、重新评估一次。
 // 脚本只把它报上来的结果照存：不折算、不比较、不改「估算」（执行指令的前提：脚本不算能量、不改营养数）。
-const SELF_CHECK_FLAGS = ['自检-触发第二次', '自检-第一次能量', '自检-第一次蛋白', '自检-第二次能量', '自检-第二次蛋白'];
+const SELF_CHECK_FLAGS = ['自检-触发第二次', '自检-第一次能量', '自检-第一次蛋白', '自检-第二次能量', '自检-第二次蛋白', '自检-第二次仍没对上', '自检-原因'];
 
 const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明'];
 const PROFILE_INT = ['出生年份', '平时一天几餐'];
@@ -250,7 +251,9 @@ function productSlotName(iso, skillDir) {
 }
 
 // --自检-… ：传了其中任何一个才写「自检」这个字段，一个都没传就不写（旧记录也没有这个字段）。
-// 没触发第二次评估时只传 --自检-触发第二次 false；触发了五个都传。
+// 没触发第二次评估时只传 --自检-触发第二次 false；触发了把第一次、第二次评估的能量和蛋白都传上。
+// 「第二次仍没对上」（第二次评估以后仍对不上的标记）和「原因」（回看后分项没问题、能量按折算结果写的原因）
+// 只在触发了第二次评估时才有：没触发却传了，由 schema 那一层拒绝（validateRecord）。
 // 这里只存不算：不检查传来的数合不合理（比如第二次评估和「估算」是不是一致）。
 // 写法不对（不是数字、能量蛋白只传了一半）由 schema 那一层拒绝，和别的字段一样。
 function parseSelfCheck(opts) {
@@ -266,6 +269,9 @@ function parseSelfCheck(opts) {
       if (a.has(opts, 蛋白)) out[nth].蛋白 = a.parseNum(a.one(opts, 蛋白), '--' + 蛋白);
     }
   }
+  if (a.has(opts, '自检-第二次仍没对上')) out.第二次仍没对上 = a.flagBool(opts, '自检-第二次仍没对上', false);
+  // 原因照传的存，不改写。空的由 schema 拒绝（字符串不能是空的）
+  if (a.has(opts, '自检-原因')) out.原因 = a.one(opts, '自检-原因');
   return out;
 }
 
@@ -557,7 +563,7 @@ function supplementAdd(ctx, opts) {
   return { 记录: rec, 文件: 'data/' + ctx.schema.记录.补剂.文件 };
 }
 
-// ---------- 6. suggest add（第二期，首期不调用） ----------
+// ---------- 6. suggest add（第 6 步营养卡起是首期命令） ----------
 function assertSuggestionLimits(ctx, all, date, advice, replaced) {
   if (!advice.length) return;
   let calc = null;
@@ -742,7 +748,7 @@ function suggestAdd(ctx, opts) {
   return { 记录: rec, 替代了: changes.map((c) => c.建议编号), 状态变更记录: changes, 文件: 'data/' + ctx.schema.记录.建议.文件 };
 }
 
-// ---------- 7. suggest status（第二期，首期不调用） ----------
+// ---------- 7. suggest status（第 6 步营养卡起是首期命令） ----------
 function suggestStatus(ctx, opts) {
   a.checkAllowed(opts, ['id', '新状态', '替代编号', '原因']);
   const info = ensureDataDir(ctx.dataDir);

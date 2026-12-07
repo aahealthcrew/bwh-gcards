@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 'use strict';
 // 测试用假数，没有健康含义。
-// BWH BlueWeight 第二期的测试：当日账本、UL 核对、周报月报、建议状态流转、补剂。
-// 这些命令标「第二期，首期不调用」：代码已经写好、测试能过就留着（开发说明 v1.3 第 1.2 节）。首期不必跑这个文件。
+// BWH BlueWeight 第二期的测试：周报月报、补剂、建议状态流转，另有当日账本、UL 核对的几项。
+// 分期以 `bw.js` 每个命令的「期」为准：week、month、supplement add 是「第二期，首期不调用」，代码已经写好、测试能过就留着；
+// ledger、check-ul、suggest … 从第 6 步（营养卡）起是首期命令，这里留着它们和第二期挨着的用例。首期不必跑这个文件。
 // 运行：node tests/第二期/run.js
 
 const h = require('../helpers');
 const { assert, fs, path, ok, fail, makeJpeg, readTree, suite, profileBaseArgs } = h;
-const t = suite('BlueWeight 第二期测试（第二期，首期不调用）');
+const t = suite('BlueWeight 第二期测试（周报、月报、补剂是第二期；当日账本、UL 核对、建议从第 6 步起是首期）');
 const test = t.test;
 
 // 一餐的参数（假数）。est 是 [能量, 蛋白, 碳水, 脂肪, 膳食纤维]；extra 接在后面。
@@ -279,7 +280,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   ok(['validate', '--data-dir', dir]);
 });
 
-test('第二期的只读命令在数据目录不存在时不建目录', (root) => {
+test('只读命令（ledger、check-ul、week、month）在数据目录不存在时不建目录', (root) => {
   const fakeHome = path.join(root, '假主目录');
   fs.mkdirSync(fakeHome);
   const envBase = { USERPROFILE: fakeHome, HOME: fakeHome };
