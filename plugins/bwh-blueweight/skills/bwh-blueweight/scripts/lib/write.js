@@ -70,7 +70,10 @@ function assertValid(schema, type, rec) {
 //      一次传多张照片取第一张的（产品卡一张一记，各取各的）。
 //   ③ 都没有就拒绝写入（time_required）：让智能体去问用户一句（每条最多一次）。
 //   ④ 用户说记不清、让估一个：--发生时间 now --时间来源 推定。
-function resolveEventTime(opts, photoFiles) {
+// forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份（07d，负责人 2026-12-07《记一餐提速执行指令》第 2.2 节）：
+//   话里写明这一餐没有记、需要问时间；「详情」里带「读到的情况」（读的是哪张照片、什么格式、有没有读到拍摄时间）和「怎么接着记」。
+//   助手照着改、照着问，不用另外运行 photo time 再看一遍照片。产品服用那一份报错一字不改。
+function resolveEventTime(opts, photoFiles, forMeal) {
   if (a.has(opts, '发生时间')) {
     const dt = a.parseDtArg(a.one(opts, '发生时间'), '--发生时间');
     if (!a.has(opts, '时间来源')) {
@@ -81,17 +84,35 @@ function resolveEventTime(opts, photoFiles) {
   if (a.has(opts, '时间来源')) {
     throw new DataError('missing_arg', '只传 --时间来源 没有用：请同时传 --发生时间；不传发生时间时，时间取自照片', { 参数: '发生时间' });
   }
-  const needTime = (reason, extra) => new DataError(
-    'time_required',
-    '不知道发生时间：' + reason + '。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定',
-    Object.assign({ 原因: reason, 当前时间: nowIso() }, extra || null)
-  );
+  // 记一餐专用的「读到的情况」：没有照片时只有一句说明，有照片时在下面读照片的地方填上
+  let readInfo = { 照片: null, 说明: '这一次没有传 --照片，脚本没有读照片' };
+  const needTime = (reason, extra) => {
+    const details = Object.assign({ 原因: reason, 当前时间: nowIso() }, extra || null);
+    if (!forMeal) {
+      return new DataError(
+        'time_required',
+        '不知道发生时间：' + reason + '。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定',
+        details
+      );
+    }
+    return new DataError('time_required', '这一餐没有记，需要问时间：' + reason + '。用户的话里有没有时间或餐次见「详情」的「怎么接着记」；要问就问一句，并入份量追问那一轮，不单独多一轮。照片读到的情况在「详情」的「读到的情况」里，不用另外运行命令去看。', Object.assign(details, {
+      读到的情况: readInfo,
+      默认记在这一天: today(),
+      怎么接着记: {
+        用户的话里有时间或餐次: '原样再调一次，加上 --发生时间 <时间> --时间来源 用户说明；只有餐次（如「中午的」）、或说的是「刚吃完」，写 --发生时间 now --时间来源 用户说明',
+        用户没说: '问一句几点吃的，并入份量追问那一轮；问到以后同上',
+        记不清或不答: '按这一餐的餐次取一个常见的钟点，原样再调一次，加上 --发生时间 <默认记在这一天>T<钟点> --时间来源 推定'
+      },
+      时间的写法: 'YYYY-MM-DDTHH:mm:ss（本机当地时间，不用写时区），或写 now'
+    }));
+  };
   if (photoFiles.length) {
     const first = photoFiles[0];
     if (!fs.existsSync(first) || !fs.statSync(first).isFile()) {
       throw new DataError('photo_not_found', '找不到照片文件：' + first, { 文件: first });
     }
     const pt = photos.photoTime(first);
+    readInfo = { 照片: path.basename(first), 格式: imageKind(first), 字节: pt.字节, 拍摄时间: pt.拍摄时间, 说明: pt.说明 };
     if (pt.拍摄时间) {
       // 合理性检查一：晚于现在，当作没有
       if (q.compareTime(pt.拍摄时间, nowIso()) > 0) {
@@ -127,6 +148,28 @@ function assertNotFuture(dt) {
   if (day > t) {
     throw new DataError('future_time', '发生时间在将来：' + dt + '。记录的是已经吃过 / 喝过的，请核对时间', { 发生时间: dt, 今天: t });
   }
+}
+
+// 一张照片是什么格式：看文件开头的几个字节，不看扩展名（贴进对话的图、改过名的图，扩展名常对不上）。
+// 只给「读到的情况」用（07d），不改变脚本怎么读照片；看不出来时照实说看不出来。
+function imageKind(file) {
+  const head = Buffer.alloc(12);
+  try {
+    const fd = fs.openSync(file, 'r');
+    try { fs.readSync(fd, head, 0, 12, 0); } finally { fs.closeSync(fd); }
+  } catch (e) {
+    return '读不出来';
+  }
+  const text = (from, to) => head.toString('latin1', from, to);
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'JPEG';
+  if (text(1, 4) === 'PNG') return 'PNG';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'WebP';
+  if (text(0, 4) === 'GIF8') return 'GIF';
+  if (head[0] === 0x42 && head[1] === 0x4d) return 'BMP';
+  if (text(4, 8) === 'ftyp') return text(8, 12) === 'avif' ? 'AVIF' : 'HEIC / HEIF 一类';
+  if ((text(0, 2) === 'II' || text(0, 2) === 'MM') && (head[2] === 42 || head[3] === 42)) return 'TIFF';
+  const ext = path.extname(file).toLowerCase();
+  return ext ? '认不出的格式（扩展名 ' + ext + '）' : '认不出的格式';
 }
 
 // 准备复制照片。byDayBoundary 为 true（饮食、产品服用）时目录按归属日期：0 点到 3 点 59 分的放在前一天的目录里。
@@ -275,6 +318,101 @@ function parseSelfCheck(opts) {
   return out;
 }
 
+// ---------- 07d：记一餐的报错和返回（负责人 2026-12-07《记一餐提速执行指令》第 2.2 节） ----------
+// 一条命令记完一餐：助手照 project/营养卡速查.md 拼命令；报错能照着改；写入成功的返回里带回复要用的内容，回复以前不再单独查账本、不读 scripts/。
+// 识别规则（识别细则 v1.1 第 0～8 节、自检原文、约 15% 的触发线、最多两次）这里不碰；记录的格式（数据格式 1.0，一餐一行）也不变。
+const MEAL_RETRY_RULE = '按报错改一次重试；第二次仍失败，告诉用户并停，不读代码。';
+// 回复里要说「缺」的三类（project/营养卡.md「怎么回复」的单餐那一条）：蛋白类、主食、蔬菜里份数是 0 的
+const MEAL_STRUCTURE_CATEGORIES = ['蛋白类', '主食', '蔬菜'];
+// 记录里的字段名 → 命令行参数名。分类、估算（--蛋白类、--能量 …）的字段名就是参数名，不用列；列的是对不上的那些。
+const MEAL_FIELD_FLAGS = {
+  餐次: '餐次', 识别: '识别', 来源: '来源', 提交方式: '提交方式', 时间来源: '时间来源', 照片类别: '照片类别', 蛋白节点: '蛋白节点', 点评: '点评',
+  '自检.触发第二次': '自检-触发第二次',
+  '自检.第一次.能量': '自检-第一次能量', '自检.第一次.蛋白': '自检-第一次蛋白',
+  '自检.第二次.能量': '自检-第二次能量', '自检.第二次.蛋白': '自检-第二次蛋白',
+  '自检.第二次仍没对上': '自检-第二次仍没对上', '自检.原因': '自检-原因'
+};
+function mealFieldFlag(field) {
+  if (MEAL_FIELD_FLAGS[field]) return MEAL_FIELD_FLAGS[field];
+  const dot = field.indexOf('.');
+  return dot < 0 ? field : field.slice(dot + 1);
+}
+
+// schema 的一条问题 → 怎么改（一句话，带参数名和允许的值）
+function mealFixHint(e) {
+  const flag = '--' + mealFieldFlag(e.字段);
+  if (e.问题.startsWith('只能是：')) {
+    return flag + ' 只能是：' + e.问题.slice('只能是：'.length) + (e.字段 === '餐次' ? '（用户没说餐次、按食物类型也定不了时写 按钟点）' : '');
+  }
+  let m = /^不能小于 (.+)$/.exec(e.问题);
+  if (m) return flag + ' 不能小于 ' + m[1] + '：只写数字，不带单位';
+  m = /^不能大于 (.+)$/.exec(e.问题);
+  if (m) return flag + ' 不能大于 ' + m[1];
+  if (e.问题 === '不能是空的') return flag + ' 不能是空的：写上内容，或者去掉这个参数';
+  m = /^自检\.(第一次|第二次)\./.exec(e.字段);
+  if (e.问题 === '缺少这个字段' && m) return '--自检-' + m[1] + '能量 和 --自检-' + m[1] + '蛋白 要一起传，各一个数字';
+  if (e.问题 === '缺少这个字段') return flag + ' 缺少：补上';
+  if (e.字段 === '自检.第二次仍没对上' || e.字段 === '自检.原因') {
+    return flag + ' 说的是第二次评估里的事：没触发第二次评估就去掉它；触发了要先传 --自检-触发第二次 true';
+  }
+  if (e.问题 === '应当是 true 或 false') return flag + ' 只能是 true / false';
+  return flag + '：' + e.问题;
+}
+
+// 记一餐没通过 schema：错误码不变（仍是 schema_invalid，「错误」照旧列出字段和问题），话里改成照着能改的，另附「怎么改」「下一步」。
+function mealSchemaError(errors) {
+  const fixes = errors.map(mealFixHint);
+  return new DataError('schema_invalid', '这一餐没有记。' + fixes.join('；'), {
+    类型: '饮食',
+    错误: errors,
+    参数: [...new Set(errors.map((e) => '--' + mealFieldFlag(e.字段)))],
+    怎么改: fixes,
+    下一步: MEAL_RETRY_RULE
+  });
+}
+
+// 写入成功以后，回复要用的内容（07d）：
+//   这一餐：能量、蛋白的合计；类别份数；缺的类别（蛋白类、主食、蔬菜里份数是 0 的）；这一餐的槽的状态（能量、蛋白、纤维，照账本里的字）。
+//   当日：这一餐归在哪一天，和那一天的「全天判断」（和 `bw ledger` 返回的是同一个对象：全天和各槽的状态）。
+// 槽的状态只从账本取，这里不另算一遍，所以和 `bw ledger --日期 <归属日期>` 说的一定一样。
+// 记成「加餐」的不进任何一槽，只计入全天；睡前的饭只看蛋白（能量、纤维只算进全天）；目标算不出来（档案缺项）时槽是 null，说明照账本的。
+// 账本算不出来也不影响已经写入的记录：这时不带槽的状态，其余照常。
+function mealReplyBlock(ctx, dataDir, rec, date) {
+  const out = {
+    这一餐: {
+      能量: rec.估算.能量,
+      蛋白: rec.估算.蛋白,
+      类别份数: Object.assign({}, rec.分类),
+      缺的类别: MEAL_STRUCTURE_CATEGORIES.filter((c) => !((rec.分类 && rec.分类[c]) > 0)),
+      槽: null,
+      槽的说明: null
+    },
+    当日: null
+  };
+  if (rec.餐次 === '加餐') {
+    out.这一餐.槽的说明 = '加餐只计入全天，不进任何一槽：这一条不说槽的状态';
+  }
+  try {
+    const day = ledger.buildDay(q.withStatus(q.loadData(dataDir).records), date, loadParams(ctx.skillDir));
+    const verdict = day.全天判断 || {};
+    out.当日 = { 日期: date, 全天判断: verdict };
+    const mine = rec.餐次 === '加餐' || !rec.蛋白节点 || !verdict.节点 ? null : verdict.节点[rec.蛋白节点];
+    if (mine) {
+      const slot = {};
+      for (const k of ['能量', '蛋白', '纤维']) if (mine[k] !== null && mine[k] !== undefined) slot[k] = mine[k];
+      out.这一餐.槽 = slot;
+      if (rec.蛋白节点 === '睡前') out.这一餐.槽的说明 = '睡前这一餐只看蛋白；能量、纤维只算进全天';
+    } else if (rec.餐次 !== '加餐') {
+      out.这一餐.槽的说明 = verdict.说明 || '暂未覆盖';
+    }
+  } catch (e) {
+    out.当日 = null;
+    out.这一餐.槽 = null;
+    out.这一餐.槽的说明 = '脚本算这一天的账时出错了（' + (e && e.message ? e.message : String(e)) + '）。记录已经写入；这次回复先不说槽的状态，其余照常，不重试、不读代码。';
+  }
+  return out;
+}
+
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
   a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', ...SELF_CHECK_FLAGS]);
@@ -285,6 +423,10 @@ function mealAdd(ctx, opts) {
   const 餐次Arg = a.reqStr(opts, '餐次');
   const 识别 = a.reqStr(opts, '识别');
   const 来源 = a.reqStr(opts, '来源');
+  // 餐次不在枚举里（也不是「按钟点」）：先报错，话里带允许的值（07d）。放在取时间以前：餐次不对这一餐就记不成，不用先去问用户时间
+  if (餐次Arg !== targets.CLOCK_MEAL && !ctx.schema.枚举.餐次.includes(餐次Arg)) {
+    throw mealSchemaError([{ 字段: '餐次', 问题: '只能是：' + ctx.schema.枚举.餐次.join(' / ') }]);
+  }
   const 提交方式 = a.one(opts, '提交方式') || '单餐';
   const 分类 = {};
   for (const c of CATEGORIES) 分类[c] = a.has(opts, c) ? a.parseNum(a.one(opts, c), '--' + c) : 0;
@@ -292,7 +434,7 @@ function mealAdd(ctx, opts) {
   for (const n of NUTRIENTS) 估算[n] = a.reqNum(opts, n);
 
   const photoFiles = a.many(opts, '照片');
-  const timeInfo = resolveEventTime(opts, photoFiles);
+  const timeInfo = resolveEventTime(opts, photoFiles, true);
   assertNotFuture(timeInfo.发生时间);
 
   // --餐次 按钟点：用户没说餐次、食物类型也定不了的时候用，脚本按发生时间的钟点定餐次
@@ -323,14 +465,19 @@ function mealAdd(ctx, opts) {
     rec.蛋白节点 = node;
   }
 
-  assertValid(ctx.schema, '饮食', rec);
+  // 没通过 schema：不复制照片、不写入。话里写明怎么改（07d）
+  const errors = validateRecord(ctx.schema, '饮食', rec);
+  if (errors.length) throw mealSchemaError(errors);
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, '饮食'), [rec]);
   // 记在哪一天哪一餐（「记在今天午餐」）：是不是今天按归属日期算，由脚本给，助手照着说。
+  const words = whereWords(rec.发生时间, slotName);
+  // 回复要用的内容随成功的返回一起给（07d）：助手不用在回复以前再查一次账本
   return Object.assign(
     { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
-    whereWords(rec.发生时间, slotName),
-    { 只计入全天: 餐次 === '加餐' }
+    words,
+    { 只计入全天: 餐次 === '加餐' },
+    mealReplyBlock(ctx, info.dir, rec, words.归属日期)
   );
 }
 

@@ -12,7 +12,7 @@
 
 const { spawnSync } = require('child_process');
 const h = require('./helpers');
-const { assert, fs, path, vm, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, runBw, NOW, viewFiles } = h;
+const { assert, fs, path, vm, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, REPO_ROOT, runBw, NOW, viewFiles } = h;
 const t = suite('BlueWeight 首期测试（开发说明 v1.4 第 12.2 节，含 v1.5 修订单和之后各批的修订）');
 const test = t.test;
 
@@ -2281,26 +2281,31 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const tableText = skill.split(/\r?\n/).filter((line) => line.startsWith('| ') && !line.startsWith('| 卡 ') && !line.startsWith('|---')).join('\n');
   for (const c of cards) assert.ok(tableText.includes(c.name), 'SKILL.md 的卡片表里缺少 ' + c.name);
   const listed = [...skill.matchAll(/`(project\/[^`]+\.md)`/g)].map((m) => m[1]);
-  // 运动记录卡没有细则；深蓝卡、浅蓝卡共用一份。所以是卡数减 2。
-  assert.strictEqual(new Set(listed).size, cards.length - 2, 'SKILL.md 的卡片表里，细则文件的份数不对');
+  const rows = skill.split(/\r?\n/).filter((line) => /^\| (?!卡 \||---)/.test(line));
+  // 卡片表每一格列出的细则文件。07d 起营养卡一格列两份：速查和细则
+  const tableFiles = rows.flatMap((row) => [...row.matchAll(/`(project\/[^`]+\.md)`/g)].map((m) => m[1]));
+  // 运动记录卡没有细则；深蓝卡、浅蓝卡共用一份；营养卡多一份速查。所以是卡数减 1。
+  assert.strictEqual(new Set(tableFiles).size, cards.length - 1, 'SKILL.md 的卡片表里，细则文件的份数不对');
+  // 入口里（表格和正文）提到的细则文件，就是卡片表里列的这几份，不多不少
+  assert.deepStrictEqual([...new Set(listed)].sort(), [...new Set(tableFiles)].sort(), 'SKILL.md 正文里提到的细则文件和卡片表里列的对不上');
   for (const rel of listed) assert.ok(fs.existsSync(path.join(SKILL_DIR, rel)), 'SKILL.md 指向的文件不存在：' + rel);
 
   // 状态：卡片表里的「未开放 / 已开放」和细则文件开头那一行「状态：」一致（开放一张卡要改两处，这里防漏）
-  const rows = skill.split(/\r?\n/).filter((line) => /^\| (?!卡 \||---)/.test(line));
   // 深蓝卡、浅蓝卡共用一行
   for (const c of cards) assert.strictEqual(rows.filter((r) => r.split('|')[1].includes(c.name)).length, 1, c.name + ' 在 SKILL.md 的卡片表里应当恰好一行');
   for (const row of rows) {
     const cells = row.split('|').slice(1, -1).map((s) => s.trim());
     assert.strictEqual(cells.length, 4, '卡片表应当是 4 列：' + row);
-    const file = /`(project\/[^`]+\.md)`/.exec(cells[3]);
-    if (!file) continue;
-    const statusLine = readSkill(file[1]).split(/\r?\n/).find((line) => line.includes('**状态：'));
-    assert.ok(statusLine, file[1] + ' 开头应当有一行「状态：」');
-    assert.strictEqual(
-      cells[1].includes('已开放'),
-      statusLine.includes('已开放'),
-      `状态不一致：SKILL.md 的表里写「${cells[1]}」，${file[1]} 的状态行是「${statusLine.trim()}」`
-    );
+    // 一格里可以列几份文件，每一份的状态都查
+    for (const file of [...cells[3].matchAll(/`(project\/[^`]+\.md)`/g)].map((m) => m[1])) {
+      const statusLine = readSkill(file).split(/\r?\n/).find((line) => line.includes('**状态：'));
+      assert.ok(statusLine, file + ' 开头应当有一行「状态：」');
+      assert.strictEqual(
+        cells[1].includes('已开放'),
+        statusLine.includes('已开放'),
+        `状态不一致：SKILL.md 的表里写「${cells[1]}」，${file} 的状态行是「${statusLine.trim()}」`
+      );
+    }
   }
   // 编号只写在 cards.json 里，入口和细则都不重复
   for (const rel of ['SKILL.md', ...fs.readdirSync(path.join(SKILL_DIR, 'project')).map((n) => 'project/' + n)]) {
@@ -2312,6 +2317,8 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const files = [
     { file: 'project/身份卡.md', commands: [['profile', 'set']] },
     { file: 'project/营养卡.md', commands: [['meal', 'add'], ['day', 'complete'], ['correct'], ['suggest', 'add'], ['ledger'], ['check-ul']] },
+    // 07d：记一餐只读速查，速查里写到的参数更要都是真的
+    { file: 'project/营养卡速查.md', commands: [['meal', 'add'], ['ledger']] },
     { file: 'project/产品卡.md', commands: [['product', 'add'], ['correct'], ['list']] }
   ];
   for (const { file, commands } of files) {
@@ -2548,12 +2555,17 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     assert.strictEqual(row.includes('第二期，首期不调用'), c.期 === '第二期', 'scripts/README.md 里 ' + c.命令 + ' 的分期标注和 bw help 不一致：期是「' + c.期 + '」，这一行是：' + row.slice(0, 60));
     if (c.期 !== '第二期') assert.strictEqual(row.includes('【第二期'), false, 'scripts/README.md 里 ' + c.命令 + ' 不该带【第二期】');
   }
-  for (const s of ['开发说明 v1.4 第 10、11 节', '`--活动档`', '`--目标方向`', '`--所选档`', '`--自检-第二次仍没对上 true`', '`--自检-原因', '只在 `--自检-触发第二次 true` 时才能传']) {
+  for (const s of ['开发说明 v1.4 第 10、11 节', '`--活动档`', '`--目标方向`', '`--所选档`', '`--自检-第二次仍没对上 true`', '`--自检-原因', '只在 `--自检-触发第二次 true` 时才能传', '`这一餐`', '`当日`', '`怎么改`', '`读到的情况`']) {
     assert.ok(readme.includes(s), 'scripts/README.md 里缺少：「' + s + '」');
   }
   assert.strictEqual(readme.includes('开发说明 v1.3 第 10、11 节'), false, 'scripts/README.md 的抬头还写着 v1.3');
   // bw help 里 meal add 的说明不写死参数个数（以后加参数就不用再改）
-  assert.ok(help.命令.find((c) => c.命令 === 'meal add').说明.includes('--自检-… 参数记识别自检的结果，只存不算'));
+  const mealHelp = help.命令.find((c) => c.命令 === 'meal add').说明;
+  assert.ok(mealHelp.includes('--自检-… 参数记识别自检的结果，只存不算'));
+  // 07d：说明里写着返回里带了回复要用的内容、报错里带怎么改
+  for (const s of ['需要问时间', '这一餐', '当日', '回复以前不用再查账本', '报错里带「怎么改」']) {
+    assert.ok(mealHelp.includes(s), 'bw help 里 meal add 的说明缺少：「' + s + '」');
+  }
   // 写入模块和计算模块的分期注释，以 bw.js 的「期」为准：不再把 suggest、ledger、check-ul 标成第二期
   for (const rel of ['scripts/lib/write.js', 'scripts/lib/compute.js', 'scripts/lib/ledger.js', 'scripts/lib/ul.js']) {
     const src = readSkill(rel);
@@ -2603,6 +2615,14 @@ test('入口和细则里写明：查看页在写入后自动更新，不单独�
     }
     assert.strictEqual(/bw view/.test(text), false, rel + ' 里不应当出现命令写法 bw view');
   }
+  // 07d：记一餐只读速查，所以速查里也有这一句，也不出现 bw view
+  const quick = readSkill('project/营养卡速查.md');
+  for (const s of ['「' + sentence + '」', '`查看页已更新` 是 `false`', '回复照常', '在「提醒」处加一句', '不重试、不运行别的命令']) {
+    assert.ok(quick.includes(s), 'project/营养卡速查.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(quick.split(sentence).length, 2, 'project/营养卡速查.md 里「查看页这次没更新」那一句应当恰好出现一次');
+  assert.strictEqual(quick.includes('`view`'), false, 'project/营养卡速查.md 不应当提到 view');
+  assert.strictEqual(/bw view/.test(quick), false, 'project/营养卡速查.md 里不应当出现命令写法 bw view');
 });
 
 // 不开浏览器：用最小的假 DOM 把查看页的两个脚本依次跑一遍（先数据文件，后外壳里的脚本，和浏览器里一样），读出来的字就是用户在页面上看到的字。
@@ -3749,6 +3769,429 @@ test('A9 插件自己的文件是 CRLF 时照常读写；手工造的 CRLF 饮�
 function pageRenderedText(dir) {
   return renderViewPage(dir).day;
 }
+
+// ---------- 07d 记一餐提速（负责人 2026-12-07《记一餐提速执行指令》第 2 节） ----------
+// 一条命令写完一餐：速查能照抄、报错能照着改、成功的返回里带回复要用的内容。
+// 识别规则（识别细则 v1.1 第 0～8 节、自检原文、约 15% 的触发线、最多两次）这一批不改，由下面的静态检查盯着。这一段的数都是假数。
+
+// 把一行命令拆成参数：单引号、双引号包住的各算一个参数（Bash 和 PowerShell 的规矩一样）
+function shellSplit(line) {
+  const out = [];
+  let cur = '';
+  let quote = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        out.push(cur);
+        cur = '';
+      }
+    } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+// 速查里 ```bash 代码块里的命令
+function quickSamples() {
+  return [...readSkill('project/营养卡速查.md').matchAll(/```bash\r?\n(node [^\r\n]+)\r?\n```/g)].map((m) => m[1]);
+}
+
+// 速查里「from」那一行往后的第一张表：[[名字, [值…]], …]。跳过表头；名字里的反引号去掉，值按「 / 」拆开
+function tableAfter(text, from) {
+  const ls = text.split(/\r?\n/);
+  const start = ls.findIndex((l) => l.includes(from));
+  assert.ok(start >= 0, '速查里缺少这一行：' + from);
+  const sep = ls.findIndex((l, i) => i > start && l.startsWith('|---'));
+  assert.ok(sep > start && sep <= start + 3, '速查里「' + from + '」后面应当是一张表');
+  const out = [];
+  for (const line of ls.slice(sep + 1)) {
+    const m = /^\| (.+?) \| (.+?) \|\s*$/.exec(line);
+    if (!m) break;
+    out.push([m[1].replace(/`/g, ''), m[2].split(' / ')]);
+  }
+  return out;
+}
+
+// Git 自带的 Bash 在哪（样例要在 Bash 下真跑一遍）。Windows 上从 Git 的安装位置找，别的系统用 PATH 上的 bash
+function findGitBash() {
+  if (process.platform !== 'win32') return 'bash';
+  const candidates = [];
+  if (process.env.EXEPATH) candidates.push(path.join(process.env.EXEPATH, 'bash.exe'));
+  const where = spawnSync('where', ['git'], { encoding: 'utf8' });
+  for (const line of (where.stdout || '').split(/\r?\n/)) {
+    let d = path.dirname(line.trim());
+    for (let i = 0; i < 3 && d; i++) {
+      candidates.push(path.join(d, 'bash.exe'), path.join(d, 'bin', 'bash.exe'), path.join(d, 'usr', 'bin', 'bash.exe'));
+      d = path.dirname(d);
+    }
+  }
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+test('07d 营养卡速查：入口指向它；指令第 2 节要的句子都在；自检原文和细则一字不差；枚举值和 schema 一致；识别步骤 12 步一步一行', (root) => {
+  const quick = readSkill('project/营养卡速查.md');
+  const skill = readSkill('SKILL.md');
+  const nutrition = readSkill('project/营养卡.md');
+  const lines = (text) => text.split(/\r?\n/);
+  const need = (text, s, where) => assert.ok(text.includes(s), where + ' 里缺少：「' + s + '」');
+
+  // 开头一行状态；入口的卡片表指向它，正文里写明记一餐只读它、不读 scripts/
+  const statusLine = lines(quick).find((l) => l.includes('**状态：'));
+  assert.ok(statusLine && statusLine.includes('已开放'), '速查开头应当有一行「状态：已开放」');
+  const row = lines(skill).find((l) => l.startsWith('| 营养卡 |'));
+  assert.ok(row && row.includes('`project/营养卡速查.md`') && row.includes('`project/营养卡.md`'), '入口卡片表的营养卡一行应当列出速查和细则');
+  for (const s of ['营养卡记一餐（带饭菜照片，或者用文字说记一餐）只读速查 `project/营养卡速查.md` 这一份', '**记一餐时不读 `scripts/`**', '命令格式以速查 `project/营养卡速查.md` 为准']) need(skill, s, 'SKILL.md');
+
+  // 指令第 2.1～2.5 节要写进速查的句子
+  for (const s of [
+    '**记录时不读 `scripts/`、schema、`config/`。命令格式以本文件为准。**', // 2.1
+    '速查和原文冲突时以原文为准', // 2.1
+    '按报错改一次重试；第二次仍失败，告诉用户并停，不读代码。', // 2.2
+    '「一份」', // 2.3
+    '按你掌握的《中国居民膳食指南（2022）》标准份直接估，不查文件、不上网；拿不准的按最接近的整份或半份记', // 2.3
+    '只在用户报了连锁店或外卖平台上的店名、菜名时可以查资料，最多一次；查不到或和看图冲突，以看图为准', // 2.5
+    '「再看一遍照片」指看对话里已经有的这张图，不用工具裁切、放大或重新读取照片文件。', // 2.4
+    '热量折算心算完成，不调脚本、不调计算工具。' // 2.4
+  ]) need(quick, s, '速查');
+  // 2.1：什么情况才去读原文，别的情况不读
+  for (const s of ['什么时候才去读细则', '共餐', '一餐分几次吃', '更正', '多张照片合并', '深蓝、浅蓝的包装', '药片、保健品、补剂', '别的情况不读']) need(quick, s, '速查');
+
+  // 自检原文：细则里从「- **自检**」到「这一餐没有记。」那一段，速查里逐行都有、一字不差、顺序相同。
+  // 07b 写进细则的那段没有改字，约 15% 的触发线、最多两次都在里面。心算的两句跟在这一段后面
+  const selfCheckBlock = (text) => {
+    const ls = lines(text);
+    const start = ls.findIndex((l) => l.startsWith('- **自检**'));
+    assert.ok(start >= 0, '找不到自检那一段');
+    const end = ls.findIndex((l, i) => i > start && l.includes('这一餐没有记。'));
+    assert.ok(end > start, '找不到自检那一段的结尾');
+    return { block: ls.slice(start, end + 1), end };
+  };
+  const block = selfCheckBlock(nutrition);
+  assert.ok(block.block.length >= 8, '细则里自检那一段的行数不对');
+  const quickBlock = selfCheckBlock(quick);
+  assert.deepStrictEqual(quickBlock.block, block.block, '速查里的自检原文和细则不一致');
+  const qLines = lines(quick);
+  assert.ok(qLines[quickBlock.end + 1].includes('「再看一遍照片」指看对话里已经有的这张图'), '心算的两句要跟在自检原文后面');
+  assert.ok(qLines[quickBlock.end + 2].includes('热量折算心算完成，不调脚本、不调计算工具'), '心算的两句要跟在自检原文后面');
+
+  // 识别步骤：识别细则第 1 节是 12 步，速查里一步一行，顺序相同
+  const stepStart = qLines.findIndex((l) => l.startsWith('## 识别步骤'));
+  const stepEnd = qLines.findIndex((l, i) => i > stepStart && l.startsWith('## '));
+  const steps = qLines.slice(stepStart, stepEnd).filter((l) => /^\d+\. /.test(l));
+  assert.deepStrictEqual(steps.map((l) => /^\d+\. \*\*(.+?)\*\*/.exec(l)[1]), ['能不能用', '列单品', '做法', '看不见的部分', '份量', '吃了多少', '估营养', '自检', '类别份数', '置信度', '追问', '写记录'], '速查里的识别步骤应当是 12 步，一步一行');
+  assert.ok(qLines[stepStart].includes('回复里不展示步骤'), '识别步骤不在回复里展开');
+
+  // 枚举值和 schema 一致（指令 2.1）
+  const schema = JSON.parse(readSkill('config/schema.json'));
+  assert.deepStrictEqual(Object.fromEntries(tableAfter(quick, '传给脚本的：')), {
+    '--餐次': schema.枚举.餐次,
+    '--时间来源': schema.枚举.时间来源,
+    '类别份数的五个参数': Object.keys(schema.记录.饮食.专有字段.分类.字段),
+    '--提交方式': schema.枚举.提交方式,
+    '--蛋白节点': schema.枚举.蛋白节点,
+    '--照片类别': schema.枚举.照片类别
+  }, '速查里传给脚本的枚举值和 schema.json 不一致');
+  // 识别时自己用的分法抄自识别细则 v1.1 第 1 节第 3 步和第 6 节的单品表。细则不在插件里，这里照抄一份对着
+  assert.deepStrictEqual(Object.fromEntries(tableAfter(quick, '识别时自己用的分法')), {
+    '单品的类别': ['蛋白类', '主食', '蔬菜', '水果', '乳制品', '油脂', '饮品', '零食', '其他'],
+    '做法': ['生食', '蒸煮', '炖焖', '炒', '煎', '炸', '烤', '红烧', '凉拌', '汤', '未知'],
+    '份量依据': ['餐具', '手', '卡片', '标签', '用户说明', '推定'],
+    '置信度': ['高', '中', '低'],
+    '估算来源': ['模型', '标签', '用户说明'],
+    '输入方式': ['照片', '文字描述', '营养成分表', '混合']
+  }, '速查里识别时用的分法和识别细则 v1.1 不一致');
+
+  // 细则（原文）这一批没有动：查资料那一句还是原来的一句（速查里的新句子是负责人 2026-12-07 另定的，细则要不要同步由负责人定）
+  need(nutrition, '模型可以自行查资料（菜品份量、营养数据等）；查到的和看图估算冲突时，以看图为准', 'project/营养卡.md');
+  // 速查里不带 work/ 路径、不重复写卡片编号、不写 --自检-… 这种省略的参数名
+  assert.strictEqual(quick.includes('work/'), false, '速查里不要带 work/ 路径');
+  assert.strictEqual(/BWH-BLUEWEIGHT-0\d/.test(quick), false, '速查里不重复写卡片编号');
+  assert.strictEqual(quick.includes('--自检-…'), false, '速查里的参数名要写全');
+});
+
+test('07d 速查里的两条样例照抄就能用：必填参数都齐；Git Bash 和 PowerShell 5.1 下带引号的值都不被吞；不传 --发生时间 时时间取自照片', (root) => {
+  const samples = quickSamples();
+  assert.strictEqual(samples.length, 2, '速查里应当有两条样例命令（自检没触发、触发了第二次评估各一条）');
+  const head = 'node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal add ';
+  const required = ['--餐次', '--识别', '--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维', '--来源'];
+  const argvs = samples.map((cmd) => {
+    assert.ok(cmd.startsWith(head), '样例要以 node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal add 开头：' + cmd.slice(0, 80));
+    const argv = shellSplit(cmd);
+    for (const f of required) assert.ok(argv.includes(f), '样例里缺少必填参数 ' + f);
+    assert.strictEqual(argv.includes('--data-dir'), false, '样例里不传 --data-dir');
+    assert.strictEqual(argv.includes('--发生时间'), false, '样例不传 --发生时间：时间让脚本从照片里读');
+    for (const f of ['--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维']) assert.strictEqual(argv.filter((x) => x === f).length, 1, '样例里 ' + f + ' 只传一次');
+    return argv;
+  });
+  // 两条样例都是两个单品；自检没触发的那条只传 --自检-触发第二次 false，触发了的那条四个数一起传
+  const val = (argv, f) => argv[argv.indexOf(f) + 1];
+  for (const argv of argvs) assert.strictEqual(val(argv, '--识别').split('；').length, 2, '样例的 --识别 里应当是两个单品');
+  assert.deepStrictEqual(argvs[0].slice(argvs[0].indexOf('--自检-触发第二次')), ['--自检-触发第二次', 'false']);
+  assert.deepStrictEqual(argvs[1].slice(argvs[1].indexOf('--自检-触发第二次')), ['--自检-触发第二次', 'true', '--自检-第一次能量', '800', '--自检-第一次蛋白', '20', '--自检-第二次能量', '650', '--自检-第二次蛋白', '25']);
+  // 样例里的数自己对得上：折算的能量（细则自检用的四个系数）和估的能量差不到约 15%
+  const kcal = ([e, p, c, f, fi]) => p * 4 + c * 4 + f * 9 + fi * 2;
+  const nums = (argv) => ['--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维'].map((f) => Number(val(argv, f)));
+  for (const argv of argvs) {
+    const n = nums(argv);
+    assert.ok(Math.abs(kcal(n) / n[0] - 1) < 0.15, '样例最后记下的数，折算和估的应当差不到约 15%');
+  }
+
+  // 照抄了真跑一遍：照片换成一张文件名带空格的中文测试照片，数据目录（名字也带空格）用 --data-dir 指到临时目录。
+  // 「现在」定在下午 1 点，照片是 12:10 拍的（刚吃完午饭就记）
+  const photo = path.join(root, '午饭 照片.jpg');
+  fs.writeFileSync(photo, makeJpeg('2026:12:04 12:10:00', 'quick-sample'));
+  const placeholder = "'C:/Users/用户名/Pictures/lunch.jpg'";
+  for (const cmd of samples) assert.ok(cmd.includes(placeholder), '样例里的照片路径应当是 ' + placeholder);
+  const env = Object.assign({}, process.env, { BWH_NOW: '2026-12-04T13:00:00+08:00', CLAUDE_PLUGIN_ROOT: path.join(REPO_ROOT, 'plugins', 'bwh-blueweight') });
+  delete env.BWH_DATA_DIR;
+  const bash = findGitBash();
+  assert.ok(bash, '找不到 Git Bash，没法验证样例在 Bash 下的引号');
+  const shells = [
+    ['Git Bash', (cmd) => spawnSync(bash, ['--noprofile', '--norc', '-c', cmd], { encoding: 'utf8', env })]
+  ];
+  // 开发说明 v1.4 第 10.6 节：Windows PowerShell 5.1 会吞掉单引号参数里的双引号，所以参数值里不放双引号；这里在真 PowerShell 下跑一遍。
+  // 速查里的样例是 Bash 工具的写法（${CLAUDE_PLUGIN_ROOT}）；PowerShell 里环境变量写成 $env:CLAUDE_PLUGIN_ROOT，换过来再跑
+  if (process.platform === 'win32') shells.push(['PowerShell 5.1', (cmd) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd.replace('${CLAUDE_PLUGIN_ROOT}', '$env:CLAUDE_PLUGIN_ROOT') + '; exit $LASTEXITCODE'], { encoding: 'utf8', env })]);
+  for (const [name, run] of shells) {
+    samples.forEach((cmd, i) => {
+      const dir = path.join(root, '样例数据 ' + (i + 1) + ' ' + name);
+      const full = cmd.replace(placeholder, "'" + photo.replace(/\\/g, '/') + "'") + ' --data-dir "' + dir + '"';
+      const r = run(full);
+      assert.strictEqual(r.status, 0, name + ' 下样例 ' + (i + 1) + ' 应当成功，却退出 ' + r.status + '\nstdout: ' + (r.stdout || '').slice(0, 600) + '\nstderr: ' + (r.stderr || '').slice(0, 600));
+      const j = JSON.parse(r.stdout.trim());
+      assert.strictEqual(j.ok, true, name + ' 下样例 ' + (i + 1) + ' 的返回：' + r.stdout.slice(0, 300));
+      const rec = j.data.记录;
+      // 带引号的值原样到了脚本：两个单品都在，分号没被当成语句分隔
+      assert.strictEqual(rec.识别, '米饭一碗；清蒸鲈鱼半条', name + ' 下 --识别 的值变了（引号被吞了？）');
+      // 照片路径里的空格没被拆开，照片存进了数据目录
+      assert.deepStrictEqual(rec.照片.length, 1);
+      assert.ok(fs.existsSync(path.join(dir, ...rec.照片[0].split('/'))), name + ' 下照片应当存进数据目录');
+      // 不传 --发生时间：时间取自照片，由脚本读
+      assert.strictEqual(rec.发生时间, '2026-12-04T12:10:00+08:00');
+      assert.strictEqual(rec.时间来源, '照片时间');
+      assert.deepStrictEqual(rec.分类, { 蛋白类: 1.5, 主食: 2, 蔬菜: 0, 水果: 0, 乳制品: 0 });
+      assert.strictEqual(j.data.记在, '今天午餐');
+      assert.deepStrictEqual(rec.自检, i === 0 ? { 触发第二次: false } : { 触发第二次: true, 第一次: { 能量: 800, 蛋白: 20 }, 第二次: { 能量: 650, 蛋白: 25 } });
+      // 没有档案时目标算不出来：槽是 null，带一句说明；合计、类别份数、缺的类别照常有
+      assert.strictEqual(j.data.这一餐.槽, null);
+      assert.strictEqual(typeof j.data.这一餐.槽的说明, 'string');
+      assert.deepStrictEqual(j.data.这一餐.缺的类别, ['蔬菜']);
+      ok(['validate', '--data-dir', dir]);
+    });
+  }
+});
+
+test('07d 记一餐的返回里带回复要用的内容：「这一餐」的合计、类别份数、缺的类别和这一餐的槽，「当日」的全天判断和 bw ledger 的一样；加餐、睡前、目标算不出来各是一种；账算不出来也不影响已写入的记录', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00+08:00';
+  const ledgerOf = (d) => ok(['ledger', '--data-dir', d, '--日期', D4], now).全天判断;
+  ok(courseProfileArgs(dir), now);
+
+  // 午餐：两个单品，有蛋白类和主食、没有蔬菜
+  const lunch = ok(mealArgs(dir, '午餐', '米饭一碗；清蒸鲈鱼半条', [650, 25, 70, 22, 4], ['--发生时间', at(12), '--时间来源', '用户说明', '--蛋白类', '1.5', '--主食', '2']), now);
+  assert.deepStrictEqual(lunch.这一餐, {
+    能量: 650, 蛋白: 25,
+    类别份数: { 蛋白类: 1.5, 主食: 2, 蔬菜: 0, 水果: 0, 乳制品: 0 },
+    缺的类别: ['蔬菜'],
+    槽: { 能量: lunch.这一餐.槽.能量, 蛋白: lunch.这一餐.槽.蛋白, 纤维: lunch.这一餐.槽.纤维 },
+    槽的说明: null
+  });
+  // 槽的三项都是脚本用的字
+  for (const k of ['能量', '蛋白', '纤维']) assert.ok(['在槽里', '没满', '溢出', '高于上限'].includes(lunch.这一餐.槽[k]), '槽的 ' + k + ' 应当是状态用词，现在是：' + lunch.这一餐.槽[k]);
+  // 当日 = 这一天的「全天判断」，和 bw ledger 返回的是同一个对象；这一餐的槽就是其中午餐那一格
+  assert.deepStrictEqual(lunch.当日, { 日期: D4, 全天判断: ledgerOf(dir) });
+  for (const k of ['能量', '蛋白', '纤维']) assert.strictEqual(lunch.这一餐.槽[k], lunch.当日.全天判断.节点.午餐[k]);
+  // 原来就有的键都还在
+  for (const k of ['记录', '文件', '归属日期', '归到', '算在', '记在', '只计入全天', '查看页已更新', '查看页', '这一餐', '当日']) assert.ok(k in lunch, '返回里缺少 ' + k);
+  assert.strictEqual(lunch.记在, '今天午餐');
+  assert.strictEqual(lunch.只计入全天, false);
+
+  // 同一顿午餐再记一大碗：午餐这一格是两餐加起来的状态
+  const big = ok(mealArgs(dir, '午餐', '大碗牛肉面', [3000, 120, 300, 100, 6], ['--发生时间', at(12), '--时间来源', '用户说明', '--主食', '3', '--蛋白类', '3', '--蔬菜', '1']), now);
+  assert.strictEqual(big.这一餐.槽.能量, '溢出');
+  assert.deepStrictEqual(big.这一餐.缺的类别, []);
+  assert.strictEqual(big.这一餐.槽.能量, ledgerOf(dir).节点.午餐.能量);
+  assert.strictEqual(lunch.当日.全天判断.节点.午餐.能量, '没满', '第一餐返回里的状态是那时候的，不跟着变（存的是当时的返回）');
+
+  // 睡前：只看蛋白
+  const night = ok(mealArgs(dir, '睡前', '一杯牛奶', [200, 8, 20, 8, 0], ['--发生时间', at(23), '--时间来源', '用户说明', '--乳制品', '1']), now);
+  assert.deepStrictEqual(Object.keys(night.这一餐.槽), ['蛋白']);
+  assert.strictEqual(night.这一餐.槽.蛋白, ledgerOf(dir).节点.睡前.蛋白);
+  assert.ok(night.这一餐.槽的说明.includes('睡前'), '睡前那一餐要带一句说明');
+  assert.strictEqual(night.记在, '今天睡前');
+
+  // 加餐：只计入全天，不进任何一槽
+  const snack = ok(mealArgs(dir, '加餐', '一个苹果', [80, 0, 20, 0, 2], ['--发生时间', at(15), '--时间来源', '用户说明', '--水果', '1']), now);
+  assert.strictEqual(snack.只计入全天, true);
+  assert.strictEqual(snack.这一餐.槽, null);
+  assert.ok(snack.这一餐.槽的说明.includes('只计入全天'), '加餐要带一句说明');
+  assert.deepStrictEqual(snack.当日, { 日期: D4, 全天判断: ledgerOf(dir) });
+
+  // 目标算不出来（档案的性别没填）：槽是 null，说明照账本的；当日、合计、类别份数照常
+  const dir2 = path.join(root, '算不出目标');
+  ok(profileBaseArgs(dir2), now);
+  const none = ok(mealArgs(dir2, '午餐', '午饭', [400, 20, 50, 12, 4], ['--发生时间', at(12), '--时间来源', '用户说明']), now);
+  assert.strictEqual(none.这一餐.槽, null);
+  assert.deepStrictEqual(none.这一餐.类别份数, { 蛋白类: 0, 主食: 0, 蔬菜: 0, 水果: 0, 乳制品: 0 });
+  assert.deepStrictEqual(none.这一餐.缺的类别, ['蛋白类', '主食', '蔬菜']);
+  assert.strictEqual(none.当日.全天判断.已做全天判断, false);
+  assert.strictEqual(none.这一餐.槽的说明, none.当日.全天判断.说明);
+  assert.ok(typeof none.这一餐.槽的说明 === 'string' && none.这一餐.槽的说明.length > 0, '算不出目标时要带一句说明');
+  // 连档案都没有
+  const dir3 = path.join(root, '没有档案');
+  const noProfile = ok(mealArgs(dir3, '晚餐', '晚饭', [400, 20, 50, 12, 4], ['--发生时间', at(18), '--时间来源', '用户说明']), now);
+  assert.strictEqual(noProfile.这一餐.槽, null);
+  assert.strictEqual(noProfile.这一餐.槽的说明, noProfile.当日.全天判断.说明);
+  assert.deepStrictEqual(noProfile.当日, { 日期: D4, 全天判断: ledgerOf(dir3) });
+
+  // 脚本算这一天的账时出错（参数文件读不到）：记录照常写入，返回里不带槽和当日，带一句说明
+  const dir4 = path.join(root, '账算不出来');
+  ok(courseProfileArgs(dir4), now);
+  const still = ok(mealArgs(dir4, '午餐', '午饭', [400, 20, 50, 12, 4], ['--发生时间', at(12), '--时间来源', '用户说明']), Object.assign({ BWH_PARAMS_FILE: path.join(root, '没有这个参数文件.json') }, now));
+  assert.strictEqual(still.当日, null);
+  assert.strictEqual(still.这一餐.槽, null);
+  assert.ok(still.这一餐.槽的说明.includes('脚本算这一天的账时出错了') && still.这一餐.槽的说明.includes('记录已经写入'), still.这一餐.槽的说明);
+  assert.deepStrictEqual(still.这一餐.缺的类别, ['蛋白类', '主食', '蔬菜']);
+  assert.strictEqual(still.记在, '今天午餐');
+  assert.strictEqual(fs.readFileSync(path.join(dir4, 'data', '饮食.jsonl'), 'utf8').trim().split('\n').length, 1, '记录应当已经写进去');
+});
+
+test('07d 记一餐的报错能照着改：schema 没过时错误码不变，「怎么改」一条一句写着哪个参数、允许的值；餐次不对在取时间以前就报；照着改一次就能记上，不留半条记录和孤立照片', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00+08:00';
+  const est = [2, 1, 1, 1, 1];
+  const mealFile = path.join(dir, 'data', '饮食.jsonl');
+  const photoDir = path.join(dir, '照片');
+  const nothing = () => {
+    assert.strictEqual(fs.statSync(mealFile).size, 0, '被拒绝的调用不得写入记录');
+    assert.deepStrictEqual(fs.readdirSync(photoDir), [], '被拒绝的调用不得留下照片');
+  };
+  // 一张没有拍摄时间的 PNG
+  const png = path.join(root, '没有时间.png');
+  fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+  ok(['init', '--data-dir', dir]);
+
+  // 餐次不在枚举里：带的照片没有拍摄时间，也先报餐次（餐次不对就记不成，不用先去问用户时间）
+  const meal = fail(mealArgs(dir, '夜宵', '测试食物', est, ['--来源', '照片', '--照片', png]), 'schema_invalid', now);
+  assert.ok(meal.message.startsWith('这一餐没有记。--餐次 只能是：早餐 / 午餐 / 晚餐 / 加餐 / 睡前'), meal.message);
+  assert.ok(meal.message.includes('按钟点'), '餐次的报错里要提示可以写 按钟点');
+  assert.deepStrictEqual(meal.详情.错误, [{ 字段: '餐次', 问题: '只能是：早餐 / 午餐 / 晚餐 / 加餐 / 睡前' }], '「错误」照旧列出字段和问题');
+  assert.deepStrictEqual(meal.详情.参数, ['--餐次']);
+  assert.deepStrictEqual(meal.详情.怎么改, [meal.message.slice('这一餐没有记。'.length)]);
+  assert.strictEqual(meal.详情.下一步, '按报错改一次重试；第二次仍失败，告诉用户并停，不读代码。');
+  assert.strictEqual(meal.详情.类型, '饮食');
+  nothing();
+  // 照着改：餐次改成午餐。这次报的是时间（照片没有拍摄时间），见下一条测试
+  fail(mealArgs(dir, '午餐', '测试食物', est, ['--来源', '照片', '--照片', png]), 'time_required', now);
+  nothing();
+
+  // 类别份数是负数；时间来源不在枚举里；两条一起报，一条一句
+  const two = fail(mealArgs(dir, '午餐', '测试食物', est, ['--发生时间', at(12), '--时间来源', '猜的', '--蔬菜', '-1']), 'schema_invalid', now);
+  assert.strictEqual(two.message, '这一餐没有记。--时间来源 只能是：用户说明 / 照片时间 / 推定；--蔬菜 不能小于 0：只写数字，不带单位');
+  assert.deepStrictEqual(two.详情.参数, ['--时间来源', '--蔬菜']);
+  assert.deepStrictEqual(two.详情.错误.map((e) => e.字段), ['时间来源', '分类.蔬菜']);
+  nothing();
+  // 能量是负数
+  const neg = fail(mealArgs(dir, '午餐', '测试食物', [-1, 1, 1, 1, 1], ['--发生时间', at(12), '--时间来源', '用户说明']), 'schema_invalid', now);
+  assert.strictEqual(neg.message, '这一餐没有记。--能量 不能小于 0：只写数字，不带单位');
+  nothing();
+  // 自检：第一次评估的能量、蛋白只传了一半
+  const half = fail(mealArgs(dir, '午餐', '测试食物', est, ['--发生时间', at(12), '--时间来源', '用户说明', '--自检-触发第二次', 'true', '--自检-第一次能量', '9']), 'schema_invalid', now);
+  assert.deepStrictEqual(half.详情.参数, ['--自检-第一次蛋白'], '参数里列的是出问题的那一个');
+  assert.deepStrictEqual(half.详情.怎么改, ['--自检-第一次能量 和 --自检-第一次蛋白 要一起传，各一个数字'], half.message);
+  nothing();
+  // 自检：没触发第二次评估，却传了「第二次仍没对上」「原因」
+  const early = fail(mealArgs(dir, '午餐', '测试食物', est, ['--发生时间', at(12), '--时间来源', '用户说明', '--自检-触发第二次', 'false', '--自检-第二次仍没对上', 'true', '--自检-原因', '看漏了酱']), 'schema_invalid', now);
+  assert.deepStrictEqual(early.详情.参数, ['--自检-第二次仍没对上', '--自检-原因']);
+  assert.ok(early.详情.怎么改[0] === '--自检-第二次仍没对上 说的是第二次评估里的事：没触发第二次评估就去掉它；触发了要先传 --自检-触发第二次 true', early.message);
+  assert.ok(early.详情.怎么改[1] === '--自检-原因 说的是第二次评估里的事：没触发第二次评估就去掉它；触发了要先传 --自检-触发第二次 true', early.message);
+  nothing();
+  // 识别是空的
+  const blank = fail(mealArgs(dir, '午餐', '  ', est, ['--发生时间', at(12), '--时间来源', '用户说明']), 'missing_arg', now);
+  assert.deepStrictEqual(blank.详情, { 参数: '识别' });
+  nothing();
+
+  // 照着改一次：带一张有拍摄时间的照片（9 点 50 拍的，早于「现在」），餐次、各项都对 → 记上了，只有这一条
+  const img = path.join(root, '午餐.jpg');
+  fs.writeFileSync(img, makeJpeg('2026:12:04 09:50:00', 'fix-once'));
+  const fixed = ok(mealArgs(dir, '午餐', '测试食物', est, ['--来源', '照片', '--照片', img, '--自检-触发第二次', 'false']), now);
+  assert.strictEqual(fixed.记录.时间来源, '照片时间');
+  assert.strictEqual(fixed.记录.照片.length, 1);
+  assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 1, '只写下改对以后的这一条');
+  assert.strictEqual(fs.readdirSync(photoDir).length, 1, '只存下这一张照片');
+});
+
+test('07d 记一餐读不到时间：报错里写明需要问时间，带「读到的情况」和「怎么接着记」，不写入；产品服用的那一份报错没变；--发生时间 不写时区也认', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  const est = [400, 20, 50, 12, 4];
+  const mealFile = path.join(dir, 'data', '饮食.jsonl');
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const png = path.join(root, '贴图.png');
+  fs.writeFileSync(png, pngBytes);
+  ok(profileBaseArgs(dir), now);
+
+  // 1. 照片没有拍摄时间（贴进来的 PNG）
+  const e = fail(mealArgs(dir, '午餐', '午饭', est, ['--来源', '照片', '--照片', png]), 'time_required', now);
+  assert.ok(e.message.startsWith('这一餐没有记，需要问时间：照片里没有拍摄时间（EXIF）。'), e.message);
+  for (const s of ['并入份量追问那一轮', '不用另外运行命令去看']) assert.ok(e.message.includes(s), '报错话里缺少：「' + s + '」');
+  assert.deepStrictEqual(Object.keys(e.详情).sort(), ['原因', '当前时间', '读到的情况', '默认记在这一天', '怎么接着记', '时间的写法'].sort());
+  assert.strictEqual(e.详情.原因, '照片里没有拍摄时间（EXIF）');
+  assert.strictEqual(e.详情.当前时间, NOW);
+  assert.deepStrictEqual(e.详情.读到的情况, { 照片: '贴图.png', 格式: 'PNG', 字节: pngBytes.length, 拍摄时间: null, 说明: '文件里没有拍摄时间（不是 JPEG，或者没有 EXIF）' });
+  assert.strictEqual(e.详情.默认记在这一天, D4, '默认记在今天');
+  assert.deepStrictEqual(Object.keys(e.详情.怎么接着记), ['用户的话里有时间或餐次', '用户没说', '记不清或不答']);
+  for (const s of ['--发生时间 <时间> --时间来源 用户说明', '--发生时间 now --时间来源 用户说明']) assert.ok(e.详情.怎么接着记['用户的话里有时间或餐次'].includes(s), '「怎么接着记」里缺少：' + s);
+  assert.ok(e.详情.怎么接着记['用户没说'].includes('并入份量追问那一轮'));
+  assert.ok(e.详情.怎么接着记['记不清或不答'].includes('--发生时间 <默认记在这一天>T<钟点> --时间来源 推定'), e.详情.怎么接着记['记不清或不答']);
+  assert.ok(e.详情.时间的写法.includes('YYYY-MM-DDTHH:mm:ss'));
+  // 读不到时间：不写入、不存照片
+  assert.strictEqual(fs.statSync(mealFile).size, 0, '不知道时间的这一餐不得写入');
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, '照片')), [], '不知道时间的这一餐不得留下照片');
+
+  // 2. JPEG，拍摄时间晚于现在：读到了时间，但不当发生时间用
+  const soon = path.join(root, 'soon.jpg');
+  fs.writeFileSync(soon, makeJpeg('2026:12:05 12:00:00', 'soon'));
+  const later = fail(mealArgs(dir, '午餐', '午饭', est, ['--来源', '照片', '--照片', soon]), 'time_required', now);
+  assert.strictEqual(later.详情.原因, '照片的拍摄时间晚于现在，不当作发生时间');
+  assert.strictEqual(later.详情.读到的情况.格式, 'JPEG');
+  assert.strictEqual(later.详情.读到的情况.拍摄时间, '2026-12-05T12:00:00+08:00');
+  assert.strictEqual(later.详情.拍摄时间, later.详情.读到的情况.拍摄时间);
+  assert.strictEqual(fs.statSync(mealFile).size, 0);
+
+  // 3. 只有文字，没传照片、也没传时间
+  const text = fail(mealArgs(dir, '午餐', '午饭', est), 'time_required', now);
+  assert.strictEqual(text.详情.原因, '没有传 --发生时间，也没有照片');
+  assert.strictEqual(text.详情.读到的情况.照片, null);
+  assert.ok(text.详情.读到的情况.说明.includes('没有传 --照片'), text.详情.读到的情况.说明);
+
+  // 4. 照「怎么接着记」做：用户说了时间。时间的写法照速查，不写时区（本机当地时间）也认
+  const { parseDt } = require(path.join(SKILL_DIR, 'scripts', 'lib', 'time.js'));
+  const fixed = ok(mealArgs(dir, '午餐', '午饭', est, ['--发生时间', '2026-12-04T12:00:00', '--时间来源', '用户说明']), now);
+  assert.strictEqual(fixed.记录.发生时间, parseDt('2026-12-04T12:00:00'));
+  assert.strictEqual(fixed.记录.时间来源, '用户说明');
+  assert.strictEqual(fixed.记在, '今天午餐');
+  // 记不清：按常见的钟点估，标推定
+  ok(mealArgs(dir, '加餐', '下午的奶茶', [300, 6, 50, 8, 0], ['--发生时间', '2026-12-04T15:30:00', '--时间来源', '推定']), now);
+  assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 2);
+
+  // 5. 产品服用的那一份报错没变（话、详情都和以前一样）
+  const card = path.join(root, '浅蓝卡.png');
+  fs.writeFileSync(card, pngBytes);
+  const p = fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card], 'time_required', now);
+  assert.strictEqual(p.message, '不知道发生时间：照片里没有拍摄时间（EXIF）。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定');
+  assert.deepStrictEqual(p.详情, { 原因: '照片里没有拍摄时间（EXIF）', 当前时间: NOW });
+  const p2 = fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', soon], 'time_required', now);
+  assert.deepStrictEqual(Object.keys(p2.详情).sort(), ['原因', '当前时间', '拍摄时间'].sort());
+  assert.strictEqual(p2.message.includes('这一餐'), false, '产品的报错里不该出现「这一餐」');
+});
 
 t.done();
 
