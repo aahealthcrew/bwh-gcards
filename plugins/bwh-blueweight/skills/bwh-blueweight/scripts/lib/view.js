@@ -352,7 +352,7 @@ function summaryMarkdown(day, suggestions, servings, weightsArg) {
   for (const s of suggestions) {
     const products = (s.产品建议 || []).map((x) => `${x.产品} ${x.份数} 份`).join('、') || '无';
     // 不列当前状态；已经不起作用的建议用一句话说明（和页面一样）
-    const gone = s.当前状态 === '已取消' ? '这条建议已经取消。' : s.当前状态 === '被替代' ? '这条建议已经被新的建议取代。' : '';
+    const gone = s.当前状态 === '已取消' ? '这条建议已经取消。' : s.当前状态 === '被替代' ? '这条建议已经被新的建议取代。' : s.当前状态 === '已被替换' ? '这条单餐建议已由晚餐后的全天建议接手。' : '';
     lines.push(`- ${s.范围}：产品 ${products}${s.食物建议 ? `；食物建议：${s.食物建议}` : ''}。依据：${s.依据}${gone ? ' ' + gone : ''}`);
   }
   lines.push('');

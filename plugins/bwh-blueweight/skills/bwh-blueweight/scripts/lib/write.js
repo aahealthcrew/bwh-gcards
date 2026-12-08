@@ -493,24 +493,27 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
   return out;
 }
 
-// ---------- 07g：单餐产品建议触发（负责人 2026-12-07《单餐产品建议触发 · 规则补丁 v0.1》、《单餐产品建议触发执行指令》） ----------
+// ---------- 07g：单餐产品建议触发（负责人 2026-12-07《单餐产品建议触发 · 规则补丁 v0.1》；
+//   07h 按《单餐产品建议修订指令》＋《单餐产品建议触发 · 规则补丁 v0.2》改：只对早餐、午餐判） ----------
 // meal add 写入这一餐以后，用这一餐的最终估算值判两条线，判断全在这条命令里做：不新增工具调用，不让助手自己算。
 //   蛋白线：这一餐估算蛋白 < 蛋白节点系数.下限 × 计算体重（config/calc.json；就是四个蛋白节点下限的那个数，不另起口径）
-//           → 深蓝，时间指向睡前。
-//   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝。便秘用户的单餐纤维线也按同一个数（负责人原话「低于 8g 就需要给建议」）。
-// 只对早餐、午餐、晚餐判；加餐、睡前不判。档案算不出计算体重：蛋白这一条不判，纤维照判。
-// 不是当天的餐（补发）：不给建议（重过 v0.3 H2）。
-// 触发之后照 suggest add 同一套核对（assertSuggestionLimits）：单日上限（已服用 + 当天有效建议，每餐可叠加、到上限为止）、
+//           → 深蓝一份。
+//   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝一份。便秘用户的单餐纤维线也按同一个数（负责人原话「低于 8g 就需要给建议」）。
+// 07h 起只对早餐、午餐判（补丁 v0.2 第 1 节）：加餐、睡前不判；晚餐不判单餐线——晚餐记完按全天算，走 writeDinnerAdvice 的「全天建议」。
+// v0.2 去掉了「看今天有没有喝过」：这一餐不够就建议一份，名额仍由单日上限等核对管（每餐可叠加、到上限为止）。
+// 时间指向也去掉了（v0.2 第 2 节）：条件句不指向睡前；返回里的「时间节点」写「不限」（07h 自定：字段保留、回复不念时间）。
+// 档案算不出计算体重：蛋白这一条不判，纤维照判。不是当天的餐（补发）：不给建议（重过 v0.3 H2）。
+// 触发之后照 suggest add 同一套核对（assertSuggestionLimits）：单日上限（已服用 + 当天有效建议）、
 //   所选档上沿、UL（含补剂）、乳过敏不建议深蓝。被挡的不报错、更不让命令失败——这一餐已经记上了，
 //   返回的「建议」块里写明被什么挡住（给助手看，不给用户念）。
 // 过了的直接在本命令里把建议写进当日账本（建议记录，结构和 suggest add 的一样；单餐建议不自动替代别的建议，叠加到上限为止）。
+//   晚餐的全天建议写入时，当天还没兑付的单餐建议标「已被替换」（07h §3，见 writeDinnerAdvice）。
 // 更正（correct）改了蛋白、纤维、餐次或时间时重判这一餐：这一餐带来的建议按新结果撤回或保留，见 rejudgeMealAdvice。
-const MEAL_TRIGGER_MEALS = ['早餐', '午餐', '晚餐'];
-// 条件句（补丁第 2 节「条件句写法」的原话；浅蓝「同样句式」——补丁没给浅蓝的时间节点，句子不带节点，记在批次报告里）。
-// 回复里照这句原话说、不改写（速查「怎么回复」）。
+const MEAL_TRIGGER_MEALS = ['早餐', '午餐'];
+// 条件句（补丁 v0.2 第 2 节的原话，逐字）：回复里照这句原话说、不改写（速查「怎么回复」）。
 const MEAL_ADVICE_SENTENCES = {
-  深蓝: { 时间节点: '睡前', 条件句: '如果今天还没喝深蓝，睡前可以补一份，喝完拍一下深蓝卡。' },
-  浅蓝: { 时间节点: null, 条件句: '如果今天还没喝浅蓝，可以补一份，喝完拍一下浅蓝卡。' }
+  深蓝: { 时间节点: '不限', 条件句: '这一餐蛋白不足，建议补一份深蓝，随餐、饭后或两餐之间都可以，喝完拍一下深蓝卡。' },
+  浅蓝: { 时间节点: '不限', 条件句: '这一餐膳食纤维不足，建议补一份浅蓝，什么时候喝都可以，喝完拍一下浅蓝卡。' }
 };
 
 // 判两条线。返回 { 触发, 未判, 系数, 计算体重 }：触发是 [{产品, 线, 线值, 摄入, 缺口}]，未判是 [{线, 原因}]。
@@ -562,7 +565,9 @@ const SUGGEST_MEAL_BASIS_RE = /^单餐触发：餐记录 ([^\s；]+)/;
 function singleMealAdvice(ctx, dataDir, rec, date) {
   const out = { 结果: '无', 单子: [], 挡下的: [], 未判: [], 原因: null };
   if (!MEAL_TRIGGER_MEALS.includes(rec.餐次)) {
-    out.原因 = '只对早餐、午餐、晚餐判单餐线，' + rec.餐次 + '不判';
+    out.原因 = rec.餐次 === '晚餐'
+      ? '单餐建议只对早餐、午餐判（07h）；晚餐记完按全天算（见「全天建议」），这一餐不判单餐线'
+      : '单餐建议只对早餐、午餐判，' + rec.餐次 + '不判';
     return out;
   }
   if (date !== today()) {
@@ -617,9 +622,9 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
 }
 
 // 更正饮食记录后的重判（执行指令第 2.4 节）：这一餐带来的单餐建议（依据指回这一餐的），按更正后的估算值撤回或保留。
-//   撤回：更正后这一餐的线都不再触发、餐次改成了加餐/睡前（单餐线不判）、或这一餐改成不是当天的了
+//   撤回：更正后这一餐的线都不再触发、餐次改成了加餐、睡前、晚餐（07h 起单餐线不判）、或这一餐改成不是当天的了
 //     → 追加一条「已取消」的「建议状态变更」；
-//   保留：还有线在触发（或状态已经不是「已建议」——已服用、计划、被替代的不动，只在返回里说明）。
+//   保留：还有线在触发（或状态已经不是「已建议」——已服用、计划、被替代、已被替换的不动，只在返回里说明）。
 //   不新加建议：更正只做撤回或保留，不做新增（指令原文「按新结果更新（撤回或保留）」）。
 // 返回里写明做了什么。这一块出错也不影响已经写下的更正：函数自己兜住，返回里说明。
 function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
@@ -634,7 +639,7 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
     const judge = judgeMealLines(ctx, q.withStatus(q.loadData(dataDir).records), rec, date);
     const stillOn = new Set(judge.触发.map((t) => t.产品));
     const notToday = date !== today();
-    const notMeal = !MEAL_TRIGGER_MEALS.includes(rec.餐次); // 餐次改成了加餐、睡前：单餐线不判，这一餐带来的建议撤回
+    const notMeal = !MEAL_TRIGGER_MEALS.includes(rec.餐次); // 餐次改成了加餐、睡前、晚餐：单餐线不判，这一餐带来的建议撤回
     if (notMeal) stillOn.clear();
     const 撤回了 = [];
     const 保留了 = [];
@@ -654,7 +659,7 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
       const why = notToday
         ? '更正后这一餐不是当天的了，单餐建议撤回（补发不给单餐建议）'
         : notMeal
-          ? '更正后这一餐的餐次是「' + rec.餐次 + '」，单餐线只对早餐、午餐、晚餐判，单餐建议撤回'
+          ? '更正后这一餐的餐次是「' + rec.餐次 + '」，单餐建议只对早餐、午餐判（07h），单餐建议撤回'
           : '更正后这一餐的蛋白、纤维都不在单餐线下了，单餐建议撤回';
       const ch = Object.assign(
         makeCommon(ctx.schema, '建议状态变更', { 发生时间: nowIso(), 记录时间: nowIso(), 时间来源: null, 状态: '有效', 照片: [] }),
@@ -690,6 +695,12 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
 // 产品建议照过 suggest add 同一套核对（assertSuggestionLimits：单日上限、所选档上沿、UL、乳过敏）；
 //   被挡的那一行不出现（建议给不出就不能再念那句话），原因记在返回的「挡下的」里给助手看，不给用户念。
 // 旧的「全天建议」记录按重算结果替代或取消（用户标了「计划」的不动）；可叠加、先到先停，口径和单餐建议一致。
+// 07h（补丁 v0.2 §2；§2.6 由负责人 2026-12-08 定口径）：
+//   ① 触发收紧——当天要有一条晚餐记录（餐次「晚餐」、归属今天）才做全天计算；只有睡前时段的记录
+//     （加餐、产品打卡、补记）不触发。触发命令自己刚写入的那条晚餐也算数（走到这里时已经落账）。
+//   ② 全天建议写入（建议记录落账）时，当天还没兑付的「单餐」建议（当前状态「已建议」）追加「已被替换」的
+//     状态变更，替代它的建议编号指回新的全天建议；已兑付（已服用）、用户标了「计划」的不动。单日上限的
+//     「当天有效建议」按状态过滤（q.activeSuggestionsOn 只认 已建议 / 计划），标了以后名额自动让出来。
 const ALLDAY_BASIS_RE = /^全天建议：(\d{4}-\d{2}-\d{2})/;
 const DINNER_WINDOW_SLOTS = ['晚餐', '睡前'];
 
@@ -704,7 +715,7 @@ function composeDinnerLines(gaps, accepted, energyOk) {
 }
 
 function dinnerAdviceError(e) {
-  return { 结果: '没有写入', 行: [], 建议: null, 挡下的: [], 替代或取消: [], 原因: '全天建议这一步出错（' + (e && e.message ? e.message : String(e)) + '）；记录已经写入，不受影响。不重试。' };
+  return { 结果: '没有写入', 行: [], 建议: null, 挡下的: [], 替代或取消: [], 已被替换: [], 原因: '全天建议这一步出错（' + (e && e.message ? e.message : String(e)) + '）；记录已经写入，不受影响。不重试。' };
 }
 
 function writeDinnerAdvice(ctx, dataDir, date) {
@@ -712,7 +723,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   let calc = null;
   try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
   const nowSlot = calc ? targets.clockSlot(now, calc) : null;
-  const out = { 结果: '没有写入', 时段: nowSlot, 行: [], 建议: null, 挡下的: [], 替代或取消: [], 原因: null };
+  const out = { 结果: '没有写入', 时段: nowSlot, 行: [], 建议: null, 挡下的: [], 替代或取消: [], 已被替换: [], 原因: null };
   if (date !== today()) {
     out.原因 = '只对今天做晚餐后的全天建议（' + date + ' 不是今天）';
     return out;
@@ -722,6 +733,12 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     return out;
   }
   const all = q.withStatus(q.loadData(dataDir).records);
+  // 07h §2.6（负责人 2026-12-08 定）：当天要有晚餐记录才做全天计算。只有睡前时段的记录（加餐、产品打卡、补记）
+  // 不触发；触发命令自己刚写入的那条晚餐也算（走到这里时已经落账，重新读过就能看到）。
+  if (!q.mealsOn(all, date).some((m) => m.餐次 === '晚餐')) {
+    out.原因 = '当天还没有晚餐记录，不做全天计算（只有睡前、没有晚餐不触发）';
+    return out;
+  }
   const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
   if (!slotNow.可用) {
     out.原因 = slotNow.提示 || '每日目标算不出来，不写全天建议';
@@ -758,6 +775,11 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   const oursOld = q.activeSuggestionsOn(all, date).filter((s) => (ALLDAY_BASIS_RE.exec(s.依据 || '') || [])[1] === date);
   const replacedMap = new Map();
   for (const s of oursOld) if (s.当前状态 === '已建议') replacedMap.set(s.id, s);
+  // 07h §3：这次写入若成，当天还没兑付的单餐建议都会标「已被替换」——核对时先把它们的名额让出来
+  //（和旧全天建议同一个「先到先停」口径）。最后没有写成（没有建议落账）就什么都不标，账面不变。
+  for (const s of q.activeSuggestionsOn(all, date)) {
+    if (s.范围 === '单餐' && s.当前状态 === '已建议' && !replacedMap.has(s.id)) replacedMap.set(s.id, s);
+  }
   for (const item of wanted) {
     try {
       assertSuggestionLimits(ctx, all, date, [...accepted, item], replacedMap);
@@ -809,6 +831,22 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     assertValid(ctx.schema, '建议状态变更', ch);
     changes.push(ch);
   }
+  // 07h §3（补丁 v0.2 §3）：全天建议写入时，当天还没兑付的单餐建议标「已被替换」。只动当前状态「已建议」的
+  // 「单餐」建议：已兑付（已服用）、用户标了「计划」的不动；这次的全天建议记录自己（范围「全天」）不在其中。
+  // 标了以后名额自动让出来：单日上限的「当天有效建议」只认已建议 / 计划两种状态。
+  const replacedSingle = [];
+  if (sugRec) {
+    for (const s of q.activeSuggestionsOn(all, date)) {
+      if (s.范围 !== '单餐' || s.当前状态 !== '已建议') continue;
+      const ch = Object.assign(
+        makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+        { 建议编号: s.id, 新状态: '已被替换', 替代它的建议编号: sugRec.id, 原因: '晚餐记完按全天重算：这一条单餐建议由全天建议接手（07h）' }
+      );
+      assertValid(ctx.schema, '建议状态变更', ch);
+      changes.push(ch);
+      replacedSingle.push({ 建议编号: s.id, 原因: ch.原因 });
+    }
+  }
   const dietRec = Object.assign(
     makeCommon(ctx.schema, '饮食建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
     { 归属日期: date, 今天还剩: panel.slotsAfter(now, calc), 行, 关联建议: sugRec ? [sugRec.id] : [] }
@@ -823,7 +861,9 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   out.今天还剩 = dietRec.今天还剩;
   out.建议 = sugRec ? { 记录编号: sugRec.id, 产品建议: accepted } : null;
   out.挡下的 = blocked;
-  out.替代或取消 = changes.map((c) => ({ 建议编号: c.建议编号, 新状态: c.新状态, 原因: c.原因 }));
+  // 「替代或取消」只装旧「全天建议」的结果；单餐建议的「已被替换」单独走「已被替换」这一栏
+  out.替代或取消 = changes.filter((c) => c.新状态 !== '已被替换').map((c) => ({ 建议编号: c.建议编号, 新状态: c.新状态, 原因: c.原因 }));
+  out.已被替换 = replacedSingle;
   if (!行.length) out.说明 = gaps.蛋白 || gaps.纤维 ? '有缺口但建议没能给出（见「挡下的」），行里不出现那一句' : '能量不在槽里，行里只字不提（条会说状态）';
   return out;
 }

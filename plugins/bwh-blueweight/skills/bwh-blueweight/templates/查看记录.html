@@ -1395,6 +1395,7 @@
         var basis = el('td', null, s.依据);
         if (s.当前状态 === '已取消') basis.appendChild(el('div', 'muted', '这条建议已经取消'));
         else if (s.当前状态 === '被替代') basis.appendChild(el('div', 'muted', '这条建议已经被新的建议取代'));
+        else if (s.当前状态 === '已被替换') basis.appendChild(el('div', 'muted', '这条单餐建议已由晚餐后的全天建议接手'));
         tr.appendChild(basis);
         sg.appendChild(tr);
       });

@@ -269,7 +269,7 @@ function daySummary(all, date) {
 
 // 建议的统计：这段时间归属的建议，按当前状态数
 function suggestionStats(all, start, end) {
-  const out = { 提出: 0, 已建议: 0, 计划: 0, 已服用: 0, 已取消: 0, 被替代: 0 };
+  const out = { 提出: 0, 已建议: 0, 计划: 0, 已服用: 0, 已取消: 0, 被替代: 0, 已被替换: 0 };
   for (const s of q.effective(all, '建议')) {
     if (typeof s.归属日期 !== 'string' || s.归属日期 < start || s.归属日期 > end) continue;
     out.提出 += 1;
