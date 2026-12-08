@@ -2664,6 +2664,13 @@ function renderViewPage(dir, withData, prep) {
       const i = p.children.indexOf(e);
       if (i >= 0) { c._parent = p; p.children.splice(i, 1, c); }
     };
+    // 分段槽重画时先清旧线（barSeg 对每个 .px-bar__mark 调 remove()）
+    e.remove = () => {
+      const p = e._parent;
+      if (!p) return;
+      const i = p.children.indexOf(e);
+      if (i >= 0) p.children.splice(i, 1);
+    };
     // 画精灵用的 canvas 假 2d 环境：页面只往上面摆方块，不读回任何东西
     e.getContext = () => ({ fillRect() {}, fillStyle: '', imageSmoothingEnabled: false, clearRect() {} });
     Object.defineProperty(e, 'lastChild', { get: () => e.children[e.children.length - 1] || null });
@@ -2681,7 +2688,9 @@ function renderViewPage(dir, withData, prep) {
       get: () => e._text + e.children.map((c) => c.textContent).join(''),
       set: (v) => { e.children = []; e._text = v === undefined || v === null ? '' : String(v); }
     });
-    return e;
+    // 09c 起：每个元素都带 querySelector / querySelectorAll（浏览器里每个元素都有；分段槽的 barSeg 按选择器清旧线，
+    // prep 造的轨道和 querySelector 兜底补的元素都会被遍历到）
+    return enrich(e);
   }
   // 一个简单选择器（标签 / .类 / [data-*]，可以组合）在假元素上是否成立。批次 09 的页面多了按结构取子元素的写法
   const matchSel = (e, sel) => {
@@ -5257,7 +5266,7 @@ test('批次09 多样性格子（修订单 §2、§3.4、§4.4；核对表 Q7）
   ok(['validate', '--data-dir', dir], { BWH_NOW: D + 'T18:40:00+08:00' });
 });
 
-test('批次09 三条（修订单 §3.1、§3.3；核对表 A3/A5/A9、Q3、Q5、G-1）：状态词逐字、正好到线算到、超过目标蛋白叠条纹不配警告、增重不报吃多也不画竖线、维持和减重各说各的', (root) => {
+test('批次09 三条（修订单 §3.1、§3.3；核对表 A3/A5/A9、Q3、Q5、G-1；09c 分段槽规则 v1.1）：段和状态词逐字、正好到线算到、蛋白超过上限换说法不警示、增重不报吃多只有一条线、维持和减重各说各的', (root) => {
   const D = '2026-12-03';
   const mk = (name, 方向, 目标) => {
     const dir = path.join(root, name);
@@ -5271,100 +5280,109 @@ test('批次09 三条（修订单 §3.1、§3.3；核对表 A3/A5/A9、Q3、Q5�
   // 写入时刻=发生时间+5 分钟（BWH_NOW 要写全 YYYY-MM-DDTHH:mm:ss+08:00，拼错一位脚本会静默退回真实时钟）
   const at5 = (hhmm) => { const p2 = (n) => String(n).padStart(2, '0'); const parts = hhmm.split(':').map(Number); return D + 'T' + p2(parts[0]) + ':' + p2(parts[1] + 5) + ':00+08:00'; };
   const meal = (d, est, hhmm) => ok(mealArgs(d.dir, '午餐', '边界餐', est.map(String), ['--发生时间', D + 'T' + hhmm + ':00+08:00', '--时间来源', '用户说明']), { BWH_NOW: at5(hhmm) });
+  const round2 = (x) => Math.round(x * 100) / 100; // 和 panel.js 的 round2 同一口径，断言用
   const round4 = (x) => Math.round(x * 1e4) / 1e4; // 和 panel.js 的 round4 同一口径，断言用
 
-  // 减重：正好吃到上沿 / 蛋白上限 / 纤维上端（Q3：100% = 区间上端；G-1：纤维不设溢出）
+  // 减重：正好吃到减重线 / 蛋白上限 / 纤维推荐量（09c 分段槽：填充 = 摄入 ÷ 最后一条线，不封顶；线数组给页面画）
   const jian = mk('减重例', '减重', '60');
   const slot = jian.slot;
-  const lo = slot.所选.下沿;
+  const floorL = slot.不健康线;
   const hi = slot.所选.上沿;
+  const keep = slot.档位['体重维持'].上沿;
   const plo = slot.蛋白.下限;
   const phi = slot.蛋白.上限;
   const flo = slot.纤维下限;
-  const fhi = slot.纤维上端;
-  meal(jian, [hi, phi, 100, 20, fhi], '12:00');
+  assert.ok(floorL < hi && hi < keep, '前提：底线 < 减重线 < 超出线');
+  meal(jian, [hi, phi, 100, 20, flo], '12:00');
   let t = panelOf(jian.dir, D, jian.now).三条;
-  assert.strictEqual(t.能量.状态, '在槽里');
+  assert.strictEqual(t.能量.段, '减重', '正好到减重线还在「减重」段（边界含在低的一段）');
   assert.strictEqual(t.能量.词, '在减重范围里，还能吃一点');
   assert.strictEqual(t.能量.色, 'in');
   assert.strictEqual(t.能量.超出, false);
-  assert.strictEqual(t.能量.填充, 1);
-  assert.ok(Math.abs(t.能量.竖线 - round4(lo / hi)) < 1e-9, '能量竖线 = 下沿 / 上沿');
-  assert.strictEqual(t.蛋白.状态, '高于上限', '正好到蛋白上限也算到（不用 slotStatus 的严格大于）');
+  assert.strictEqual(t.能量.填充, round2(hi / keep), '填充 = 摄入 ÷ 超出线（最后一条线）');
+  assert.deepStrictEqual(t.能量.线, [round4(floorL / keep), round4(hi / keep), 1], '三条线 ÷ 超出线，从小到大，末位恒 1');
+  assert.strictEqual(t.蛋白.段, '达标', '正好到蛋白上限也算达标（边界含在达标的一段）');
   assert.strictEqual(t.蛋白.词, '到目标了');
   assert.strictEqual(t.蛋白.色, 'full');
   assert.strictEqual(t.蛋白.超出, false, '正好到线不叠条纹');
   assert.strictEqual(t.蛋白.填充, 1);
-  assert.strictEqual(t.纤维.状态, '到目标');
-  assert.strictEqual(t.纤维.词, '到目标了');
+  assert.deepStrictEqual(t.蛋白.线, [round4(plo / phi), 1], '蛋白两条线：目标线、上限线');
+  assert.strictEqual(t.纤维.段, '达标', '纤维正好到推荐量算达标');
+  assert.strictEqual(t.纤维.词, '够了');
   assert.strictEqual(t.纤维.超出, false);
   assert.strictEqual(t.纤维.填充, 1);
+  assert.deepStrictEqual(t.纤维.线, [1], '纤维一条线：推荐量');
   assert.strictEqual(t.能量.说明, PANEL_LIB.BAR_NOTES.减重);
   assert.strictEqual(t.蛋白.说明, PANEL_LIB.BAR_NOTES.蛋白);
   assert.strictEqual(t.纤维.说明, PANEL_LIB.BAR_NOTES.纤维);
-  // 再吃：能量溢出（条色灰蓝、超出 true）、蛋白严格超过（词不变、超出 true 叠条纹）、纤维过了上端还是「到目标」（G-1：纤维不设溢出）
-  meal(jian, [60, 1, 1, 1, flo], '15:00');
+  // 再吃：能量过超出线（词吃多了、色还是灰蓝——警示只在线外条纹上）、蛋白严格超过（词换「超过上限了」、叠条纹、不警示）、纤维还是「够了」
+  meal(jian, [keep - hi + 100, 1, 1, 1, flo], '15:00');
   t = panelOf(jian.dir, D, jian.now).三条;
-  assert.strictEqual(t.能量.状态, '溢出');
+  assert.strictEqual(t.能量.段, '超出', '过了超出线才是「超出」段');
   assert.strictEqual(t.能量.词, '吃多了，今天到不了减重目标');
-  assert.strictEqual(t.能量.色, 'over');
+  assert.strictEqual(t.能量.色, 'low');
   assert.strictEqual(t.能量.超出, true);
-  assert.strictEqual(t.能量.填充, 1, '比例封顶在 1');
-  assert.strictEqual(t.蛋白.词, '到目标了');
-  assert.strictEqual(t.蛋白.超出, true, '超过蛋白上限叠条纹，但不配警告文字（A9）');
-  assert.strictEqual(t.纤维.状态, '到目标', '纤维过了上端还是「到目标」，没有溢出档（G-1）');
+  assert.strictEqual(t.能量.填充, round2((keep + 100) / keep), '比例不封顶：超出的部分由线外条纹画');
+  assert.strictEqual(t.蛋白.段, '超出');
+  assert.strictEqual(t.蛋白.词, '超过上限了', '超过上限换说法（规则 v1.1 §2），不配警告文字（A9）');
+  assert.strictEqual(t.蛋白.色, 'low');
+  assert.strictEqual(t.蛋白.超出, true, '超过蛋白上限叠条纹');
+  assert.strictEqual(t.纤维.段, '达标', '纤维过了推荐量还是「够了」，没有上限档');
+  assert.strictEqual(t.纤维.词, '够了');
   assert.strictEqual(t.纤维.超出, false);
-  assert.strictEqual(t.纤维.填充, 1);
-  // 纤维过了底线、没到上端：过底线那一档
+  // 能量在所选下沿（底线之上）也是「减重」段；纤维正好到推荐量算「够了」；蛋白没到说「还没到目标」
   const guo = mk('过底线例', '减重', '60');
-  meal(guo, [guo.slot.所选.下沿, 10, 40, 8, flo], '12:00');
+  meal(guo, [guo.slot.所选.下沿, 10, 40, 8, guo.slot.纤维下限], '12:00');
   t = panelOf(guo.dir, D, guo.now).三条;
-  assert.strictEqual(t.纤维.状态, '过底线');
-  assert.strictEqual(t.纤维.词, '过了底线，离目标还差一点');
-  assert.strictEqual(t.纤维.色, 'in');
-  assert.strictEqual(t.纤维.超出, false);
-  assert.strictEqual(t.纤维.填充, round4(flo / fhi));
-  assert.strictEqual(t.纤维.竖线, round4(flo / fhi));
+  assert.strictEqual(t.能量.段, '减重', '下沿在底线之上，还是「减重」段');
+  assert.strictEqual(t.纤维.段, '达标');
+  assert.strictEqual(t.纤维.词, '够了');
+  assert.strictEqual(t.纤维.填充, 1);
+  assert.strictEqual(t.蛋白.段, '低');
+  assert.strictEqual(t.蛋白.词, '还没到目标');
 
-  // 减重没满：三条都是「还没到底线 / 还没吃够」
+  // 减重没满：能量在线（不健康线）以下才是「低」段；底线到减重线之间已经是「减重」段（过底线例验过）
   const di1 = mk('没满例', '减重', '60');
-  meal(di1, [di1.slot.所选.下沿 - 50, di1.slot.蛋白.下限 - 1, 1, 1, di1.slot.纤维下限 - 1], '12:00');
+  meal(di1, [di1.slot.不健康线 - 50, di1.slot.蛋白.下限 - 1, 1, 1, di1.slot.纤维下限 - 1], '12:00');
   t = panelOf(di1.dir, D, di1.now).三条;
+  assert.strictEqual(t.能量.段, '低', '低于不健康线（底线）才是「低」段');
   assert.strictEqual(t.能量.词, '还没吃够');
   assert.strictEqual(t.能量.色, 'low');
   assert.strictEqual(t.能量.超出, false);
-  assert.strictEqual(t.蛋白.词, '还没到底线');
+  assert.strictEqual(t.蛋白.词, '还没到目标');
   assert.strictEqual(t.蛋白.色, 'low');
-  assert.strictEqual(t.纤维.词, '还没到底线');
+  assert.strictEqual(t.纤维.词, '还没够');
 
-  // 增重：档宽度 0、不画竖线；超过目标不提示（Q5），词还是「到增重目标了」
+  // 增重：只有一条线（线数组长度 1）；超过目标不提示（Q5），词还是「到增重目标了」，比例不封顶
   const zeng = mk('增重例', '增重', '80');
   assert.strictEqual(zeng.slot.所选.宽度, 0, '增重的档下沿 = 上沿，宽度 0');
-  meal(zeng, [zeng.slot.所选.上沿, zeng.slot.蛋白.上限, 1, 1, zeng.slot.纤维上端], '12:00');
+  meal(zeng, [zeng.slot.所选.上沿, zeng.slot.蛋白.上限, 1, 1, zeng.slot.纤维下限], '12:00');
   t = panelOf(zeng.dir, D, zeng.now).三条;
   assert.strictEqual(t.能量.词, '到增重目标了');
   assert.strictEqual(t.能量.色, 'full');
-  assert.strictEqual(t.能量.竖线, null, '增重不画竖线');
+  assert.deepStrictEqual(t.能量.线, [1], '增重一条线：增重目标');
   assert.strictEqual(t.能量.超出, false);
   meal(zeng, [100, 1, 1, 1, 1], '15:00');
   t = panelOf(zeng.dir, D, zeng.now).三条;
   assert.strictEqual(t.能量.词, '到增重目标了', '超过目标还是这一句（Q5）');
   assert.strictEqual(t.能量.超出, false, '增重没有「吃多」');
-  assert.strictEqual(t.能量.填充, 1, '比例封顶在 1');
+  assert.strictEqual(t.能量.填充, round2((zeng.slot.所选.上沿 + 100) / zeng.slot.所选.上沿), '比例不封顶');
   assert.strictEqual(t.能量.说明, PANEL_LIB.BAR_NOTES.增重);
 
-  // 维持：自己的两句话
+  // 维持：自己的两句话；两条线 = 维持带下沿、上沿
   const wei = mk('维持例', '维持', '75');
   meal(wei, [wei.slot.所选.下沿 + 10, wei.slot.蛋白.下限 + 1, 1, 1, wei.slot.纤维下限 + 1], '12:00');
   t = panelOf(wei.dir, D, wei.now).三条;
   assert.strictEqual(t.能量.词, '在维持范围里');
+  assert.deepStrictEqual(t.能量.线, [round4(wei.slot.所选.下沿 / wei.slot.所选.上沿), 1], '维持两条线');
   assert.strictEqual(t.能量.说明, PANEL_LIB.BAR_NOTES.维持);
   meal(wei, [600, 1, 1, 1, 1], '15:00');
   t = panelOf(wei.dir, D, wei.now).三条;
   assert.strictEqual(t.能量.词, '吃多了');
+  assert.strictEqual(t.能量.色, 'low');
   assert.strictEqual(t.能量.超出, true);
 
-  // 近 7 天的格子（§3.7）：减重溢出画「吃多了」、增重溢出照「到位」画（Q5）、维持在内
+  // 近 7 天的格子（§3.7；09c 段名）：减重超出画「吃多了」、增重达标照「到位」画（Q5）、维持超出画「吃多」、没满画「低」
   const cells = (d) => viewData(d.dir).data.近7天.各日.at(-1).能量;
   assert.strictEqual(cells(jian), 'over');
   assert.strictEqual(cells(zeng), 'in', '增重超过目标不画吃多的格子');
@@ -5497,19 +5515,23 @@ test('批次09 近 7 天（修订单 §3.7；核对表 Q8）：只有确认完�
   const slot = ok(['ledger', '--data-dir', dir, '--日期', D(1)], { BWH_NOW: D(1) + 'T08:05:00+08:00' }).能量槽;
   const lo = slot.所选.下沿;
   const hi = slot.所选.上沿;
+  const keep = slot.档位['体重维持'].上沿;
   const plo = slot.蛋白.下限;
   const phi = slot.蛋白.上限;
   const flo = slot.纤维下限;
   const fhi = slot.纤维上端;
-  // 12-01：能量在范围内、蛋白过底线、纤维到目标；绿叶 2.5 格、水果 6 格（水果够了）；深蓝浅蓝各一份
+  assert.ok(keep - hi >= 20, '前提：减重线和超出线之间放得下「过减重线」的那一天');
+  // 12-01：能量在范围内、蛋白到目标、纤维够了；绿叶 2.5 格、水果 6 格（水果够了）；深蓝浅蓝各一份
   ok(mealArgs(dir, '午餐', '一号餐', [String((lo + hi) / 2), String(plo + 1), '1', '1', String(fhi)], ['--多样性-绿叶克数', '250', '--多样性-水果克数', '300', '--发生时间', D(1) + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D(1) + 'T12:05:00+08:00' });
   ok(servedArgs(dir, '深蓝', D(1) + 'T10:00:00+08:00'), { BWH_NOW: D(1) + 'T12:06:00+08:00' });
   ok(servedArgs(dir, '浅蓝', D(1) + 'T10:30:00+08:00'), { BWH_NOW: D(1) + 'T12:07:00+08:00' });
-  // 12-02：能量没满、蛋白没满、纤维到目标
-  ok(mealArgs(dir, '午餐', '二号餐', [String(lo - 50), String(plo - 1), '1', '1', String(fhi)], ['--发生时间', D(2) + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D(2) + 'T12:05:00+08:00' });
-  // 12-03：能量吃多了、蛋白正好到上限、纤维只过底线；豆制品折干豆 100 g = 4 格
-  ok(mealArgs(dir, '午餐', '三号餐', [String(hi + 60), String(phi), '1', '1', String(flo)], ['--折干豆克数', '100', '--折算来源', '膳食指南互换', '--发生时间', D(3) + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D(3) + 'T12:05:00+08:00' });
-  for (const n of [1, 2, 3]) ok(['day', 'complete', '--data-dir', dir, '--日期', D(n), '--完整', 'true'], { BWH_NOW: D(n) + 'T21:00:00+08:00' });
+  // 12-02：能量在不健康线以下、「低」格，蛋白没到、纤维够了（这餐不传多样性：老记录口径，格子「—」）
+  ok(mealArgs(dir, '午餐', '二号餐', [String(slot.不健康线 - 50), String(plo - 1), '1', '1', String(fhi)], ['--发生时间', D(2) + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D(2) + 'T12:05:00+08:00' });
+  // 12-03：能量过超出线、蛋白正好到上限、纤维正好到推荐量；豆制品折干豆 100 g = 4 格
+  ok(mealArgs(dir, '午餐', '三号餐', [String(keep + 60), String(phi), '1', '1', String(flo)], ['--折干豆克数', '100', '--折算来源', '膳食指南互换', '--发生时间', D(3) + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D(3) + 'T12:05:00+08:00' });
+  // 12-04：能量过减重线没到超出线、蛋白超过上限、纤维没到；不传多样性（格子「—」）
+  ok(mealArgs(dir, '午餐', '四号餐', [String(hi + 10), String(phi + 2), '1', '1', String(flo - 1)], ['--发生时间', D(4) + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D(4) + 'T12:05:00+08:00' });
+  for (const n of [1, 2, 3, 4]) ok(['day', 'complete', '--data-dir', dir, '--日期', D(n), '--完整', 'true'], { BWH_NOW: D(n) + 'T21:00:00+08:00' });
   // 「今天」跟着最新一条记录走：补一条 12-05 的加餐把当天挪到 12-05（这天没确认，不进周小结）
   ok(mealArgs(dir, '加餐', '周五加餐', ['300', '120', '40', '5', '25'], ['--发生时间', '2026-12-05T09:30:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-05T10:00:00+08:00' });
   const wk = viewData(dir).data.近7天;
@@ -5519,19 +5541,25 @@ test('批次09 近 7 天（修订单 §3.7；核对表 Q8）：只有确认完�
   for (const r of wk.各日) byDate[r.日期] = r;
   assert.strictEqual(byDate['2026-12-05'].是今天, true);
   assert.strictEqual(byDate['2026-12-01'].确认, true);
-  assert.deepStrictEqual([byDate['2026-12-01'].能量, byDate['2026-12-01'].蛋白, byDate['2026-12-01'].纤维], ['in', 'floor', 'met']);
+  // 格子按分段槽规则 v1.1 §4 的段名（09c §2.2）：能量 in/slow/over/low、蛋白 met/over/no、纤维 met/no
+  assert.deepStrictEqual([byDate['2026-12-01'].能量, byDate['2026-12-01'].蛋白, byDate['2026-12-01'].纤维], ['in', 'met', 'met']);
   assert.deepStrictEqual([byDate['2026-12-02'].能量, byDate['2026-12-02'].蛋白, byDate['2026-12-02'].纤维], ['low', 'no', 'met']);
-  assert.deepStrictEqual([byDate['2026-12-03'].能量, byDate['2026-12-03'].蛋白, byDate['2026-12-03'].纤维], ['over', 'met', 'floor']);
+  assert.deepStrictEqual([byDate['2026-12-03'].能量, byDate['2026-12-03'].蛋白, byDate['2026-12-03'].纤维], ['over', 'met', 'met']);
+  assert.deepStrictEqual([byDate['2026-12-04'].能量, byDate['2026-12-04'].蛋白, byDate['2026-12-04'].纤维], ['slow', 'over', 'no'], '过减重线、蛋白超上限、纤维没到各是一种格子');
   assert.strictEqual(byDate['2026-11-29'].能量, 'low', '没记录的日子三条照样算（能量没满），页面按「没确认」画格子');
   assert.deepStrictEqual([byDate['2026-11-29'].确认, byDate['2026-12-05'].确认], [false, false], '没确认的和今天都不算完整');
   assert.deepStrictEqual([byDate['2026-12-01'].深蓝, byDate['2026-12-01'].浅蓝, byDate['2026-12-02'].深蓝], [1, 1, 0]);
-  assert.strictEqual(byDate['2026-12-01'].绿叶格, 2.5);
+  // 多样性格子（G4）：没传多样性的日子（12-02、12-04）显示「—」，不是 0；记了的照格数给
+  assert.deepStrictEqual([byDate['2026-12-01'].绿叶格, byDate['2026-12-01'].水果格], [2.5, 6]);
+  assert.strictEqual(byDate['2026-12-02'].绿叶格, '—', 'G4：没记多样性的日子显示「—」');
   assert.strictEqual(byDate['2026-12-03'].豆制品格, 4);
+  assert.strictEqual(byDate['2026-12-04'].豆制品格, '—', 'G4：没记多样性的日子显示「—」');
   const s = wk.周小结;
-  assert.strictEqual(s.完整天数, 3);
-  assert.deepStrictEqual(s.能量, { 还没吃够: 1, 在范围内: 1, 吃多了: 1, 到目标: 0 });
-  assert.deepStrictEqual(s.蛋白, { 过底线: 2, 到目标: 1 }, '到上限那天既过底线也到目标');
-  assert.deepStrictEqual(s.纤维, { 过底线: 3, 到目标: 2 }, '到目标也算过了底线');
+  assert.strictEqual(s.完整天数, 4);
+  // 小结按段名各算几天（09c §2.2）；只有确认完整的日子进（12-05 今天没确认不进）
+  assert.deepStrictEqual(s.能量, { 低: 1, 减重: 1, 过减重线: 1, 维持: 0, 达标: 0, 超出: 1 });
+  assert.deepStrictEqual(s.蛋白, { 到目标: 3, 超过上限: 1 }, '12-04 超上限那天既到目标也超上限');
+  assert.deepStrictEqual(s.纤维, { 够了: 3 });
   assert.deepStrictEqual([s.绿叶.天数, s.绿叶.格数, s.绿叶.合格天数, s.绿叶.推荐天数], [1, 2.5, 1, 0], '「吃到的有几天」只数格数大于 0 的完整日；2.5 格那天评「合格」');
   assert.deepStrictEqual([s.水果.天数, s.水果.格数, s.水果.合格天数, s.水果.优秀天数], [1, 6, 0, 0], '6 格那天评「水果够了」：不算「合格」也不算「优秀」，各档分开数');
   assert.strictEqual(s.水果够了, 1, '6 格 ≥ 3 格，水果够了');
@@ -5572,8 +5600,8 @@ test('批次09 查看页四页（修订单 §3）：今天页的状态词、接�
   assert.strictEqual(page.ids['today-title'].textContent, '第 1 天');
   const barText = (id) => page.ids[id].textContent;
   assert.ok(barText('bar-energy').includes('还没吃够'), '能量条是脚本算的词');
-  assert.ok(barText('bar-protein').includes('还没到底线'), '蛋白条是脚本算的词');
-  assert.ok(barText('bar-fiber').includes('还没到底线'), '纤维条是脚本算的词');
+  assert.ok(barText('bar-protein').includes('还没到目标'), '蛋白条是脚本算的词（09c 叫法：蛋白说「目标」）');
+  assert.ok(barText('bar-fiber').includes('还没够'), '纤维条是脚本算的词（09c 叫法：纤维说「推荐量」，词是「还没够」）');
   // 接下来怎么吃：脚本自动写的最新一条（晚餐写入重算的那条，替掉了浅蓝打卡时的那条）
   assert.strictEqual(page.ids['advice-box'].hidden, false);
   assert.ok(page.ids['advice-time'].textContent.includes('今天还剩：睡前'));
@@ -5974,7 +6002,8 @@ test('批次09b 查看页（修订单 §2/§7）：能量条填充和竖线按 u
       { 色: 'hp', 状态: '全天蛋白还没到底线', 后文: '：睡前一小时喝一份深蓝，喝完拍一下深蓝卡。' },
       { 色: null, 状态: '无色对象的一行', 后文: '照常接在后头。' }
     ] } },
-    单餐建议: { [D]: { 早餐: [{ 色: 'hp', 状态: '这一餐蛋白不足', 后文: '，建议补一份深蓝，随餐、饭后或两餐之间都可以，喝完拍一下深蓝卡。' }] } },
+    // 09c §2.4：单餐建议按「关联记录」（餐记录 id）归位，不再是按餐次；旧建议没有这个字段就不进悬停
+    单餐建议: { [D]: { 'MEAL-1': [{ 色: 'hp', 状态: '这一餐蛋白不足', 后文: '，建议补一份深蓝，随餐、饭后或两餐之间都可以，喝完拍一下深蓝卡。' }] } },
     产品服用: { [D]: [{ id: 'PROD-1', 发生时间: D + 'T15:00:00+08:00', 产品: '浅蓝', 份数: 1, 服用方式: '自行服用', 照片: [], 算在: '下午', 只计入全天: true }] },
     体重: { 派生: {
       说明: '', 记录天数: 4, 开始日期: '2026-12-05', 起点: { 体重: 74.7, 日期: '2026-12-05' }, 目标: 66, 方向: '减重',
@@ -5994,7 +6023,8 @@ test('批次09b 查看页（修订单 §2/§7）：能量条填充和竖线按 u
     近7天: { 说明: '', 启用: false, 今天日期: D, 各日: [], 周小结: {} }
   });
 
-  // —— §7.2 能量条几何：0.72 填充 / 0.85 竖线，假 DOM 里 u=2、轨道 200px（100 格）——
+  // —— §7.2 能量条几何（09c 分段槽规则 v1.1 §3）：这组数据只有旧「竖线」字段，正好当旧数据兼容的样例（§7 测试 8）。
+  // 假 DOM 里 u=2、轨道 200px（100 格），最后一条线固定在 80 格，右边 20% 是线外区；新形状（「线」数组）的几何在 09c 专测里。——
   put(base());
   const page = renderViewPage(dir, true, ({ make, document }) => {
     for (const id of ['bar-energy', 'bar-protein', 'bar-fiber']) {
@@ -6014,17 +6044,21 @@ test('批次09b 查看页（修订单 §2/§7）：能量条填充和竖线按 u
     }
   });
   const barOf = (id) => page.ids[id];
-  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__fill').style.width, '144px', '0.72 × 100 格 × 2px，round(72) 不漂');
+  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__fill').style.width, '116px', '0.72 × 80 格 × 2px，round(57.6) 不漂');
   assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__over').style.width, '0px');
-  const eMark = barOf('bar-energy').querySelector('.px-bar__mark');
-  assert.strictEqual(eMark.style.display, 'block', '竖线看得见');
-  assert.strictEqual(eMark.style.left, '170px', '0.85 × 100 格 × 2px');
+  const eMarks = barOf('bar-energy').querySelectorAll('.px-bar__mark');
+  assert.strictEqual(eMarks.length, 2, '旧竖线 0.85 兼容成两根线：0.85 一根 + 最后一条');
+  assert.strictEqual(eMarks[0].style.left, '136px', 'round(100 × 0.8 × 0.85) × 2px');
+  assert.strictEqual(eMarks[1].className, 'px-bar__mark px-bar__mark--tgt', '最后一条线是粗线（--tgt）');
+  assert.strictEqual(eMarks[1].style.left, '158px', '固定在 80 格再往回 1 格');
   assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__label').children[0].className, 'st-over', '能量状态词的颜色类');
-  assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__fill').style.width, '100px');
-  assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__mark').style.left, '80px');
+  assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__fill').style.width, '80px');
+  const pMarks = barOf('bar-protein').querySelectorAll('.px-bar__mark');
+  assert.strictEqual(pMarks.length, 2, '旧竖线 0.4 兼容成两根线');
+  assert.strictEqual(pMarks[0].style.left, '64px', 'round(100 × 0.8 × 0.4) × 2px');
   assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__label').children[0].className, 'st-in');
-  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__fill').style.width, '200px', '超出时填充到头');
-  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__over').style.width, '100%', '超出时页面按规范把超出层整条盖上（中性色）');
+  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__fill').style.width, '160px', '填充只画到 80 格（80%），超出的部分给线外条纹');
+  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__over').style.width, '40px', '超出层从 80 格起：(1.25 − 1) × 80 格，最多画满线外区');
   assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__label').children[0].className, 'st-full-rg', '到目标的纤维词用纤维条自己的满格色');
 
   // —— §7.3 饮食建议行：旧字符串整行无色；对象形状「状态」段带色；色为 null 的对象不上色 ——
@@ -6093,6 +6127,247 @@ test('批次09b 查看页（修订单 §2/§7）：能量条填充和竖线按 u
   assert.strictEqual(tpl.includes('function show(tab)'), false, 'show 这个名字只留给字符串助手');
   const rendered = page.ids.hotbar.textContent + page.day + page.ids.weight.textContent + page.headSub + page.foot;
   assert.strictEqual(/演示数据|模拟：/.test(rendered), false, '页面上没有演示专用字样');
+});
+
+// ---------- 09c 分段槽与数据补齐（分段槽规则 v1.1 第 7 节 + 指令 §5 之 11–16） ----------
+// （§7 测试 8 的旧数据兼容在 09b 的假 DOM 测试里：那组数据只有旧「竖线」字段；测试 9 在「批次09 近 7 天」里）
+
+// §7 测试 2、3、4 的账本侧边界（正好到线各段）+「今天都到位了」按段算；测试 6（维持/增重的线数与词）在「批次09 三条」里
+test('09c 分段槽的边界段（规则 v1.1 §7 测试 2、3、4）：能量正好在超出线是「过减重线」不算到位；蛋白正好到目标线、正好到上限线都算「到目标了」；纤维正好到推荐量是「够了」', (root) => {
+  const D = '2026-12-03';
+  const mk = (name, 方向, 目标) => {
+    const dir = path.join(root, name);
+    const now = { BWH_NOW: D + 'T12:05:00+08:00' };
+    ok(panelProfileArgs(dir, 方向, 目标), now);
+    const slot = ok(['ledger', '--data-dir', dir, '--日期', D], now).能量槽;
+    assert.strictEqual(slot.可用, true, name + '：档案齐全，能量槽可用');
+    return { dir, now, slot };
+  };
+  const at5 = (hhmm) => { const p2 = (n) => String(n).padStart(2, '0'); const parts = hhmm.split(':').map(Number); return D + 'T' + p2(parts[0]) + ':' + p2(parts[1] + 5) + ':00+08:00'; };
+  const meal = (d, est, hhmm) => ok(mealArgs(d.dir, '午餐', '边界餐', est.map(String), ['--发生时间', D + 'T' + hhmm + ':00+08:00', '--时间来源', '用户说明']), { BWH_NOW: at5(hhmm) });
+
+  // 能量正好吃到超出线（维持带上沿）：段「过减重线」，词里没有「吃多」，不叠条纹，「今天都到位了」不算数（§7 测试 2）
+  const guo = mk('过线例', '减重', '60');
+  const hi = guo.slot.所选.上沿;
+  const keep = guo.slot.档位['体重维持'].上沿;
+  meal(guo, [keep, guo.slot.蛋白.下限 + 1, 1, 1, guo.slot.纤维下限 + 1], '12:00');
+  let t = panelOf(guo.dir, D, guo.now).三条;
+  assert.strictEqual(t.能量.段, '过减重线', '正好在超出线还是「过减重线」（边界含在低的一段）');
+  assert.strictEqual(t.能量.词, '过了减重线，还不算吃多');
+  assert.strictEqual(t.能量.词.includes('吃多了'), false, '过减重线的词不是「吃多了」的警示句');
+  assert.strictEqual(t.能量.超出, false, '过减重线不叠条纹');
+  assert.strictEqual(t.能量.填充, 1, '正好压在最后一条线上');
+  assert.strictEqual(PANEL_LIB.allDone(t), false, '能量「过减重线」不算「今天都到位了」');
+
+  // 蛋白正好到目标线 / 正好到上限线：都算「到目标了」（§7 测试 3；严格超过的那侧在「批次09 三条」里）
+  const bai = mk('蛋白线例', '减重', '60');
+  meal(bai, [300, bai.slot.蛋白.下限, 40, 10, bai.slot.纤维下限 + 1], '12:00');
+  t = panelOf(bai.dir, D, bai.now).三条;
+  assert.strictEqual(t.蛋白.段, '达标', '正好到目标线算「到目标了」');
+  assert.strictEqual(t.蛋白.词, '到目标了');
+  assert.strictEqual(t.蛋白.超出, false);
+  const shang = mk('上限线例', '减重', '60');
+  meal(shang, [300, shang.slot.蛋白.上限, 40, 10, shang.slot.纤维下限 + 1], '12:00');
+  t = panelOf(shang.dir, D, shang.now).三条;
+  assert.strictEqual(t.蛋白.段, '达标', '正好到上限线也算「到目标了」');
+  assert.strictEqual(t.蛋白.词.includes('吃多'), false, '蛋白的词不出现「吃多」');
+
+  // 纤维正好到推荐量：「够了」（§7 测试 4；不规律的档案用 30 那一档，07h 的专测已验，这里验规律档的边界）
+  const gui = mk('纤维线例', '减重', '60');
+  meal(gui, [300, gui.slot.蛋白.下限 + 1, 40, 10, gui.slot.纤维下限], '12:00');
+  t = panelOf(gui.dir, D, gui.now).三条;
+  assert.strictEqual(t.纤维.段, '达标');
+  assert.strictEqual(t.纤维.词, '够了');
+
+  // 「今天都到位了」的段口径（规则 v1.1 §2）：能量减重/维持/达标 + 蛋白达标或超出 + 纤维达标；段为 null 不算
+  const 条 = (e, p, f) => ({ 能量: { 段: e }, 蛋白: { 段: p }, 纤维: { 段: f } });
+  assert.strictEqual(PANEL_LIB.allDone(条('减重', '达标', '达标')), true);
+  assert.strictEqual(PANEL_LIB.allDone(条('维持', '超出', '达标')), true, '维持段 + 蛋白超出也算到位');
+  assert.strictEqual(PANEL_LIB.allDone(条('达标', '达标', '达标')), true, '增重达标也算到位');
+  assert.strictEqual(PANEL_LIB.allDone(条('过减重线', '达标', '达标')), false, '能量过减重线不算到位');
+  assert.strictEqual(PANEL_LIB.allDone(条('超出', '达标', '达标')), false);
+  assert.strictEqual(PANEL_LIB.allDone(条('减重', '低', '达标')), false);
+  assert.strictEqual(PANEL_LIB.allDone(条('减重', '达标', '低')), false);
+  assert.strictEqual(PANEL_LIB.allDone(条(null, '达标', '达标')), false, '有算出来的不算到位');
+});
+
+// §7 测试 1、5、7：新形状「线」数组的几何、填充 1.6 线外画满不溢出、端帽不压轨道（静态）
+test('09c 分段槽的画法（规则 v1.1 §7 测试 1、5、7）：三根线位置 0.8W×a / 0.8W×b / 0.8W−1u 末根 2u；填充 1.6 线外画满线外区不溢出；端帽和轨道之间 4u', (root) => {
+  const D = '2026-12-08';
+  const dir = path.join(root, '分段几何');
+  fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  const 条 = (o) => Object.assign({ 填充: null, 线: null, 段: null, 词: null, 色: 'low', 超出: false, 说明: null }, o);
+  const data = {
+    计算基准时间: D + 'T21:04:00+08:00',
+    数据问题: 0,
+    档案: { 昵称: '分段例', 性别: '女', 身高: 160, 档案记录: 'PROF-1' },
+    日期列表: [D],
+    账本: { [D]: { 完整: false, 已摄入: null, 含产品摄入: { 全天: {} }, 能量槽: null,
+      面板: { 三条: {
+        能量: 条({ 填充: 1.6, 线: [0.5, 0.8, 1], 段: '超出', 词: '吃多了，今天到不了减重目标', 色: 'low', 超出: true }),
+        蛋白: 条({ 填充: 0.3, 线: [0.75, 1], 段: '低', 词: '还没到目标', 色: 'low' }),
+        纤维: 条({ 填充: 2, 线: [1], 段: '达标', 词: '够了', 色: 'full' })
+      }, 目标类型: '减重', 多样性: null, 记录条数: 0, 都到位: false },
+      产品: { 已服用: { 深蓝: 0, 浅蓝: 0 } } } },
+    建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: { [D]: [] },
+    体重: { 派生: null, 记录: {} },
+    已更正: {}, 已撤销: {}, 周对比: [],
+    面板基础: { 今天日期: D, 开始日期: D, 第N天: 1, 连续记录天数: 0, 时段表: {}, 近7天启用: false, 多样性每格: {} },
+    知识卡片: [],
+    近7天: { 说明: '', 启用: false, 今天日期: D, 各日: [], 周小结: {} }
+  };
+  fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(data) + ';\n', 'utf8');
+  const page = renderViewPage(dir, true, ({ make, document }) => {
+    for (const id of ['bar-energy', 'bar-protein', 'bar-fiber']) {
+      const node = document.getElementById(id);
+      const track = make('div');
+      track.className = 'px-bar__track';
+      track.clientWidth = 200; // 100 个美术像素，u=2px
+      for (const cls of ['px-bar__fill', 'px-bar__over']) {
+        const c = make('div');
+        c.className = cls;
+        track.appendChild(c);
+      }
+      const label = make('span');
+      label.className = 'px-bar__label';
+      node.appendChild(track);
+      node.appendChild(label);
+    }
+  });
+  const barOf = (id) => page.ids[id];
+  // 能量：线 [0.5, 0.8, 1] → round(80×0.5)=40、round(80×0.8)=64、最后一条 80−1=79（2u 粗线）；填充 1.6 → 线外层画满 20 格，不再变长
+  const eMarks = barOf('bar-energy').querySelectorAll('.px-bar__mark');
+  assert.strictEqual(eMarks.length, 3, '三根线一根不少');
+  assert.deepStrictEqual(eMarks.map((m) => m.style.left), ['80px', '128px', '158px'], '0.8W×a、0.8W×b、0.8W−1u，u=2px');
+  assert.strictEqual(eMarks[2].className, 'px-bar__mark px-bar__mark--tgt', '最后一条是 2u 粗线');
+  assert.strictEqual(eMarks[2].style.width, undefined, '粗线宽度是 CSS 给的（--tgt），页面不写内联宽');
+  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__fill').style.width, '160px', '填充只画到 80 格');
+  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__over').style.width, '40px', '填充 1.6：线外层画满线外区（20 格）不溢出');
+  // 蛋白：线 [0.75, 1] → round(60)=60 格；纤维：线 [1] → 只有粗线一根
+  const pMarks = barOf('bar-protein').querySelectorAll('.px-bar__mark');
+  assert.strictEqual(pMarks.length, 2);
+  assert.deepStrictEqual(pMarks.map((m) => m.style.left), ['120px', '158px']);
+  const fMarks = barOf('bar-fiber').querySelectorAll('.px-bar__mark');
+  assert.strictEqual(fMarks.length, 1, '纤维只有推荐量一根线');
+  assert.strictEqual(fMarks[0].className, 'px-bar__mark px-bar__mark--tgt');
+  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__over').style.width, '40px', '纤维过线后的部分画在线外区，是好事');
+
+  // 端帽不压轨道（§7 测试 7，静态）：网格间距 3u + 端帽右边距 1u = 4u；09c 的覆盖规则要排在旧的「压住 −6u」规则后面（同优先级靠后赢）
+  const tpl = readSkill('templates/查看记录.html');
+  const capFix = tpl.indexOf('.px-bar__cap { margin-right: var(--px); }');
+  const capOld = tpl.indexOf("margin-right: calc(var(--px) * -6)");
+  assert.ok(capFix > 0, '模板里写着端帽右边距 1u');
+  assert.ok(capOld > 0 && capFix > capOld, '端帽不压轨道的规则排在旧「压住 −6u」规则后面，照 CSS 覆盖');
+  assert.ok(tpl.includes('grid-template-columns: auto 1fr auto; align-items: center; gap: calc(var(--px) * 3)'), '条内网格间距 3u + 端帽 1u = 4u');
+  // 线外条纹配色（规则 §3）：能量 Slate/Line 交替（警示）；蛋白、纤维本色阶亮部/固有色（不警示）
+  assert.ok(/\.px-bar--nt \.px-bar__over \{[^}]*c-slate/.test(tpl), '能量的线外条纹用 Slate/Line');
+  assert.ok(/\.bars \.px-bar__over \{[^}]*var\(--l\)[^}]*var\(--b\)/.test(tpl), '蛋白、纤维的线外条纹用亮部/固有色');
+  // 线外区底纹一直画着：三条的轨道里各有一个 .px-bar__zone3，样式是 Navy 竖纹
+  assert.strictEqual(tpl.split('<div class="px-bar__zone3">').length - 1, 3, '三条的轨道各有线外区底纹');
+  assert.ok(/\.px-bar__zone3 \{[^}]*c-navy/.test(tpl), '底纹是 Navy 竖纹');
+});
+
+// 指令 §5 之 11（叫法）：蛋白、纤维的输出不再出现「底线」，能量「底线」不受影响；页面上没有「便秘」「排便」（§7 测试 4）
+// 指令 §5 之 14：全套卡片 6 张（00、01、02、03、04、07），07 体重卡一起、能点开放大
+test('09c 叫法与卡片（指令 §5 之 11、14；规则 §7 测试 4）：句子和页面不再对蛋白纤维说「底线」、能量「底线」保留、页面不提便秘；assets 六张卡、07 能放大', () => {
+  // 建议句的出处（panel.js）里：蛋白说「目标」、纤维说「推荐量」；能量说明里「底线」保留
+  const L = PANEL_LIB;
+  for (const s of [L.DINNER_ADVICE_LINES.蛋白, L.DINNER_ADVICE_LINES.纤维, L.MEAL_ADVICE_SENTENCES.深蓝.条件句, L.MEAL_ADVICE_SENTENCES.浅蓝.条件句]) {
+    assert.strictEqual(s.includes('底线'), false, '蛋白/纤维的句子不出现「底线」：「' + s + '」');
+  }
+  assert.ok(L.DINNER_ADVICE_LINES.蛋白.includes('目标'), '蛋白说「目标」');
+  assert.ok(L.DINNER_ADVICE_LINES.纤维.includes('推荐量'), '纤维说「推荐量」');
+  assert.ok(L.BAR_NOTES.减重.includes('底线'), '能量的「底线」不受影响');
+  // 条的说明、状态词逐字（规则 v1.1 §2、§5 的三段说明文字）
+  assert.strictEqual(L.BAR_NOTES.减重, '能量三条线：底线、减重线、超出线。两条细线之间是减重范围，过了减重线还不算吃多，过了粗线（超出线）才是吃多了。');
+  assert.strictEqual(L.BAR_NOTES.维持, '能量两条线：两线之间是维持范围，过了粗线是吃多了。');
+  assert.strictEqual(L.BAR_NOTES.增重, '能量一条线：到了就是到增重目标了。');
+  assert.strictEqual(L.BAR_NOTES.蛋白, '蛋白两条线：细线是目标，粗线是上限。到细线就到目标了，过了粗线说一声「超过上限了」。');
+  assert.strictEqual(L.BAR_NOTES.纤维, '膳食纤维一条线：推荐量。没到是还没够，到了就够了。');
+  // 文档、页面、CLI 一行里都不许「底线」挨着蛋白/纤维（防止旧叫法回潮；能量相关的「底线」不受限）
+  const files = ['project/营养卡速查.md', 'project/营养卡.md', 'project/产品卡.md', 'SKILL.md',
+    'scripts/bw.js', 'scripts/README.md', 'templates/查看记录.html'];
+  for (const f of files) {
+    const lines = readSkill(f).split('\n');
+    lines.forEach((line, i) => {
+      const hit = line.includes('底线') && (line.includes('蛋白') || line.includes('纤维') || line.includes('膳食纤维'));
+      assert.strictEqual(hit, false, f + ':' + (i + 1) + ' 「底线」和蛋白/纤维出现在同一句');
+    });
+  }
+  // 页面上不出现「便秘」「排便」（不规律的判断只在档案里，面板不提）
+  const tpl = readSkill('templates/查看记录.html');
+  assert.strictEqual(tpl.includes('便秘'), false, '页面上没有「便秘」');
+  assert.strictEqual(tpl.includes('排便'), false, '页面上没有「排便」');
+  // 近 7 天的新色格：c-e-slow（过减重线）、c-p-over（蛋白超上限）在（page.css 12-08 版经 build_view_inlines 注入模板）。
+  // 旧的 c-p-floor、c-f-floor 还留在 CardS 的 page.css 里（负责人的规范文件，模板注入块照它逐字回填）——
+  // 页面侧已经没有格子会发这两个类（近 7 天的桶只出 met/over/no/in/slow/low），等负责人改 page.css 时一起清，见批次报告。
+  for (const s of ['c-e-slow', 'c-p-over']) assert.ok(tpl.includes(s), '模板有新色格：「' + s + '」');
+  // 全套卡片：assets/cards 六张，编号对上；模板的 CARD_META 一一对应，每张可点开放大（灯箱）
+  const cardsDir = path.join(path.dirname(SKILL_DIR), '..', 'assets', 'cards');
+  const got = fs.readdirSync(cardsDir).map((f) => /BWH-BLUEWEIGHT-(\d{2})\.jpg/.exec(f)).filter(Boolean).map((m) => m[1]).sort();
+  assert.deepStrictEqual(got, ['00', '01', '02', '03', '04', '07'], 'assets/cards 六张：00–04 + 07 体重卡');
+  for (const id of got) assert.ok(tpl.includes("id: '" + id + "'"), 'CARD_META 里有 ' + id);
+  assert.ok(tpl.includes("'放大 ' + c.name"), '每张卡可点开放大（aria-label）');
+  assert.ok(tpl.includes("lb.querySelector('img')") && tpl.includes('lb.hidden = false'), '点卡片打开灯箱');
+  // page.css（12-08 版）的色格已由 build_view_inlines 注入模板，模板里查过即可；CardS 仓库那份样式由 CardS 自己的核对把守
+});
+
+// 指令 §5 之 12（缺口 G2）+ §2.3（依据句叫法）+ 规则 §7 测试 10（重建后三条逐字节一致）
+test('09c 单餐建议挂到那一餐（指令 §5 之 12、缺口 G2）：建议记录带 关联记录、查看页按餐记录 id 归位；更正这一餐建议撤回；全天建议关联为空、依据说「目标 / 推荐量」；删派生重建三条逐字节一致', (root) => {
+  const D = '2026-12-03';
+  const dir = path.join(root, '关联');
+  ok(mealTriggerProfileArgs(dir, false), { BWH_NOW: D + 'T07:00:00+08:00' });
+  // 早餐两条缺口 → 两份单餐建议，都带上这一餐的记录 id（G2）
+  const r1 = ok(mealArgs(dir, '早餐', '测试餐', TRIG_EST_LOW, ['--发生时间', D + 'T08:00:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T08:05:00+08:00' });
+  const mealId = r1.记录.id;
+  assert.deepStrictEqual(r1.建议.单子.map((x) => x.产品), ['深蓝', '浅蓝']);
+  let data = viewData(dir).data;
+  // 落盘的建议记录带 关联记录（07g 的建议.jsonl 直读法；查看页数据有意不带这个字段——页面按单餐建议的归位表用）
+  const sugRec = fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.id === r1.建议.记录编号);
+  assert.strictEqual(sugRec.关联记录, mealId, '单餐建议带上这一餐的记录 id');
+  assert.strictEqual(sugRec.范围, '单餐');
+  // 查看页数据按餐记录 id 归位（不再是按餐次）：句子和颜色都读得到
+  const under = data.单餐建议[D][mealId];
+  assert.ok(Array.isArray(under), '单餐建议挂在这一餐下面');
+  assert.deepStrictEqual(under.map((x) => [x.色, x.状态]), [['hp', '这一餐蛋白不足'], ['rg', '这一餐膳食纤维不足']], '悬停句子带色、逐字');
+  // 更正这一餐：蛋白、纤维都补到线上 → 整条建议撤回（两份产品在同一条记录里，07g 的重判照旧，
+  // 看「依据」前缀、不看关联字段），悬停里空了
+  const c1 = ok(['correct', '--data-dir', dir, '--id', mealId, '--蛋白', '30', '--膳食纤维', '9'], { BWH_NOW: D + 'T09:00:00+08:00' });
+  assert.strictEqual(c1.建议复查.撤回了.length, 1, '两份产品在同一条建议记录里，整条撤回');
+  assert.strictEqual(c1.建议复查.撤回了[0].编号, r1.建议.记录编号);
+  data = viewData(dir).data;
+  const gone = (data.单餐建议[D] || {})[mealId];
+  assert.ok(gone === undefined || gone.length === 0, '撤回后悬停里没有了');
+  // 晚餐缺口 → 全天建议：关联为空（不挂哪一餐），依据句说「低于目标 / 低于推荐量」（09c §2.3）。
+  // 早餐更正后纤维已有 9，晚餐带 线−20 保证全天纤维还在线下，两条依据句都出现
+  const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
+  const slot = ok(['ledger', '--data-dir', dir, '--日期', D], evening).能量槽;
+  const r2 = ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, slot.纤维下限 - 20].map(String), ['--发生时间', D + 'T19:00:00', '--时间来源', '用户说明']), evening);
+  assert.strictEqual(r2.全天建议.结果, '已写入');
+  const sug2Rec = fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.id === r2.全天建议.建议.记录编号);
+  assert.strictEqual(sug2Rec.关联记录, null, '全天建议不挂哪一餐');
+  assert.strictEqual(sug2Rec.范围, '全天');
+  assert.ok(sug2Rec.依据.includes('低于目标') && sug2Rec.依据.includes('低于推荐量'), '依据句叫法：' + sug2Rec.依据);
+  assert.strictEqual(sug2Rec.依据.includes('低于底线'), false, '依据里不再出现「低于底线」');
+  data = viewData(dir).data;
+  assert.ok(data.饮食建议[D].行.every((x) => !JSON.stringify(x).includes('底线')), '「接下来怎么吃」的行里没有「底线」');
+  // 规则 §7 测试 10：删掉派生重建，三条逐字节一致（数据文件整体的一致性由 ⑧ 把关，这里点名字段）
+  const before = JSON.stringify(data.账本[D].面板.三条);
+  fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
+  ok(['view', '--data-dir', dir], { BWH_NOW: D + 'T20:05:00+08:00' });
+  assert.strictEqual(JSON.stringify(viewData(dir).data.账本[D].面板.三条), before, '重建后三条逐字节一致');
+});
+
+// 指令 §5 之 16：claude plugin validate --strict 通过（本机没有 claude 命令就跳过，不算失败）
+test('09c 插件校验（指令 §5 之 16）：claude plugin validate --strict 通过', () => {
+  const r = spawnSync('claude', ['plugin', 'validate', 'plugins/bwh-blueweight', '--strict'], { encoding: 'utf8', shell: process.platform === 'win32', cwd: REPO_ROOT });
+  if (r.error || r.status === null) {
+    assert.ok(true, '本机没有 claude 命令（' + (r.error && r.error.code) + '），跳过这一条');
+    return;
+  }
+  assert.strictEqual(r.status, 0, 'validate --strict 应当通过：' + (r.stdout || '') + (r.stderr || ''));
+  assert.ok((r.stdout + r.stderr).includes('Validation passed'), '输出带「Validation passed」');
 });
 
 t.done();

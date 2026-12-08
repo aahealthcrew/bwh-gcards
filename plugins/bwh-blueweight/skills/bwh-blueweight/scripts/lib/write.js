@@ -604,7 +604,9 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
   const now = nowIso();
   const sugRec = Object.assign(
     makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
-    { 归属日期: date, 范围: '单餐', 缺口, 食物建议: null, 产品建议: advice, 依据: suggestMealBasis(rec.id, basisLines) }
+    // 关联记录（09c §2.4，缺口 G2）：这条建议挂在哪一餐（饮食记录的 id），查看页按它放进那一餐的悬停；
+    // 更正 / 撤销重判照旧走「依据」前缀（rejudgeMealAdvice），这个字段只给查看页归位用
+    { 归属日期: date, 范围: '单餐', 缺口, 食物建议: null, 产品建议: advice, 依据: suggestMealBasis(rec.id, basisLines), 关联记录: rec.id }
   );
   assertValid(ctx.schema, '建议', sugRec);
   store.append(fileOf(dataDir, ctx.schema, '建议'), [sugRec]);
@@ -684,8 +686,9 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
 // 在写入成功以后按全天重算一次，自动追加两条记录（都只追加，不改旧行）：
 //   建议（范围「全天」，依据以「全天建议：<归属日期>」开头）——有产品建议才写；
 //   饮食建议（新类型，id 前缀 DIET）——每次触发都写一条，同一天取记录时间最新的一条；行可能为空数组（没有要建议的）。
-// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字）：全天蛋白没到底线 → 睡前一小时喝一份深蓝；
-//   全天纤维没到底线 → 晚餐后喝一份浅蓝；都到位（能量在槽里 + 蛋白、纤维都过底线）→ 只有一句「今天都到位了。」。
+// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字；09c §2.3 改叫法）：全天蛋白还没到目标 → 睡前一小时喝一份深蓝；
+//   全天膳食纤维还没到推荐量 → 晚餐后喝一份浅蓝；都到位（能量在减重/维持/达标段 + 蛋白达标或超出 + 纤维达标）
+//   → 只有一句「今天都到位了。」。
 //   顺序先蛋白、再纤维（P6）；行里不出现千卡和克数（P10、Q2）。只说今天，不给明天的建议（§10.3）。
 // 和 suggest add 的两条不同（都记批次报告）：
 //   ① 不要求「当天已确认完整」——§10.6 是晚餐后窗口的自动重算，修订单没有把「确认后」这条搬过来；
@@ -702,7 +705,7 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
 const ALLDAY_BASIS_RE = /^全天建议：(\d{4}-\d{2}-\d{2})/;
 const DINNER_WINDOW_SLOTS = ['晚餐', '睡前'];
 
-// 「行」的取舍：缺口在、建议也过得了核对，那行才出现；两个缺口都没有且能量在槽里，才是「今天都到位了。」
+// 「行」的取舍：缺口在、建议也过得了核对，那行才出现；两个缺口都没有且能量在「减重 / 维持 / 达标」段，才是「今天都到位了。」
 // （缺口在但建议被挡下 → 不出「都到位」，也不出那一行——只让页面的条说状态）。
 function composeDinnerLines(gaps, accepted, energyOk) {
   const 行 = [];
@@ -762,7 +765,11 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     蛋白: Boolean(slotNow.蛋白 && typeof got.蛋白 === 'number' && got.蛋白 < slotNow.蛋白.下限),
     纤维: Boolean(typeof slotNow.纤维下限 === 'number' && typeof got.膳食纤维 === 'number' && got.膳食纤维 < slotNow.纤维下限)
   };
-  const energyOk = Boolean(slotNow.所选 && targets.slotStatus(got.能量, slotNow.所选.下沿, slotNow.所选.上沿, '能量') === '在槽里');
+  // 能量「到位」的口径（09c §2.1，分段槽规则 v1.1 §2）：能量在「减重 / 维持 / 达标」段才算，
+  // 取代批次 09 的 slotStatus === '在槽里'——下端从所选档下沿放宽到不健康减重线（底线），上端不变；
+  // 「过减重线」「超出」都不算到位。触发数（蛋白目标线、纤维推荐量）不变。
+  const 三条Now = panel.barStates(slotNow, intake);
+  const energyOk = Boolean(三条Now.能量 && (三条Now.能量.段 === '减重' || 三条Now.能量.段 === '维持' || 三条Now.能量.段 === '达标'));
   // 逐条过 suggest add 同一套核对；先到的先占名额，被挡的不报错、行里不出现
   const accepted = [];
   const blocked = [];
@@ -794,16 +801,18 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     const basisLines = [];
     if (gaps.蛋白 && accepted.some((x) => x.产品 === '深蓝')) {
       缺口.蛋白 = Math.round((slotNow.蛋白.下限 - got.蛋白) * 100) / 100;
-      // 依据里的数四舍五入到两位：几餐和产品加起来会带出一长串小数尾巴，这条要写到查看页上
-      basisLines.push('全天蛋白 ' + (Math.round(got.蛋白 * 100) / 100) + ' 低于底线 ' + (Math.round(slotNow.蛋白.下限 * 100) / 100));
+      // 依据里的数四舍五入到两位：几餐和产品加起来会带出一长串小数尾巴，这条要写到查看页上。
+      // 叫法（09c §2.3，分段槽规则 v1.1 §6）：蛋白说「目标」、纤维说「推荐量」，不再说「底线」
+      basisLines.push('全天蛋白 ' + (Math.round(got.蛋白 * 100) / 100) + ' 低于目标 ' + (Math.round(slotNow.蛋白.下限 * 100) / 100));
     }
     if (gaps.纤维 && accepted.some((x) => x.产品 === '浅蓝')) {
       缺口.膳食纤维 = Math.round((slotNow.纤维下限 - got.膳食纤维) * 100) / 100;
-      basisLines.push('全天膳食纤维 ' + (Math.round(got.膳食纤维 * 100) / 100) + ' 低于底线 ' + (Math.round(slotNow.纤维下限 * 100) / 100));
+      basisLines.push('全天膳食纤维 ' + (Math.round(got.膳食纤维 * 100) / 100) + ' 低于推荐量 ' + (Math.round(slotNow.纤维下限 * 100) / 100));
     }
     sugRec = Object.assign(
       makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
-      { 归属日期: date, 范围: '全天', 缺口, 食物建议: null, 产品建议: accepted, 依据: '全天建议：' + date + '；' + basisLines.join('；') + (blocked.length ? '；另一条建议被核对挡下' : '') }
+      // 全天建议不挂哪一餐：关联记录是 null（09c §2.4；单餐建议才带餐记录的 id）
+      { 归属日期: date, 范围: '全天', 缺口, 食物建议: null, 产品建议: accepted, 依据: '全天建议：' + date + '；' + basisLines.join('；') + (blocked.length ? '；另一条建议被核对挡下' : ''), 关联记录: null }
     );
     assertValid(ctx.schema, '建议', sugRec);
   }
@@ -862,7 +871,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   // 「替代或取消」只装旧「全天建议」的结果；单餐建议的「已被替换」单独走「已被替换」这一栏
   out.替代或取消 = changes.filter((c) => c.新状态 !== '已被替换').map((c) => ({ 建议编号: c.建议编号, 新状态: c.新状态, 原因: c.原因 }));
   out.已被替换 = replacedSingle;
-  if (!行.length) out.说明 = gaps.蛋白 || gaps.纤维 ? '有缺口但建议没能给出（见「挡下的」），行里不出现那一句' : '能量不在槽里，行里只字不提（条会说状态）';
+  if (!行.length) out.说明 = gaps.蛋白 || gaps.纤维 ? '有缺口但建议没能给出（见「挡下的」），行里不出现那一句' : '能量不在「减重 / 维持 / 达标」段，行里只字不提（条会说状态）';
   return out;
 }
 

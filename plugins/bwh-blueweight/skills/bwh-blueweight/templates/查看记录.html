@@ -327,10 +327,20 @@
   .px-bar--nt { --o: var(--c-abyss); --s: var(--c-slate); --b: var(--c-line); --l: var(--c-mist); --h: var(--c-paper); }
   .px-bar--nt .px-bar__over { background: repeating-linear-gradient(to right, var(--c-slate) 0 calc(var(--px) * 2), var(--c-line) 0 calc(var(--px) * 4)); }
   .px-bar__mark { position: absolute; top: 0; bottom: 0; width: var(--px); background: var(--c-sky); z-index: 2; }
+  /* 2026-12-08 分段槽（分段槽规则_v1.1.md）：端帽不压轨道，留 4u；最后一条线在 80%，右边 20% 是线外区；线由页面按 `线` 数组生成 */
+  .px-bar__cap { margin-right: var(--px); }
+  .px-bar__zone3 { position: absolute; top: 0; bottom: 0; right: 0; z-index: 0;
+    background: repeating-linear-gradient(to right, var(--c-navy) 0 var(--px), transparent 0 calc(var(--px) * 3)); opacity: .7; }
+  .bars .px-bar__fill { position: relative; z-index: 1; }
+  .bars .px-bar__over { z-index: 1; height: 100%;
+    background: repeating-linear-gradient(to right, var(--l) 0 calc(var(--px) * 2), var(--b) 0 calc(var(--px) * 4)); }
+  .bars .px-bar--nt .px-bar__over { background: repeating-linear-gradient(to right, var(--c-slate) 0 calc(var(--px) * 2), var(--c-line) 0 calc(var(--px) * 4)); }
+  .px-bar__mark--tgt { width: calc(var(--px) * 2); background: var(--c-paper); z-index: 3; }
   .bars { display: grid; gap: calc(var(--px) * 6); }
   .bar-row { display: grid; grid-template-columns: calc(var(--px) * 34) 1fr; gap: calc(var(--px) * 4); align-items: center; }
   .bar-row .px-bar__label { min-width: calc(var(--px) * 100); }
-  .px-bar--hp .px-bar__mark, .px-bar--rg .px-bar__mark { background: var(--c-paper); }
+  .px-bar--hp .px-bar__mark, .px-bar--rg .px-bar__mark { background: var(--c-mist); }
+  .px-bar--hp .px-bar__mark--tgt, .px-bar--rg .px-bar__mark--tgt { background: var(--c-paper); }
   .vrow { display: grid; grid-template-columns: calc(var(--px) * 50) 1fr auto; gap: calc(var(--px) * 4); align-items: center; padding: calc(var(--px) * 3) 0; }
   .vrow + .vrow { box-shadow: inset 0 var(--px) 0 0 var(--c-navy); }
   .icons { display: flex; flex-wrap: wrap; gap: var(--px); align-items: center; }
@@ -373,6 +383,8 @@
   .cell { display: inline-block; width: calc(var(--px) * 10); height: calc(var(--px) * 10); box-shadow: inset 0 0 0 var(--px) var(--c-abyss); vertical-align: middle; }
   .c-e-in { background: var(--c-line); }
   .c-e-low { background: var(--c-slate); opacity: .45; }
+  .c-e-slow { background: linear-gradient(to top, var(--c-line) 0 50%, var(--c-slate) 50%); }
+  .c-p-over { background: repeating-linear-gradient(to right, var(--hp-l) 0 var(--px), var(--hp-b) 0 calc(var(--px) * 2)); }
   .c-e-over { background: repeating-linear-gradient(to right, var(--c-slate) 0 var(--px), var(--c-line) 0 calc(var(--px) * 2)); }
   .c-p-met { background: var(--hp-b); }
   .c-p-floor { background: linear-gradient(to top, var(--hp-s) 0 50%, var(--c-slate) 50%); }
@@ -474,19 +486,19 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
             <div class="bar-row"><span class="dim">能量</span>
               <div class="px-bar px-bar--nt" id="bar-energy" role="meter" aria-label="能量">
                 <i data-sprite="bolt" data-scale="u" class="px-bar__cap"></i>
-                <div class="px-bar__track"><div class="px-bar__fill"></div><div class="px-bar__over"></div><div class="px-bar__mark"></div></div>
+                <div class="px-bar__track"><div class="px-bar__zone3"></div><div class="px-bar__fill"></div><div class="px-bar__over"></div></div>
                 <span class="px-bar__label px-t1"></span>
               </div></div>
             <div class="bar-row"><span class="dim">蛋白</span>
               <div class="px-bar px-bar--hp" id="bar-protein" role="meter" aria-label="蛋白">
                 <i data-sprite="heart" data-scale="u" class="px-bar__cap"></i>
-                <div class="px-bar__track"><div class="px-bar__fill"></div><div class="px-bar__over"></div><div class="px-bar__mark"></div></div>
+                <div class="px-bar__track"><div class="px-bar__zone3"></div><div class="px-bar__fill"></div><div class="px-bar__over"></div></div>
                 <span class="px-bar__label px-t1"></span>
               </div></div>
             <div class="bar-row"><span class="dim">膳食纤维</span>
               <div class="px-bar px-bar--rg" id="bar-fiber" role="meter" aria-label="膳食纤维">
                 <i data-sprite="flame" data-scale="u" class="px-bar__cap"></i>
-                <div class="px-bar__track"><div class="px-bar__fill"></div><div class="px-bar__over"></div><div class="px-bar__mark"></div></div>
+                <div class="px-bar__track"><div class="px-bar__zone3"></div><div class="px-bar__fill"></div><div class="px-bar__over"></div></div>
                 <span class="px-bar__label px-t1"></span>
               </div></div>
           </div>
@@ -563,12 +575,12 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
       <table class="week" id="week"></table>
       <div class="chart-legend mute" id="week-legend">
         <span><span class="cell c-e-in"></span> <span id="week-legend-energy">能量在减重范围里</span></span>
-        <span><span class="cell c-e-low"></span> 还没吃够 / 没到底线</span>
+        <span><span class="cell c-e-slow"></span> 过了减重线，不算吃多</span>
         <span><span class="cell c-e-over"></span> 吃多了</span>
-        <span><span class="cell c-p-floor"></span> 蛋白过底线</span>
+        <span><span class="cell c-e-low"></span> 还没吃够 / 没到</span>
         <span><span class="cell c-p-met"></span> 蛋白到目标</span>
-        <span><span class="cell c-f-floor"></span> 膳食纤维过底线</span>
-        <span><span class="cell c-f-met"></span> 膳食纤维到目标</span>
+        <span><span class="cell c-p-over"></span> 蛋白超过上限</span>
+        <span><span class="cell c-f-met"></span> 膳食纤维够了</span>
         <span><span class="cell c-unconf"></span> 没确认全天，不评</span>
         <span><span class="cell c-tbd"></span> 今天还没结束</span>
       </div>
@@ -619,9 +631,9 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
         <li>这一页只在你的电脑上，数据不会上传。数字是助手看照片估的，所以都带「约」；本页内容为健康科普，不构成诊疗建议。</li>
         <li>真实的面板由助手每次记录后自动更新，用户只需要打开就是最新的。</li>
         <li>面板只看不写：打卡始终是「拍卡交给助手」。</li>
-        <li>早餐、午餐记完：这一餐蛋白不足，建议补一份深蓝；膳食纤维不足，建议补一份浅蓝。什么时候喝由用户定，拍卡时记。晚餐记完：把全天加起来算一次，蛋白没到底线建议睡前一小时喝深蓝，膳食纤维没到底线建议晚餐后喝浅蓝。面板不显示判断用的数。</li>
+        <li>早餐、午餐记完：这一餐蛋白不足，建议补一份深蓝；膳食纤维不足，建议补一份浅蓝。什么时候喝由用户定，拍卡时记。晚餐记完：把全天加起来算一次，蛋白没到目标建议睡前一小时喝深蓝，膳食纤维没到推荐量建议晚餐后喝浅蓝。面板不显示判断用的数。</li>
         <li>聚餐、两人同桌：用户只说了人数，每样按人数平分记，记录上标「1/2」这类记号，哪样多吃少吃可以再改。</li>
-        <li>面板不写数字，只说状态：能量看还没吃够、在减重范围里、吃多了；蛋白和膳食纤维先过底线，吃到目标最好。没吃够时先补蛋白。</li>
+        <li>面板不写数字，只说状态：能量看还没吃够、在减重范围里、过了减重线还不算吃多、吃多了；蛋白到目标最好，超过上限只说一声；膳食纤维到了推荐量就够了。没吃够时先补蛋白。</li>
         <li>绿叶蔬菜 100 g 一格（2 格合格、4 格推荐），水果 50 g 一格（1 格合格、2 格优秀、3 格及以上提示水果够了），豆制品折合干大豆 25 g 一格（1 格合格、2 格及以上优秀）。</li>
         <li id="about-week">「近 7 天」还没打开。</li>
         <li>体重卡（BWH-BLUEWEIGHT-07）已定稿 v1.0。</li>
@@ -1246,21 +1258,47 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     }
   })();
 
-  // ---------- 今天：条上的状态词颜色（色由脚本给：low 灰蓝 / in 白 / over 灰蓝 / full 按条配） ----------
+  // ---------- 今天：条上的状态词颜色（色由脚本给：low 灰蓝 / in 白 / full 按条配；超出段也是灰蓝，规则 v1.1 §2） ----------
   function wordClass(条, fullCls) {
     if (条.色 === 'full') return fullCls;
     return { low: 'st-low', in: 'st-in', over: 'st-over' }[条.色] || 'st-in';
   }
-  // 竖线位置：round(轨道总 u × 竖线比例) 个 u（规范 §4.1）；包里的 setBar 不管竖线，页面照团队展示面板的算法补
-  function setMark(node, m) {
-    var mark = node.querySelector('.px-bar__mark');
-    if (!mark) return;
-    if (m === null || m === undefined) { mark.style.display = 'none'; return; }
+  // 分段槽画法（09c 指令 §3，主依据《分段槽规则 v1.1》§3；算法照演示页 barSeg）：
+  // 最后一条线固定在槽长 80%（TGT），右边 20% 是线外区（.px-bar__zone3 底纹，一直画着）；
+  // 填充画到 min(填充, 1) × 80%；超出 1 的部分从 80% 处起画线外条纹，最多到 125%；条纹配色 page.css 按条型给。
+  // 线由页面按账本「线」数组生成：每条一根，最后一根 2u 宽（.px-bar__mark--tgt），其余 1u。
+  // 旧数据只有「竖线」时按 [竖线, 1] 兼容（规则 v1.1 §4、§7 测试 8）。
+  var TGT = 0.8;
+  function barsOf(条) {
+    if (条.线 && 条.线.length) return 条.线;
+    if (条.竖线 !== undefined && 条.竖线 !== null) return [条.竖线, 1];
+    return null;
+  }
+  function barSeg(node, 条) {
     var u = UI.unit();
     var track = node.querySelector('.px-bar__track');
-    var unitsTotal = Math.floor((track.clientWidth || 0) / u);
-    mark.style.display = 'block';
-    mark.style.left = Math.round(unitsTotal * m) * u + 'px';
+    var W = Math.floor((track.clientWidth || 0) / u);
+    var tx = Math.round(W * TGT);
+    var r = typeof 条.填充 === 'number' ? 条.填充 : 0;
+    UI.setBar(node, Math.min(r, 1) * TGT, 1);
+    var over = node.querySelector('.px-bar__over');
+    if (over) {
+      over.style.left = tx * u + 'px';
+      over.style.width = (r > 1 ? Math.min(W - tx, Math.max(1, Math.round(W * TGT * (Math.min(r, 1.25) - 1)))) : 0) * u + 'px';
+    }
+    var z3 = node.querySelector('.px-bar__zone3');
+    if (z3) z3.style.left = tx * u + 'px';
+    var marks = track.querySelectorAll('.px-bar__mark');
+    marks.forEach(function (m) { m.remove(); });
+    var lines = barsOf(条);
+    if (!lines) return;
+    lines.forEach(function (x, i) {
+      var m = document.createElement('div');
+      var last = i === lines.length - 1;
+      m.className = 'px-bar__mark' + (last ? ' px-bar__mark--tgt' : '');
+      m.style.left = (last ? tx - 1 : Math.round(W * TGT * x)) * u + 'px';
+      track.appendChild(m);
+    });
   }
   // 「接下来怎么吃」/悬停建议的一行（09b §2.7）：对象形状 {色, 状态, 后文} 的「状态」段上色；旧字符串整行原样
   function adviceNode(line, tag) {
@@ -1307,29 +1345,27 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     if (base.开始日期) sub += ' · ' + fmtMD(base.开始日期) + '开始';
     $('today-sub').textContent = sub;
 
-    // 三条：填充、竖线、超出、状态词全是脚本算好的；算不出的那条画空 + 单独一句（规范 §9）
+    // 三条：填充、线、段、词全是脚本算好的（09c 分段槽），页面不比数（指令 §3.4）；
+    // 算不出的那条（填充 null）画空槽，词用脚本给的兜底句（规则 v1.1 §4）
     var notes = [];
     [['能量', 'bar-energy', '能量', 'st-full-nt'], ['蛋白', 'bar-protein', '蛋白', 'st-full-hp'], ['膳食纤维', 'bar-fiber', '纤维', 'st-full-rg']].forEach(function (b) {
       var node = $(b[1]);
-      var 条 = 三条 ? 三条[b[2]] : null;
+      var 条 = 三条 && 三条[b[2]] ? 三条[b[2]] : { 填充: null, 线: null, 段: null, 词: null, 色: 'low', 超出: false, 说明: null };
       var label = node.querySelector('.px-bar__label');
-      if (!条 || 条.词 === undefined || 条.词 === null) {
-        UI.setBar(node, 0, 1);
-        setMark(node, null);
-        var ov = node.querySelector('.px-bar__over');
-        if (ov) ov.style.width = '0px';
-        label.textContent = '';
+      barSeg(node, 条);
+      label.textContent = '';
+      if (条.词 === undefined || 条.词 === null || 条.词 === '') {
         label.appendChild(el('span', 'mute', '这条暂时算不出来（档案补全就有）'));
+        node.dataset.state = 'normal';
         return;
       }
-      UI.setBar(node, 条.填充, 1);
-      setMark(node, 条.竖线);
-      var overEl = node.querySelector('.px-bar__over');
-      if (overEl) overEl.style.width = 条.超出 ? '100%' : '0px';
-      label.textContent = '';
       label.appendChild(el('span', wordClass(条, b[3]), 条.词));
-      // 条下的固定说明（规范 §7.1 两段：能量一段、蛋白、膳食纤维合用一段；纤维那句是蛋白句的子集，不重复放）
-      if (条.说明 && (b[2] === '能量' || b[2] === '蛋白')) notes.push(条.说明);
+      // 动画（规则 v1.1 §3）：蛋白、纤维在「达标」段闪（能量不闪，增重达标也不闪）；填充 ≤ 25% 端帽心跳照现行
+      var fullFlash = b[2] !== '能量' && 条.段 === '达标';
+      var beat = typeof 条.填充 === 'number' && 条.填充 <= 0.25;
+      node.dataset.state = fullFlash ? 'full' : beat ? 'low' : 'normal';
+      // 条下的固定说明（规则 v1.1 §5：能量按目标类型、蛋白、纤维各一段）
+      if (条.说明) notes.push(条.说明);
     });
     var notesBox = $('bar-notes');
     notesBox.textContent = '';
@@ -1397,7 +1433,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
         var n2 = m.进食比例 !== null && m.进食比例 !== undefined && Number(m.进食比例) > 0 ? halfCount(m.进食比例) : null;
         if (n2) tip.appendChild(el('div', 'dim', n2 + ' 人同桌，每样按 1/' + n2 + ' 记（按人数平分，推定）'));
         tip.appendChild(el('div', 'mute', m.来源 || '看照片认的'));
-        var advLines = ((D.单餐建议 || {})[today] || {})[m.餐次] || [];
+        var advLines = ((D.单餐建议 || {})[today] || {})[m.id] || [];
         if (advLines.length) {
           tip.appendChild(el('div', 'mute', '记这一餐时助手的建议：'));
           advLines.forEach(function (line) { tip.appendChild(adviceNode(line, 'div')); });
@@ -1764,10 +1800,11 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       if (d.是今天) return 'c-tbd';
       if (d.确认 === false) return 'c-unconf';
       if (v === null || v === undefined) return 'c-tbd';
-      if (kindKey === 'e') return 'c-e-' + v;
+      if (kindKey === 'e') return 'c-e-' + v; // in / low / slow（过了减重线，09c）/ over
+      if (v === 'no') return 'c-no';
       if (v === 'met') return 'c-' + kindKey + '-met';
-      if (v === 'floor') return 'c-' + kindKey + '-floor';
-      return 'c-no';
+      if (v === 'over') return 'c-' + kindKey + '-over'; // 蛋白超过上限（09c）
+      return 'c-' + kindKey + '-' + v; // 旧数据的 floor 照旧类名画（page.css 还留着）
     }
     function statusRow(name, key, kindKey) {
       var tr = el('tr');
@@ -1783,7 +1820,9 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       var tr = el('tr');
       tr.appendChild(el('th', 'rh', name));
       rows.forEach(function (d) {
-        tr.appendChild(el('td', null, d[key] ? String(d[key]) : '·'));
+        var v = d[key];
+        // 「—」= 多样性字段上线以前的老日子（没记过，09c G4），不是 0；0 格画「·」；数字照写
+        tr.appendChild(el('td', null, v === '—' ? '—' : v ? String(v) : '·'));
       });
       table.appendChild(tr);
     }
@@ -1810,12 +1849,15 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     sum.textContent = '';
     function kvPair(k, v) { sum.appendChild(el('span', 'dim', k)); sum.appendChild(el('span', null, v)); }
     kvPair('完整日', (s.完整天数 || 0) + ' 天');
+    // 能量各段几天（分段槽规则 v1.1 §4；09c §2.2）：段名随目标类型不同，只念有数的段；顺序照演示页
     var e = s.能量 || {};
-    var eText = '在范围内 ' + (e.在范围内 || 0) + ' 天 · 还没吃够 ' + (e.还没吃够 || 0) + ' 天 · 吃多了 ' + (e.吃多了 || 0) + ' 天';
-    if (e.到目标) eText += ' · 到目标 ' + e.到目标 + ' 天';
-    kvPair('能量', eText);
-    kvPair('蛋白', '过底线 ' + ((s.蛋白 || {}).过底线 || 0) + ' 天 · 到目标 ' + ((s.蛋白 || {}).到目标 || 0) + ' 天');
-    kvPair('膳食纤维', '过底线 ' + ((s.纤维 || {}).过底线 || 0) + ' 天 · 到目标 ' + ((s.纤维 || {}).到目标 || 0) + ' 天');
+    var eParts = [];
+    [['减重', '在减重范围里'], ['过减重线', '过了减重线'], ['维持', '在维持范围里'], ['达标', '到增重目标了'], ['低', '还没吃够'], ['超出', '吃多了']].forEach(function (p) {
+      if (e[p[0]]) eParts.push(p[1] + ' ' + e[p[0]] + ' 天');
+    });
+    kvPair('能量', eParts.length ? eParts.join(' · ') : '还没有可评的日子');
+    kvPair('蛋白', '到目标 ' + ((s.蛋白 || {}).到目标 || 0) + ' 天（其中超过上限 ' + ((s.蛋白 || {}).超过上限 || 0) + ' 天）');
+    kvPair('膳食纤维', '够了 ' + ((s.纤维 || {}).够了 || 0) + ' 天');
     var lv = s.绿叶 || {};
     kvPair('绿叶蔬菜', '吃到的有 ' + (lv.天数 || 0) + ' 天，一共 ' + (lv.格数 || 0) + ' 格 · 合格 ' + (lv.合格天数 || 0) + ' 天 · 推荐 ' + (lv.推荐天数 || 0) + ' 天');
     var fr = s.水果 || {};

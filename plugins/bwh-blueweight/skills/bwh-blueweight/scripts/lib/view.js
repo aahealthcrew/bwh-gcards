@@ -16,7 +16,6 @@ const weight = require('./weight');
 const { weekRange, belongDate, addDays } = require('./time');
 const { DataError } = require('./datadir');
 const panel = require('./panel');
-const write = require('./write'); // 只用 SUGGEST_MEAL_BASIS_RE（单餐建议的「依据」里指回餐记录的前缀，09b §2.8）
 
 // 数据文件在数据目录下的位置（相对路径，正斜杠，直接写进外壳的 <script src>）；文件里把数据赋给 window.BWH_VIEW_DATA
 const DATA_FILE_REL = '派生/查看页数据.js';
@@ -41,22 +40,24 @@ function viewLineShapes(行) {
   });
 }
 
-// 单餐建议挂回具体餐次（修订单 09b §2.8：悬停里的「记这一餐时助手的建议」）：建议记录「依据」开头的
-// 「单餐触发：餐记录 <编号>」（write.js 写入时加的，正则从那里来）指回当时的餐记录，用那条记录的餐次归位
-//（餐次被更正过的建议重判时会撤回，所以活着的事由的餐次不会错）。只收还作数的状态（已建议 / 计划 / 已服用 /
-// 已被替换）；已取消、被替代的不出。句子用单餐的两句逐字话（panel.MEAL_ADVICE_SENTENCES）按产品对号，
-// 同一餐次同一段话只出一条。形状：{ 归属日期: { 餐次: [ {色, 状态, 后文} ] } }。
+// 单餐建议挂到具体那一餐（09c 指令 §2.4，缺口 G2；取代 09b §2.8 按餐次归位的做法）：早、午餐的单餐建议
+// 落盘时带上「关联记录」（那一餐饮食记录的 id，write.js 写入），这里直接按它归位到那一条餐记录下面。
+// 旧建议没有这个字段：不显示在悬停里，也不报错（09c §2.4）。「依据」开头的「单餐触发：餐记录 <编号>」
+// 前缀保留，write.js 更正 / 撤销重判时还要用它对账（rejudgeMealAdvice），页面不再用它找餐。
+// 只收还作数的状态（已建议 / 计划 / 已服用 / 已被替换）；已取消、被替代的不出。句子用单餐的两句逐字话
+//（panel.MEAL_ADVICE_SENTENCES）按产品对号，同一条餐记录同一段话只出一条。
+// 形状：{ 归属日期: { 餐记录 id: [ {色, 状态, 后文} ] } }。09c 指令写的 {色, 句子} 落成 09b 已有的拆色形状
+//（「状态」段上色，句子其余留在「后文」），和「接下来怎么吃」的行同一个画法。
 function mealAdviceMap(all) {
   const map = {};
   const keep = new Set(['已建议', '计划', '已服用', '已被替换']);
   for (const s of all) {
     if (!s || s.类型 !== '建议' || s.范围 !== '单餐' || !keep.has(s.当前状态)) continue;
-    const m = write.SUGGEST_MEAL_BASIS_RE.exec(s.依据 || '');
-    const meal = m ? all.find((r) => r && r.id === m[1] && r.类型 === '饮食') : null;
-    if (!meal || !meal.餐次 || !s.归属日期) continue;
+    const recId = typeof s.关联记录 === 'string' && s.关联记录 ? s.关联记录 : null;
+    if (!recId || !s.归属日期) continue;
     const day = String(s.归属日期);
     if (!map[day]) map[day] = {};
-    const lines = map[day][meal.餐次] || (map[day][meal.餐次] = []);
+    const lines = map[day][recId] || (map[day][recId] = []);
     for (const item of s.产品建议 || []) {
       const 句 = panel.MEAL_ADVICE_SENTENCES[item.产品] && panel.MEAL_ADVICE_SENTENCES[item.产品].条件句;
       const obj = 句 ? panel.dietLineToObject(句) : null;
@@ -119,18 +120,26 @@ function pickCorrected(r, replacementByOld) {
   return item;
 }
 
-// 近 7 天格子（修订单 §3.7）：账本状态 → 页面的格子类。算不出来（档案缺项、配置没读到）是 null，页面画「?」。
+// 近 7 天格子（修订单 §3.7；09c §2.2 按分段槽规则 v1.1 §4 的段名）：账本「段」→ 页面的格子值（类名照演示页）。
+// 能量 4 种：减重→in、过减重线→slow、超出→over、低→low（增重的达标也画 in：超过目标不提示，Q5）；
+// 蛋白 3 种：达标→met、超出→over、低→no；纤维 2 种：达标→met、低→no。
+// 算不出来（段为 null、没有面板）是 null，页面画「?」。旧数据（只有「状态」字段）照批次 09 的映射兜底。
 function energyCell(三条, 目标类型) {
   const e = 三条 && 三条.能量;
-  if (!e || !e.状态 || e.状态 === '暂未覆盖') return null;
-  if (e.状态 === '没满') return 'low';
+  const 段 = e && e.段;
+  if (段) return 段 === '减重' || 段 === '达标' ? 'in' : 段 === '过减重线' ? 'slow' : 段 === '超出' ? 'over' : 'low';
+  const 状态 = e && e.状态;
+  if (!状态 || 状态 === '暂未覆盖') return null;
+  if (状态 === '没满') return 'low';
   // 增重超过目标不提示（Q5）：格子不画「吃多」色，照「到位」画
   if (目标类型 === '增重') return 'in';
-  if (e.状态 === '溢出') return 'over';
+  if (状态 === '溢出') return 'over';
   return 'in';
 }
 
 function proteinCell(条) {
+  const 段 = 条 && 条.段;
+  if (段) return 段 === '达标' ? 'met' : 段 === '超出' ? 'over' : 'no';
   const 状态 = 条 && 条.状态;
   if (状态 === '没满') return 'no';
   if (状态 === '在槽里') return 'floor';
@@ -139,6 +148,8 @@ function proteinCell(条) {
 }
 
 function fiberCell(条) {
+  const 段 = 条 && 条.段;
+  if (段) return 段 === '达标' ? 'met' : 'no';
   const 状态 = 条 && 条.状态;
   if (状态 === '没满') return 'no';
   if (状态 === '过底线') return 'floor';
@@ -146,8 +157,10 @@ function fiberCell(条) {
   return null;
 }
 
-// 近 7 天一页的数据 + 周小结（修订单 §3.7，核对表 Q8）。只有「完整」的日子进小结；
-// 多样性「吃到的有几天」数格数大于 0 的完整日（汇总 §5.1、演示面板同款），合格 / 推荐（优秀）按当天评价字分档各算各的。
+// 近 7 天一页的数据 + 周小结（修订单 §3.7，核对表 Q8；09c §2.2 换段名、G4 多样性「—」）。
+// 只有「完整」的日子进小结；能量、蛋白、纤维按分段槽规则 v1.1 §4 的段名各算几天；
+// 多样性「吃到的有几天」数格数大于 0 的完整日（汇总 §5.1、演示面板同款），合格 / 推荐（优秀）按当天评价字分档各算各的；
+// 多样性字段上线以前的老记录（面板.多样性.有数据 === false）不进任何一档，格子显示「—」（09c 指令 §2.5 G4）。
 function recent7(all, params, asOf, timeline, today) {
   const dates = [];
   for (let i = 6; i >= 0; i--) dates.push(addDays(today, -i));
@@ -155,6 +168,11 @@ function recent7(all, params, asOf, timeline, today) {
     const day = ledger.buildDay(all, d, params, asOf, timeline);
     const 面板 = day.面板 || {};
     const 多样性 = 面板.多样性 || null;
+    // 多样性格子：没数据的老日子给「—」（字符串哨兵，页面照画），记了数（含 0 格）的照格数给
+    const cellOf = (kind) => {
+      if (!多样性) return null;
+      return 多样性.有数据 === false ? '—' : 多样性[kind].格;
+    };
     return {
       日期: d,
       是今天: d === today,
@@ -165,16 +183,17 @@ function recent7(all, params, asOf, timeline, today) {
       纤维: fiberCell(面板.三条 && 面板.三条.纤维),
       深蓝: (day.产品.已服用.深蓝 || 0),
       浅蓝: (day.产品.已服用.浅蓝 || 0),
-      绿叶格: 多样性 ? 多样性.绿叶.格 : null,
-      水果格: 多样性 ? 多样性.水果.格 : null,
-      豆制品格: 多样性 ? 多样性.豆制品.格 : null,
+      绿叶格: cellOf('绿叶'),
+      水果格: cellOf('水果'),
+      豆制品格: cellOf('豆制品'),
       _day: day
     };
   });
   const comp = rows.filter((r) => r.确认);
-  const 能量 = { 还没吃够: 0, 在范围内: 0, 吃多了: 0, 到目标: 0 };
-  const 蛋白 = { 过底线: 0, 到目标: 0 };
-  const 纤维 = { 过底线: 0, 到目标: 0 };
+  // 能量各段几天（段名随目标类型不同，键固定全列，页面挑非零的念）；蛋白「到目标 X 天（其中超过上限 Y 天）」；纤维「够了 X 天」
+  const 能量 = { 低: 0, 减重: 0, 过减重线: 0, 维持: 0, 达标: 0, 超出: 0 };
+  const 蛋白 = { 到目标: 0, 超过上限: 0 };
+  const 纤维 = { 够了: 0 };
   const kinds = {
     绿叶: { 天数: 0, 格数: 0, 合格天数: 0, 推荐天数: 0 },
     水果: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 },
@@ -185,24 +204,17 @@ function recent7(all, params, asOf, timeline, today) {
   for (const r of comp) {
     const 面板 = r._day.面板 || {};
     const e = 面板.三条 && 面板.三条.能量;
-    if (e && e.状态 && e.状态 !== '暂未覆盖') {
-      if (面板.目标类型 === '增重' && e.状态 !== '没满') 能量.到目标 += 1;
-      else if (e.状态 === '没满') 能量.还没吃够 += 1;
-      else if (e.状态 === '溢出') 能量.吃多了 += 1;
-      else 能量.在范围内 += 1;
-    }
+    if (e && e.段) 能量[e.段] = (能量[e.段] || 0) + 1;
     const p = 面板.三条 && 面板.三条.蛋白;
-    if (p && p.状态 && p.状态 !== '暂未覆盖') {
-      if (p.状态 !== '没满') 蛋白.过底线 += 1;
-      if (p.状态 === '高于上限') 蛋白.到目标 += 1;
+    if (p && p.段) {
+      if (p.段 !== '低') 蛋白.到目标 += 1;
+      if (p.段 === '超出') 蛋白.超过上限 += 1;
     }
     const f = 面板.三条 && 面板.三条.纤维;
-    if (f && f.状态) {
-      if (f.状态 !== '没满') 纤维.过底线 += 1;
-      if (f.状态 === '到目标') 纤维.到目标 += 1;
-    }
+    if (f && f.段 === '达标') 纤维.够了 += 1;
     const 多样性 = 面板.多样性;
-    if (多样性) {
+    // 有数据 === false 的老日子（多样性字段上线以前）不进任何一档（G4）；旧数据没有这个字段，照原口径算
+    if (多样性 && 多样性.有数据 !== false) {
       for (const kind of Object.keys(kinds)) {
         const cells = 多样性[kind] ? 多样性[kind].格 : null;
         // 「吃到的有几天」数格数大于 0 的日子；没吃的那天（0 格）不进天数、不进任何一档
@@ -222,7 +234,7 @@ function recent7(all, params, asOf, timeline, today) {
     打卡.浅蓝 += r.浅蓝;
   }
   const 小结 = {
-    说明: '只统计这 7 天里确认「记全了」的日子（修订单 §3.7）。多样性的「吃到的有几天」数格数大于 0 的日子，合格 / 推荐（优秀）按当天评价字分档各算各的。',
+    说明: '只统计这 7 天里确认「记全了」的日子（修订单 §3.7）。能量各段几天；蛋白「到目标 X 天（其中超过上限 Y 天）」；纤维「够了 X 天」（分段槽规则 v1.1 §4）。多样性的「吃到的有几天」数格数大于 0 的日子，合格 / 推荐（优秀）按当天评价字分档各算各的。',
     完整天数: comp.length,
     能量,
     蛋白,
@@ -267,7 +279,7 @@ function pageData(all, params, asOf, problems) {
   page.体重.派生 = weight.buildDerived(all);
   // 有报「斤」时的换算说明（09b §2.10）；只给查看页，派生/体重.json 保持 weight.buildDerived 的原样
   if (page.体重.派生) page.体重.派生.换算说明 = jinNote(all);
-  // 单餐建议挂餐次（09b §2.8），形状见 mealAdviceMap
+  // 单餐建议挂到餐记录（09c §2.4，取代 09b §2.8 的按餐次归位），形状见 mealAdviceMap
   page.单餐建议 = mealAdviceMap(all);
   // 档案的先后只排一次：页头上的昵称用最后一条（当前档案）；各天账本里的目标按那一天有效的档案算（ledger.buildDay）
   const profileList = q.profileTimeline(all);
