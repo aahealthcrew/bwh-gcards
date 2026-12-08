@@ -16,6 +16,7 @@ const weight = require('./weight');
 const { weekRange, belongDate, addDays } = require('./time');
 const { DataError } = require('./datadir');
 const panel = require('./panel');
+const write = require('./write'); // 只用 SUGGEST_MEAL_BASIS_RE（单餐建议的「依据」里指回餐记录的前缀，09b §2.8）
 
 // 数据文件在数据目录下的位置（相对路径，正斜杠，直接写进外壳的 <script src>）；文件里把数据赋给 window.BWH_VIEW_DATA
 const DATA_FILE_REL = '派生/查看页数据.js';
@@ -28,6 +29,62 @@ function show(v) {
 
 function pickSuggestion(s) {
   return { id: s.id, 范围: s.范围, 缺口: s.缺口 === undefined ? null : s.缺口, 食物建议: s.食物建议 === undefined ? null : s.食物建议, 产品建议: s.产品建议 === undefined ? [] : s.产品建议, 依据: s.依据, 当前状态: s.当前状态 };
+}
+
+// 「接下来怎么吃」的行给页面的形状（修订单 09b §2.7）：认识的原句拆成 { 色, 状态, 后文 }（「状态」段上色，
+// 冒号或逗号留在「后文」开头）；认不出的旧字符串原样给，页面整行照字符串画、不上色；09b 以后落盘已是
+// 对象的行直接放行。只拆 panel.js 里的原句（DINNER_ADVICE_LINES、MEAL_ADVICE_SENTENCES），不模糊匹配。
+function viewLineShapes(行) {
+  return (行 === undefined || 行 === null ? [] : 行).map((line) => {
+    if (typeof line !== 'string') return line;
+    return panel.dietLineToObject(line) || line;
+  });
+}
+
+// 单餐建议挂回具体餐次（修订单 09b §2.8：悬停里的「记这一餐时助手的建议」）：建议记录「依据」开头的
+// 「单餐触发：餐记录 <编号>」（write.js 写入时加的，正则从那里来）指回当时的餐记录，用那条记录的餐次归位
+//（餐次被更正过的建议重判时会撤回，所以活着的事由的餐次不会错）。只收还作数的状态（已建议 / 计划 / 已服用 /
+// 已被替换）；已取消、被替代的不出。句子用单餐的两句逐字话（panel.MEAL_ADVICE_SENTENCES）按产品对号，
+// 同一餐次同一段话只出一条。形状：{ 归属日期: { 餐次: [ {色, 状态, 后文} ] } }。
+function mealAdviceMap(all) {
+  const map = {};
+  const keep = new Set(['已建议', '计划', '已服用', '已被替换']);
+  for (const s of all) {
+    if (!s || s.类型 !== '建议' || s.范围 !== '单餐' || !keep.has(s.当前状态)) continue;
+    const m = write.SUGGEST_MEAL_BASIS_RE.exec(s.依据 || '');
+    const meal = m ? all.find((r) => r && r.id === m[1] && r.类型 === '饮食') : null;
+    if (!meal || !meal.餐次 || !s.归属日期) continue;
+    const day = String(s.归属日期);
+    if (!map[day]) map[day] = {};
+    const lines = map[day][meal.餐次] || (map[day][meal.餐次] = []);
+    for (const item of s.产品建议 || []) {
+      const 句 = panel.MEAL_ADVICE_SENTENCES[item.产品] && panel.MEAL_ADVICE_SENTENCES[item.产品].条件句;
+      const obj = 句 ? panel.dietLineToObject(句) : null;
+      if (obj && !lines.some((x) => x && x.状态 === obj.状态)) lines.push(obj);
+    }
+  }
+  return map;
+}
+
+// 体重页的换算说明（修订单 09b §2.10，句子照演示页逐字：你说的是「133.6 斤」，助手换算成 66.8 kg 记下）。
+// 取最新一条报「斤」、带体重值的记录（按归属日期、发生时间排最后）；记录里存的是换算后的 kg，报的斤 = kg × 2
+//（×2 在浮点里是精确的；写入口径「按报数除以 2 存」见 schema 体重.体重）。
+function trim1(v) {
+  const s = Number(v).toFixed(1);
+  return s.endsWith('.0') ? s.slice(0, -2) : s;
+}
+
+function jinNote(all) {
+  const jin = q.effective(all, '体重')
+    .filter((r) => r.报数单位 === '斤' && r.体重 !== null && r.体重 !== undefined)
+    .sort((a, b) => {
+      const ka = q.belongDay(a) + ' ' + (a.发生时间 || '');
+      const kb = q.belongDay(b) + ' ' + (b.发生时间 || '');
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+  if (!jin.length) return '';
+  const r = jin[jin.length - 1];
+  return '你说的是「' + trim1(Number(r.体重) * 2) + ' 斤」，助手换算成 ' + trim1(Number(r.体重)) + ' kg 记下。';
 }
 
 // 查看页「历史记录」表里的一行：已被更正的（带更正后的编号），或已被撤销的（带撤销记录的编号）
@@ -204,14 +261,18 @@ function pageData(all, params, asOf, problems) {
     bucket[d].push(pickCorrected(r, replacementByOld));
   }
   const days = [...daySet].sort();
-  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 饮食建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {} }, 已更正: {}, 已撤销: {}, 周对比: [], 面板基础: null, 知识卡片: [], 近7天: null };
+  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {} }, 已更正: {}, 已撤销: {}, 周对比: [], 面板基础: null, 知识卡片: [], 近7天: null };
   // 体重模块（体重卡定义 v1.0 第 6 节，第 8 步起并入查看页）：大数字、折线、目标线、进度条的数据都从派生来；
   // 每天的体重记录单列（腰围只在记录里显示）。体重不进账本，但记了体重的那天在页面上有这一天
   page.体重.派生 = weight.buildDerived(all);
+  // 有报「斤」时的换算说明（09b §2.10）；只给查看页，派生/体重.json 保持 weight.buildDerived 的原样
+  if (page.体重.派生) page.体重.派生.换算说明 = jinNote(all);
+  // 单餐建议挂餐次（09b §2.8），形状见 mealAdviceMap
+  page.单餐建议 = mealAdviceMap(all);
   // 档案的先后只排一次：页头上的昵称用最后一条（当前档案）；各天账本里的目标按那一天有效的档案算（ledger.buildDay）
   const profileList = q.profileTimeline(all);
   const profile = profileList.length ? profileList[profileList.length - 1].r : null;
-  if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 档案记录: profile.id };
+  if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 性别: profile.性别 === undefined ? null : profile.性别, 身高: profile.身高 === undefined ? null : profile.身高, 档案记录: profile.id };
   // 产品算在哪一餐（钟点表，每次算出来，不存）。配置读不出来时留空，页面那一格不显示。
   let calc = null;
   try { calc = targets.loadCalc(path.resolve(__dirname, '../..')); } catch (e) { calc = null; }
@@ -251,7 +312,7 @@ function pageData(all, params, asOf, problems) {
           id: latestDiet.id,
           建议时间: latestDiet.发生时间,
           今天还剩: latestDiet.今天还剩 === undefined ? [] : latestDiet.今天还剩,
-          行: latestDiet.行 === undefined ? [] : latestDiet.行,
+          行: viewLineShapes(latestDiet.行),
           关联建议: latestDiet.关联建议 === undefined ? [] : latestDiet.关联建议
         }
       : [];

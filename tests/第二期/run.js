@@ -255,7 +255,8 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   // 生成派生文件和查看页。上面每一步写入都已自动重建过（不带周对比）；这里用手动兜底 view 再生成一次，设 BWH_SHOW_WEEK=1 带上周对比
   ok(['view', '--data-dir', dir], { BWH_SHOW_WEEK: '1' });
   const first = h.viewFiles(dir);
-  assert.strictEqual(/https?:\/\//i.test(first.html), false, '离线查看页不得包含外链');
+  // 09b：外链按「真正的资源引用」查（pixel.css 注释里的 CDN 网址是纯文本，不算资源引用）
+  assert.strictEqual(/((src|href)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|@import\s+["']?https?:)/i.test(first.html), false, '离线查看页不得包含外链资源引用');
   const embedded = first.data;
   assert.strictEqual(embedded.账本['2026-12-01'].已摄入.各餐[0].识别, '鸡肉</script>米饭');
   assert.ok(first.html.includes('weeks-section'), '设了 BWH_SHOW_WEEK=1，外壳里留着周对比那一块');

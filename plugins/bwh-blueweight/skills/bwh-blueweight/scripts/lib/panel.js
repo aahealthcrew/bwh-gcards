@@ -196,6 +196,36 @@ function dinnerAdviceLines(gaps, energyOk) {
   return 行;
 }
 
+// 单餐建议的两句逐字话（补丁 v0.2 第 2 节原话；07h §1）。原来定义在 write.js，09b 上移到这里：
+// 查看页悬停（09b §2.8）要用同一句话，回复和页面共用一个出处，不许漂移。write.js 从这里取。
+const MEAL_ADVICE_SENTENCES = {
+  深蓝: { 时间节点: '不限', 条件句: '这一餐蛋白不足，建议补一份深蓝，随餐、饭后或两餐之间都可以，喝完拍一下深蓝卡。' },
+  浅蓝: { 时间节点: '不限', 条件句: '这一餐膳食纤维不足，建议补一份浅蓝，什么时候喝都可以，喝完拍一下浅蓝卡。' }
+};
+
+// 建议行 → 查看页的显示对象（修订单 09b §2.7）：{ 色: 'hp'|'rg'|'hb'|'dim'|null, 状态, 后文 }，
+// 「状态」段上色，冒号（或逗号）留在「后文」开头。只认 DINNER_ADVICE_LINES 和 MEAL_ADVICE_SENTENCES
+// 里的原句（逐字相等才拆，不模糊匹配）；认不出的返回 null，调用方把原字符串照给页面，整行不上色（旧数据照这样画）。
+// 已是对象的行（09b 以后落盘的新形状）由调用方直接放行，不过这里。
+function dietLineToObject(line) {
+  if (typeof line !== 'string') return null;
+  if (line === DINNER_ADVICE_LINES.到位) return { 色: 'hb', 状态: DINNER_ADVICE_LINES.到位, 后文: '' };
+  for (const [原文, 色] of [[DINNER_ADVICE_LINES.蛋白, 'hp'], [DINNER_ADVICE_LINES.纤维, 'rg']]) {
+    if (line === 原文) {
+      const i = line.indexOf('：');
+      return i < 0 ? { 色, 状态: line, 后文: '' } : { 色, 状态: line.slice(0, i), 后文: line.slice(i) };
+    }
+  }
+  for (const 产品 of ['深蓝', '浅蓝']) {
+    const 原文 = MEAL_ADVICE_SENTENCES[产品].条件句;
+    if (line === 原文) {
+      const i = line.indexOf('，');
+      return { 色: 产品 === '深蓝' ? 'hp' : 'rg', 状态: i < 0 ? line : line.slice(0, i), 后文: i < 0 ? '' : line.slice(i) };
+    }
+  }
+  return null;
+}
+
 // 「今天还剩」（Q1、§2.1）：按钟点表取建议时刻所在时段之后的时段，不另定分界。睡前时段以后是空数组。
 function slotsAfter(iso, calc) {
   let slot = null;
@@ -269,12 +299,14 @@ function dayPanel(slot, intake, meals, calc, 记录条数) {
 module.exports = {
   DIVERSITY_KINDS,
   DINNER_ADVICE_LINES,
+  MEAL_ADVICE_SENTENCES,
   BAR_NOTES,
   barStates,
   allDone,
   diversityOf,
   grade,
   dinnerAdviceLines,
+  dietLineToObject,
   slotsAfter,
   recordedDays,
   streakDays,

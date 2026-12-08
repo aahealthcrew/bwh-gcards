@@ -511,10 +511,8 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
 // 更正（correct）改了蛋白、纤维、餐次或时间时重判这一餐：这一餐带来的建议按新结果撤回或保留，见 rejudgeMealAdvice。
 const MEAL_TRIGGER_MEALS = ['早餐', '午餐'];
 // 条件句（补丁 v0.2 第 2 节的原话，逐字）：回复里照这句原话说、不改写（速查「怎么回复」）。
-const MEAL_ADVICE_SENTENCES = {
-  深蓝: { 时间节点: '不限', 条件句: '这一餐蛋白不足，建议补一份深蓝，随餐、饭后或两餐之间都可以，喝完拍一下深蓝卡。' },
-  浅蓝: { 时间节点: '不限', 条件句: '这一餐膳食纤维不足，建议补一份浅蓝，什么时候喝都可以，喝完拍一下浅蓝卡。' }
-};
+// 09b 起定义在 panel.js（查看页悬停要用同一句话，单一出处），这里从那里取。
+const MEAL_ADVICE_SENTENCES = panel.MEAL_ADVICE_SENTENCES;
 
 // 判两条线。返回 { 触发, 未判, 系数, 计算体重 }：触发是 [{产品, 线, 线值, 摄入, 缺口}]，未判是 [{线, 原因}]。
 // 线值先取整到两位再比较：0.4 × 计算体重这类小数系数直接乘会有浮点尾巴（0.4 × 60 = 24.000…4），
@@ -2045,4 +2043,4 @@ function correctRecord(ctx, opts) {
 }
 
 // mealPrecheckData 给只读命令 meal precheck 用（compute.js 的 mealPrecheckCmd 调这里）；其余都是写入命令
-module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd };
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, SUGGEST_MEAL_BASIS_RE };

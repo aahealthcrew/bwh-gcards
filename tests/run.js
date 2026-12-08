@@ -35,6 +35,10 @@ function viewData(dir) {
   return viewFiles(dir);
 }
 
+// 外链检查（09b 起）：只查真正的资源引用（src= / href= / url() / @import 后面跟 http(s)）。
+// 内联的 pixel.css 第 6 行注释里写着 CDN 网址（纯文本），09b 之前的一刀切 /https?:\/\// 会误伤，注释不算资源引用。
+const EXTERNAL_REF_RE = /((src|href)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|@import\s+["']?https?:)/i;
+
 // ---------- 首期验收（开发说明 v1.3 第 12.2 节的十条编号；v1.4 删了第 10 条） ----------
 
 // ① 同一批照片换不同的发送顺序，记录结果相同
@@ -203,7 +207,10 @@ test('⑥ 查看页：外壳和数据文件分开，不引外链，页面脚本�
   assert.deepStrictEqual(viewData(dir).data.日期列表, []);
   const jsMatch = /<script>([\s\S]*?)<\/script>/.exec(viewData(dir).html);
   assert.ok(jsMatch);
-  new Function(jsMatch[1]);
+  // 09b 起外壳里有四个普通 <script>（规范包精灵、PixelUI、页面补充精灵、页面脚本），每个都要能编译
+  const plainScripts = [...viewData(dir).html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.strictEqual(plainScripts.length, 4, '外壳里有四个普通脚本块');
+  for (const m of plainScripts) new Function(m[1]);
 
   const img = path.join(root, '午餐.jpg');
   fs.writeFileSync(img, makeJpeg('2026:12:03 12:10:00', 'view-6'));
@@ -213,7 +220,8 @@ test('⑥ 查看页：外壳和数据文件分开，不引外链，页面脚本�
   assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '查看记录.html'));
 
   const { html, data } = viewData(dir);
-  assert.strictEqual(/https?:\/\//i.test(html), false, '离线查看页不得包含外链');
+  // 外链按「真正的资源引用」查（09b）：pixel.css 第 6 行注释里的 CDN 网址是纯文本，不算资源引用
+  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '离线查看页不得包含外链资源引用');
   assert.deepStrictEqual(data.日期列表, ['2026-12-03']);
   const meals = data.账本['2026-12-03'].已摄入.各餐;
   assert.deepStrictEqual(meals.map((x) => x.识别), ['两图午餐']);
@@ -2633,14 +2641,22 @@ test('入口和细则里写明：查看页在写入后自动更新，不单独�
   assert.strictEqual(/bw view/.test(quick), false, 'project/营养卡速查.md 里不应当出现命令写法 bw view');
 });
 
-// 不开浏览器：用最小的假 DOM 把查看页的两个脚本依次跑一遍（先数据文件，后外壳里的脚本，和浏览器里一样），读出来的字就是用户在页面上看到的字。
+// 不开浏览器：用最小的假 DOM 把外壳里的几个脚本按顺序各跑一遍（数据文件、精灵包、PixelUI、页面补充精灵、页面脚本，和浏览器里一样），
+// 读出来的字就是用户在页面上看到的字。
 // 传数据目录。withData 传 false 时当作数据文件读不到（丢了或坏了），用来看页头提示的那一句。
-function renderViewPage(dir, withData) {
+// prep（09b 加）：在脚本执行前收到 { make, ids }，往静态占位里塞结构（比如能量条的轨道和填充层，测条宽的几何）。
+function renderViewPage(dir, withData, prep) {
   function make(tag) {
-    const e = { tag, children: [], className: '', style: {}, value: '', listeners: {}, _text: '' };
+    const e = { tag, children: [], className: '', value: '', listeners: {}, _text: '' };
+    // PixelUI 的 setBar 会 style.setProperty('--edge', …)（09b 起用规范包的 setBar）；普通赋值（style.width=…）也照常能用
+    const style = {};
+    style.setProperty = (k, v) => { style[k] = v; };
+    e.style = style;
     e.appendChild = (c) => { c._parent = e; e.children.push(c); return c; };
     e.setAttribute = (k, v) => { e[k] = v; };
     e.removeAttribute = (k) => { delete e[k]; };
+    // PixelUI 的 setBar 会 toggleAttribute('data-empty', …)（09b 起用规范包的 setBar，带这个调用）
+    e.toggleAttribute = (k, force) => { if (force === false) delete e[k]; else e[k] = ''; };
     e.addEventListener = (k, fn) => { e.listeners[k] = fn; };
     e.replaceWith = (c) => {
       const p = e._parent;
@@ -2649,8 +2665,9 @@ function renderViewPage(dir, withData) {
       if (i >= 0) { c._parent = p; p.children.splice(i, 1, c); }
     };
     // 画精灵用的 canvas 假 2d 环境：页面只往上面摆方块，不读回任何东西
-    e.getContext = () => ({ fillRect() {}, fillStyle: '', imageSmoothingEnabled: false });
+    e.getContext = () => ({ fillRect() {}, fillStyle: '', imageSmoothingEnabled: false, clearRect() {} });
     Object.defineProperty(e, 'lastChild', { get: () => e.children[e.children.length - 1] || null });
+    Object.defineProperty(e, 'parentElement', { get: () => e._parent || null });
     Object.defineProperty(e, 'dataset', {
       get: () => {
         const d = {};
@@ -2697,27 +2714,43 @@ function renderViewPage(dir, withData) {
   }
   const ids = {};
   const document = {
+    // PixelUI 在加载时收 global.document，unit() 再找 documentElement 的 --px（假值 2px，比例照常算）
+    documentElement: null,
+    // 页面脚本动态创建的元素也要能 querySelector（和浏览器一样每个元素都有）；ids 里的静态占位在 getElementById 里包
     getElementById: (id) => ids[id] || (ids[id] = enrich(make('#' + id))),
-    createElement: (tag) => make(tag),
+    createElement: (tag) => enrich(make(tag)),
     createTextNode: (text) => { const n = make('#text'); n.textContent = text; return n; },
-    createElementNS: (ns, tag) => make(tag),
+    createElementNS: (ns, tag) => enrich(make(tag)),
     // 外壳的静态结构不解析：标签页按钮、图标占位这些都找不到，页面脚本对空数组照常工作
     querySelectorAll: () => []
   };
-  // 页面脚本用到 window 的三样：挂 resize、读 #hash、取 --px（假值 2px，比例照常算）
+  document.documentElement = enrich(make('html'));
+  // 页面脚本用到 window 的几样：挂 resize、读 #hash、取 --px（假值 2px，比例照常算）；规范包的脚本从 window 上拿 document
   const window = {
     addEventListener: () => {},
     location: { hash: '' },
-    getComputedStyle: () => ({ getPropertyValue: () => '2' })
+    getComputedStyle: () => ({ getPropertyValue: () => '2' }),
+    document
   };
   const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  if (typeof prep === 'function') prep({ make, ids, document });
   if (withData !== false) {
     new Function('window', fs.readFileSync(path.join(dir, ...h.VIEW_DATA_REL.split('/')), 'utf8'))(window);
   }
-  new Function('window', 'document', /<script>([\s\S]*?)<\/script>/.exec(html)[1])(window, document);
+  // 09b 起外壳里有四个普通 <script>（规范包精灵、PixelUI、页面补充精灵 + 卡面、页面脚本），按顺序全跑。
+  // PixelUI 的 unit() 用裸的 getComputedStyle（浏览器全局），这里作为参数递进去。
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    new Function('window', 'document', 'getComputedStyle', m[1])(window, document, window.getComputedStyle);
+  }
   // 页面脚本里用到的几个属性，假元素上要能读写。数据读不到时脚本只写页头就返回了，day 还没有生成
   const collect = (e, pred, out) => { if (pred(e)) out.push(e); e.children.forEach((c) => collect(c, pred, out)); return out; };
-  return { ids, day: ids.day ? ids.day.textContent : '', meta: ids.meta ? ids.meta.textContent : '', findAll: (pred) => (ids.day ? collect(ids.day, pred, []) : []) };
+  return {
+    ids,
+    day: ids.day ? ids.day.textContent : '',
+    headSub: ids['head-sub'] ? ids['head-sub'].textContent : '',
+    foot: ids.foot ? ids.foot.textContent : '',
+    findAll: (pred) => (ids.day ? collect(ids.day, pred, []) : [])
+  };
 }
 
 // 负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条：查看页只写给人看的话。
@@ -3247,14 +3280,14 @@ test('查看页的外壳和数据文件（指令第 3 节、测试 8）：外壳
   ok(mealArgs(dir, '午餐', weird, [3, 1, 1, 1, 1], ['--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明']), now);
   const { html, js, data } = viewData(dir);
 
-  // 外壳：只多了一行 <script src>，不再嵌数据，不引外链，不用 fetch
-  assert.deepStrictEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), ['<script src="派生/查看页数据.js" charset="utf-8">', '<script>']);
+  // 外壳：数据文件那行 <script src> 加四个普通脚本块（规范包精灵、PixelUI、页面补充精灵 + 卡面、页面脚本），不嵌数据，不用 fetch
+  assert.deepStrictEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), ['<script src="派生/查看页数据.js" charset="utf-8">', '<script>', '<script>', '<script>', '<script>']);
   assert.strictEqual(html.includes('bwh-data'), false, '外壳里不再嵌数据');
   assert.strictEqual(html.includes('application/json'), false);
   assert.strictEqual(/fetch\s*\(/.test(html), false, '不用 fetch（file:// 下浏览器一般不允许）');
   assert.strictEqual(html.includes('XMLHttpRequest'), false);
-  assert.strictEqual(/https?:\/\//i.test(html), false, '外壳不引外链');
-  assert.strictEqual(/https?:\/\//i.test(js), false, '数据文件不引外链');
+  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '外壳不引外链资源');
+  assert.strictEqual(EXTERNAL_REF_RE.test(js), false, '数据文件不引外链资源');
   // 外壳 = 模板去掉周对比那一块（首期默认不显示周对比）；模板里没有那行 <script src> 时重建会报错
   const template = readSkill('templates/查看记录.html');
   assert.strictEqual(html, VIEW_LIB.stripWeekBlocks(template));
@@ -3286,13 +3319,14 @@ test('查看页的外壳和数据文件（指令第 3 节、测试 8）：外壳
   assert.ok(page.day.includes(weird));
   assert.strictEqual(page.findAll((e) => e.tag === 'img').length, 0, '<img …> 是文字，不是标签');
   assert.ok(page.day.includes('<img src=x onerror=alert(1)>'));
-  assert.ok(page.meta.includes('共 1 天有记录'));
+  // 09b：原来的技术性 meta 行挪到了页脚（共 N 天有记录这一截去掉了）
+  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-04 10:00 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1）');
 
-  // 数据文件读不到（丢了、坏了）：页面不弹错，页头说一句怎么办，里面不出现命令名和英文
+  // 数据文件读不到（丢了、坏了）：页面不弹错，页头说一句怎么办（09b §6 的新提示语），里面不出现命令名和英文
   const broken = renderViewPage(dir, false);
-  assert.ok(broken.meta.includes('页面里的数据读不出来'), broken.meta);
-  assert.ok(broken.meta.includes('查看页打不开了'), broken.meta);
-  assert.strictEqual(/[A-Za-z]/.test(broken.meta), false, '提示里不出现英文和命令名：' + broken.meta);
+  assert.ok(broken.headSub.includes('派生'), broken.headSub);
+  assert.ok(broken.headSub.includes('打开健康面板'), broken.headSub);
+  assert.strictEqual(/[A-Za-z]/.test(broken.headSub), false, '提示里不出现英文和命令名：' + broken.headSub);
   assert.strictEqual(fs.readFileSync(dataFileOf(dir), 'utf8'), js, '读的时候不改数据文件');
 });
 
@@ -3647,8 +3681,8 @@ test('查看页和摘要文件（06c 建议 3、6）：产品卡的照片显示�
   const wraps = page.findAll((e) => e.tag === 'div' && e.className === 'table-wrap');
   assert.ok(tables.length >= 3, '这一页至少有各餐、当日账本、产品打卡三张表');
   assert.strictEqual(wraps.reduce((n, w) => n + w.children.filter((c) => c.tag === 'table').length, 0), tables.length, '每张表都包在 .table-wrap 里');
-  // 页头：数据截止写到分钟
-  assert.strictEqual(page.meta, '课程例 · 共 1 天有记录 · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上');
+  // 页脚（09b）：固定的一句话，数据截止写到分钟
+  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1）');
   // 三条和账本是同一组数，最多两位小数
   const total = data.账本[D].含产品摄入.全天;
   for (const s of [`能量 约 ${round2(total.能量)}`, `蛋白 约 ${round2(total.蛋白)}`, `膳食纤维 约 ${round2(total.膳食纤维)}`]) assert.ok(page.day.includes(s), '三条里应当有「' + s + '」');
@@ -3659,8 +3693,8 @@ test('查看页和摘要文件（06c 建议 3、6）：产品卡的照片显示�
   for (const s of ['.table-wrap { overflow-x: auto; }', '#content { min-width: 0; }', '<script src="派生/查看页数据.js" charset="utf-8"></script>']) {
     assert.ok(template.includes(s), 'templates/查看记录.html 里应当有：「' + s + '」');
   }
-  assert.strictEqual(/https?:\/\//i.test(template), false, '查看页模板不得包含外链');
-  assert.strictEqual(/https?:\/\//i.test(html), false, '数据目录里的查看页不得包含外链');
+  assert.strictEqual(EXTERNAL_REF_RE.test(template), false, '查看页模板不得包含外链资源');
+  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '数据目录里的查看页不得包含外链资源');
 
   // 摘要文件（派生/摘要/日期.md）：和页面同一个口径
   const summary = fs.readFileSync(path.join(dir, '派生', '摘要', D + '.md'), 'utf8');
@@ -5365,7 +5399,8 @@ test('批次09 晚餐后的全天建议（修订单 §2、§2.4、§10.3、§10.
   assert.deepStrictEqual(adv2.建议.产品建议, [{ 产品: '深蓝', 份数: 1 }, { 产品: '浅蓝', 份数: 1 }]);
   const sugId2 = adv2.建议.记录编号;
   let data = viewData(dir).data;
-  assert.deepStrictEqual(data.饮食建议[D].行, adv2.行, '饮食建议记录的行和返回一致');
+  // 09b §2.7：查看页数据里的行改成拆好色的对象（「状态」段上色、冒号留在后文），原句仍是 write 返回的逐字句
+  assert.deepStrictEqual(data.饮食建议[D].行, adv2.行.map((x) => PANEL_LIB.dietLineToObject(x)), '查看页数据里的行是带色的对象，和返回的原句一一对应');
   assert.deepStrictEqual(data.饮食建议[D].今天还剩, ['睡前']);
   assert.strictEqual(data.饮食建议[D].关联建议.length, 1);
   const sug2 = data.建议[D].find((s) => s.id === sugId2);
@@ -5391,7 +5426,7 @@ test('批次09 晚餐后的全天建议（修订单 §2、§2.4、§10.3、§10.
   assert.deepStrictEqual(r4.全天建议.行, [P.到位]);
   assert.strictEqual(r4.全天建议.建议, null, '没有缺口就不写建议记录');
   data = viewData(dir2).data;
-  assert.deepStrictEqual(data.饮食建议[D].行, [P.到位]);
+  assert.deepStrictEqual(data.饮食建议[D].行, [PANEL_LIB.dietLineToObject(P.到位)], '「到位」一行也拆成对象（hb 色）');
   assert.deepStrictEqual(data.建议[D], []);
   // 只给今天（§10.3）：窗口里补发昨天的餐，不写
   const r5 = ok(mealArgs(dir2, '晚餐', '昨天的晚餐', ['300', '120', '40', '5', '25'], ['--发生时间', '2026-12-02T19:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T20:05:00+08:00' });
@@ -5532,8 +5567,8 @@ test('批次09 查看页四页（修订单 §3）：今天页的状态词、接�
   ok(servedArgs(dir, '浅蓝', D + 'T19:35:00+08:00'), { BWH_NOW: D + 'T19:35:00+08:00' });
   ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, 1].map(String), ['--多样性-绿叶克数', '260', '--多样性-水果克数', '120', '--折干豆克数', '30', '--折算来源', '膳食指南互换', '--发生时间', D + 'T18:30:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T20:00:00+08:00' });
   const page = renderViewPage(dir);
-  // 页头和今天页
-  assert.ok(page.meta.includes('面板例'), '昵称在页头');
+  // 页头和今天页（09b：昵称进了页头的标签 chip）
+  assert.ok(page.ids.chips.textContent.includes('面板例'), '昵称在页头的 chip 里');
   assert.strictEqual(page.ids['today-title'].textContent, '第 1 天');
   const barText = (id) => page.ids[id].textContent;
   assert.ok(barText('bar-energy').includes('还没吃够'), '能量条是脚本算的词');
@@ -5553,7 +5588,10 @@ test('批次09 查看页四页（修订单 §3）：今天页的状态词、接�
   const achvText = page.ids.achv.textContent;
   assert.ok(achvText.includes('连续记录') && achvText.includes('1 天'), '连续记录天数');
   assert.ok(achvText.includes('今天记了') && achvText.includes('3 条'), '今天记了 3 条（两餐 + 一份浅蓝）');
-  assert.ok(page.ids.hotbar.textContent.includes('深') && page.ids.hotbar.textContent.includes('浅'), '六个固定格子都在');
+  // 记录格（09b §2.8）：按时间排一条一格——这一天的三格是 午餐(12:00)、晚餐(18:30)、浅蓝(19:35)，末尾补 2 个空格
+  const slots = page.ids.hotbar.querySelectorAll('.px-slot');
+  assert.deepStrictEqual(slots.map((s) => s.className), ['px-slot', 'px-slot', 'px-slot', 'px-slot empty', 'px-slot empty'], '三个记录格按时间排，末尾两个空格');
+  assert.ok(page.ids.hotbar.textContent.includes('午') && page.ids.hotbar.textContent.includes('晚') && page.ids.hotbar.textContent.includes('浅'), '三个记录格的下标字都在');
   // 体重页：还没有记录时说一句，不说数
   assert.ok(page.ids.weight.textContent.includes('还没有体重记录'), '体重页空态');
   // 近 7 天按钮默认藏起来，页面还是画了数据
@@ -5610,7 +5648,11 @@ test('批次09 文档与配置（修订单 §1、§5）：速查、细则、产�
   for (const s of ['接下来怎么吃', '今天还剩：', '近 7 天', 'c-unconf', 'c-tbd', 'spriteValidate', 'Fusion Pixel 12px Proportional SC', '多样性每格', '<!--BWH_WEEK_START-->', '/*BWH_WEEK_JS_START*/', '/*BWH_WEEK_CALL_START*/']) {
     assert.ok(template.includes(s), '模板里缺少：「' + s + '」');
   }
-  assert.strictEqual(template.includes('@font-face'), false, '字体不引外链文件，用本机字体栈');
+  // 09b §2.1：字体以 base64 内联（font-display: block），不再靠用户装了字体；sha256 跟修订单对上
+  assert.ok(template.includes('@font-face'), '字体要内联：模板里应当有 @font-face');
+  assert.ok(template.includes('data:font/woff2;base64,'), '字体 src 是 data:font/woff2 的 base64');
+  assert.ok(template.includes('font-display: block'), '字体按修订单用 font-display: block');
+  assert.ok(template.includes('sha256 043eae5e'), '内联字体要注明和演示页同源的 sha256（043eae5e…）');
 });
 
 // ---------- 07h：单餐产品建议改版（负责人 2026-12-08 开工指令；《单餐产品建议触发 · 规则补丁 v0.2》） ----------
@@ -5880,6 +5922,177 @@ test('07h 文档与配置：速查没有旧句式、有新口径；营养卡、�
   assert.ok(calc.单餐触发.说明.includes('只对早餐、午餐判'), 'calc 的单餐触发说明写了 07h 口径');
   const template = readSkill('templates/查看记录.html');
   assert.ok(template.includes('已由晚餐后的全天建议接手'), '模板里有已被替换的说明');
+});
+
+// ---------- 09b：查看页对齐演示页（负责人 2026-12-08《查看页对齐演示页_修订指令_09b》第 7 节的自动测试） ----------
+// 用手工造的数据目录（外壳 = 现行模板，数据文件照 view.js 产出的形状手写）：几何、颜色类、格子排序这些
+// 精确到像素/类名的断言，走真实写入命令凑不出刚好 0.72/0.85 这样的数，造数直给。
+
+test('批次09b 查看页（修订单 §2/§7）：能量条填充和竖线按 u 取整、饮食建议行新旧两种形状、记录格按时间排一条一格末尾两个空格、单餐建议进悬停', (root) => {
+  const D = '2026-12-08';
+  const dir = path.join(root, '对齐演示数据');
+  fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  const put = (d) => fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
+  const meal = (id, 时间, 餐次, 识别, est, extra) => Object.assign({
+    id, 发生时间: D + 'T' + 时间 + ':00+08:00', 餐次, 餐次说法: 餐次, 识别,
+    估算: { 能量: est[0], 蛋白: est[1], 碳水: est[2], 脂肪: est[3], 膳食纤维: est[4] },
+    估算标注: '估算', 来源: '照片', 时间来源: '用户说明', 照片: []
+  }, extra || {});
+  const base = () => ({
+    计算基准时间: D + 'T21:04:00+08:00',
+    数据问题: 0,
+    档案: { 昵称: '对齐例', 性别: '女', 身高: 160, 档案记录: 'PROF-1' },
+    日期列表: [D],
+    账本: {
+      [D]: {
+        完整: false,
+        已摄入: { 餐数: 3, 各餐: [
+          meal('MEAL-1', '08:10', '早餐', '豆浆和包子', [300, 8, 40, 5, 2], { 进食比例: 0.5 }),
+          meal('MEAL-2', '12:00', '午餐', '饭堂一荤一素', [520, 18, 65, 12, 3]),
+          meal('MEAL-3', '18:30', '晚餐', '缺口晚餐', [300, 12, 40, 8, 1])
+        ] },
+        含产品摄入: { 全天: { 能量: 900, 蛋白: 38, 碳水: 145, 脂肪: 25, 膳食纤维: 6 } },
+        能量槽: { 可用: true, 所选: { 上沿: 550, 下沿: 440 }, 蛋白: { 下限: 40 }, 纤维下限: 25, 提示: null },
+        面板: {
+          三条: {
+            能量: { 词: '吃多了', 色: 'over', 填充: 0.72, 竖线: 0.85, 超出: false, 说明: null },
+            蛋白: { 词: '过了底线，离目标还差一点', 色: 'in', 填充: 0.5, 竖线: 0.4, 超出: false, 说明: null },
+            纤维: { 词: '到目标了', 色: 'full', 填充: 1.25, 竖线: 0.5, 超出: true, 说明: null }
+          },
+          目标类型: '减重',
+          多样性: { 绿叶: { 格: 2.5, 克: 250, 评价: { 字: '合格', 色: 'rg' } }, 水果: { 格: 1, 克: 60, 评价: { 字: '合格', 色: 'hb' } }, 豆制品: { 格: 0, 克: 0, 评价: null } },
+          记录条数: 4,
+          都到位: false
+        },
+        产品: { 已服用: { 深蓝: 0, 浅蓝: 1 } }
+      }
+    },
+    建议: {},
+    饮食建议: { [D]: { id: 'DIET-1', 建议时间: D + 'T20:05:00+08:00', 今天还剩: ['睡前'], 关联建议: [], 行: [
+      '（旧形状的一行，整句照抄不上色）',
+      { 色: 'hp', 状态: '全天蛋白还没到底线', 后文: '：睡前一小时喝一份深蓝，喝完拍一下深蓝卡。' },
+      { 色: null, 状态: '无色对象的一行', 后文: '照常接在后头。' }
+    ] } },
+    单餐建议: { [D]: { 早餐: [{ 色: 'hp', 状态: '这一餐蛋白不足', 后文: '，建议补一份深蓝，随餐、饭后或两餐之间都可以，喝完拍一下深蓝卡。' }] } },
+    产品服用: { [D]: [{ id: 'PROD-1', 发生时间: D + 'T15:00:00+08:00', 产品: '浅蓝', 份数: 1, 服用方式: '自行服用', 照片: [], 算在: '下午', 只计入全天: true }] },
+    体重: { 派生: {
+      说明: '', 记录天数: 4, 开始日期: '2026-12-05', 起点: { 体重: 74.7, 日期: '2026-12-05' }, 目标: 66, 方向: '减重',
+      距目标: 8.7, 进度: 9.2, 连续记录周数: 1, 上次变化: { 差: -0.2 },
+      每日值: [
+        { 日期: '2026-12-05', 体重: 74.7, 体脂率: null },
+        { 日期: '2026-12-06', 体重: 74.5, 体脂率: 31.2 },
+        { 日期: '2026-12-07', 体重: 74.3, 体脂率: 31.0 },
+        { 日期: '2026-12-08', 体重: 74.1, 体脂率: 30.8 }
+      ],
+      换算说明: '你说的是「133.6 斤」，助手换算成 66.8 kg 记下。'
+    }, 记录: {} },
+    已更正: {}, 已撤销: {},
+    周对比: [],
+    面板基础: { 今天日期: D, 开始日期: '2026-12-05', 第N天: 4, 连续记录天数: 4, 时段表: {}, 近7天启用: false, 多样性每格: { 绿叶: '100 g 一格', 水果: '50 g 一格', 豆制品: '折干豆 25 g 一格' } },
+    知识卡片: [],
+    近7天: { 说明: '', 启用: false, 今天日期: D, 各日: [], 周小结: {} }
+  });
+
+  // —— §7.2 能量条几何：0.72 填充 / 0.85 竖线，假 DOM 里 u=2、轨道 200px（100 格）——
+  put(base());
+  const page = renderViewPage(dir, true, ({ make, document }) => {
+    for (const id of ['bar-energy', 'bar-protein', 'bar-fiber']) {
+      const node = document.getElementById(id);
+      const track = make('div');
+      track.className = 'px-bar__track';
+      track.clientWidth = 200; // 100 个美术像素
+      for (const cls of ['px-bar__fill', 'px-bar__over', 'px-bar__mark']) {
+        const c = make('div');
+        c.className = cls;
+        track.appendChild(c);
+      }
+      const label = make('span');
+      label.className = 'px-bar__label';
+      node.appendChild(track);
+      node.appendChild(label);
+    }
+  });
+  const barOf = (id) => page.ids[id];
+  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__fill').style.width, '144px', '0.72 × 100 格 × 2px，round(72) 不漂');
+  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__over').style.width, '0px');
+  const eMark = barOf('bar-energy').querySelector('.px-bar__mark');
+  assert.strictEqual(eMark.style.display, 'block', '竖线看得见');
+  assert.strictEqual(eMark.style.left, '170px', '0.85 × 100 格 × 2px');
+  assert.strictEqual(barOf('bar-energy').querySelector('.px-bar__label').children[0].className, 'st-over', '能量状态词的颜色类');
+  assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__fill').style.width, '100px');
+  assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__mark').style.left, '80px');
+  assert.strictEqual(barOf('bar-protein').querySelector('.px-bar__label').children[0].className, 'st-in');
+  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__fill').style.width, '200px', '超出时填充到头');
+  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__over').style.width, '100%', '超出时页面按规范把超出层整条盖上（中性色）');
+  assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__label').children[0].className, 'st-full-rg', '到目标的纤维词用纤维条自己的满格色');
+
+  // —— §7.3 饮食建议行：旧字符串整行无色；对象形状「状态」段带色；色为 null 的对象不上色 ——
+  const lines = page.ids['advice-lines'];
+  assert.ok(lines.textContent.includes('（旧形状的一行，整句照抄不上色）'), '旧字符串原样显示');
+  const colored = lines.querySelectorAll('span').filter((s) => /^(hp|rg|hb|dim)$/.test(s.className));
+  assert.deepStrictEqual(colored.map((s) => [s.className, s.textContent]), [['hp', '全天蛋白还没到底线']], '只有对象形状且带色的段上色');
+  assert.ok(lines.textContent.includes('无色对象的一行照常接在后头。'), '色为 null 的对象照常拼句');
+  assert.ok(page.ids['advice-time'].textContent.includes('今天还剩：睡前'));
+
+  // —— §7.4 记录格：按时间一条一格（早 08:10 → 午 12:00 → 浅蓝 15:00 → 晚 18:30），末尾 2 个空格；1/2 角标；悬停带单餐建议 ——
+  const slots = page.ids.hotbar.querySelectorAll('.px-slot');
+  assert.deepStrictEqual(slots.map((s) => s.className), ['px-slot', 'px-slot', 'px-slot', 'px-slot', 'px-slot empty', 'px-slot empty'], '4 条记录 + 末尾 2 个空格');
+  assert.deepStrictEqual(slots.map((s) => s._parent.children[1].textContent), ['早', '午', '浅', '晚', '', ''], '格下标字按时间排');
+  const countOf = (slot) => slot.querySelectorAll('.px-slot__count')[0]; // 不用 querySelector：假 DOM 对找不到的选择器会补一个空元素
+  assert.strictEqual(countOf(slots[0]).textContent, '1/2', '进食比例的角标');
+  for (const i of [1, 2, 3]) assert.strictEqual(countOf(slots[i]), undefined, '只有平分的格子有角标');
+  const tip = page.ids.hotbar.children[0];
+  slots[0].listeners.mouseenter();
+  assert.strictEqual(tip.hidden, false, '悬停出提示');
+  assert.ok(tip.textContent.includes('记这一餐时助手的建议'), '单餐建议在悬停里');
+  assert.ok(tip.textContent.includes('这一餐蛋白不足'), '单餐建议的原句在');
+  assert.ok(tip.textContent.includes('2 人同桌，每样按 1/2 记'), '平分的推定说明在');
+  const coloredInTip = tip.querySelectorAll('span').filter((s) => /^(hp|rg|hb|dim)$/.test(s.className));
+  assert.ok(coloredInTip.some((s) => s.textContent === '这一餐蛋白不足'), '悬停里的建议行也带色');
+  slots[1].listeners.mouseenter();
+  assert.strictEqual(tip.hidden, false);
+  assert.strictEqual(tip.textContent.includes('记这一餐时助手的建议'), false, '午餐没有单餐建议就不出这一段');
+  slots[1].listeners.mouseleave();
+  assert.strictEqual(tip.hidden, true, '移开就收起');
+
+  // —— §7.5 条件显示：条目库空 → 知识卡片不显示；近 7 天开关关 → 按钮藏着、表照画；体脂有两个点 → 开关和面板都在 ——
+  assert.strictEqual(page.ids['cards-panel'].hidden, true, '条目库空时知识卡片整块不显示');
+  assert.strictEqual(page.ids['tab-week-btn'].hidden, true, '近 7 天开关关时按钮藏着');
+  assert.ok(page.ids.week.textContent.includes('还没有数据'), '表照常画（没数据画空态）');
+  assert.strictEqual(page.ids['bf-wrap'].hidden, false, '有体脂点时体脂面板显示');
+  assert.ok(page.ids.weight.textContent.includes('体脂率：显示'), '两个点以上才有体脂开关');
+  assert.ok(page.ids.weight.textContent.includes('74.1'), '大数字是最新一次称的');
+  assert.ok(page.ids.weight.textContent.includes('−0.2'), '比上次用减号原样');
+  assert.ok(page.ids['wt-conv'].textContent.includes('133.6 斤'), '换算说明照演示页的话');
+  assert.ok(page.ids['wt-achv'].textContent.includes('连续 1 周'), '连续称重的周');
+  assert.ok(page.ids['bar-goal'].className.includes('px-bar--hb'), '减重且在降的目标条用 HERB 色');
+  assert.ok(page.ids['bar-goal'].textContent.includes('还差约 8.7 kg'), '进度条只说还差多少');
+  assert.ok(page.ids.chips.textContent.includes('对齐例 · 女 · 160 cm'), '页头 chip：昵称 · 性别 · 身高');
+  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-08 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1）');
+
+  // —— 翻开关：条目库有 1 条 → 卡片显示但「换一张」藏着；体脂没了 → 开关和面板都不显示（§7.5）——
+  const d2 = base();
+  d2.知识卡片 = [{ 文字: '示例知识条目', 来源: '测试来源' }];
+  d2.体重.派生.每日值 = d2.体重.派生.每日值.map((x) => Object.assign(x, { 体脂率: null }));
+  put(d2);
+  const page2 = renderViewPage(dir);
+  assert.strictEqual(page2.ids['cards-panel'].hidden, false, '有已审核条目时卡片显示');
+  assert.ok(page2.ids['tip-text'].textContent.includes('「示例知识条目」'));
+  assert.strictEqual(page2.ids['tip-next'].hidden, true, '只有一张时不用换一张');
+  assert.strictEqual(page2.ids['bf-wrap'].hidden, true, '没有体脂数据时体脂面板不显示');
+  assert.strictEqual(page2.ids.weight.textContent.includes('体脂率：'), false, '没有体脂数据时体脂开关不显示');
+
+  // —— §7.6 页面里不出现演示专用字样和被否掉的精灵（bed / jarNavy / bottleSky）——
+  const tpl = readSkill('templates/查看记录.html');
+  assert.strictEqual(/演示数据|模拟：/.test(tpl), false, '模板里没有演示专用字样');
+  assert.strictEqual(/SPRITES\.(bed|jarNavy|bottleSky)\b/.test(tpl), false, '不画包装罐瓶和睡前床');
+  // 防回归（09b 截图目检发现）：标签页函数不能叫 show——和「暂未覆盖」字符串助手 show(v) 同名时，
+  // 真浏览器里记录页一渲染 show(份数) 就把六页全 hidden，假 DOM 里 querySelectorAll 是空的看不出来
+  assert.ok(tpl.includes('function switchTab(tab)'), '标签页函数是 switchTab');
+  assert.strictEqual(tpl.includes('function show(tab)'), false, 'show 这个名字只留给字符串助手');
+  const rendered = page.ids.hotbar.textContent + page.day + page.ids.weight.textContent + page.headSub + page.foot;
+  assert.strictEqual(/演示数据|模拟：/.test(rendered), false, '页面上没有演示专用字样');
 });
 
 t.done();
