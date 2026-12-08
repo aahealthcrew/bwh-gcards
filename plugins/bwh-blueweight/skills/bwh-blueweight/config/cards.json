@@ -55,6 +55,14 @@
       "name": "运动记录卡",
       "aliases": [],
       "phase": "下一期"
+    },
+    {
+      "key": "weight",
+      "id": "BWH-BLUEWEIGHT-07",
+      "name": "体重卡",
+      "title_on_card": "体重卡",
+      "aliases": ["体重"],
+      "phase": "本期"
     }
   ]
 }

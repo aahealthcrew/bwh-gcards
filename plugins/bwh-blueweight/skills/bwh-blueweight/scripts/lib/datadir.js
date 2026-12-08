@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 
 const DATA_VERSION = '1.0'; // 本脚本支持的数据格式版本
-const DATA_FILES = ['档案.jsonl', '饮食.jsonl', '产品服用.jsonl', '补剂.jsonl', '建议.jsonl'];
+const DATA_FILES = ['档案.jsonl', '饮食.jsonl', '产品服用.jsonl', '体重.jsonl', '补剂.jsonl', '建议.jsonl'];
 const DIRS = ['data', '照片', path.join('派生', '账本'), path.join('派生', '周报'), path.join('派生', '摘要')];
 
 class DataError extends Error {

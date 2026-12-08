@@ -12,7 +12,7 @@
 
 const { spawnSync } = require('child_process');
 const h = require('./helpers');
-const { assert, fs, path, vm, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, REPO_ROOT, runBw, NOW, viewFiles } = h;
+const { assert, fs, path, vm, ok, fail, makeJpeg, readTree, readSkill, suite, profileBaseArgs, SKILL_DIR, REPO_ROOT, runBw, NOW, viewFiles, parseViewData } = h;
 const t = suite('BlueWeight 首期测试（开发说明 v1.4 第 12.2 节，含 v1.5 修订单和之后各批的修订）');
 const test = t.test;
 
@@ -763,7 +763,7 @@ test('产品卡：多拍了一张走撤销——追加一条撤销记录，旧�
   assert.strictEqual(undoLine.更正自, null);
   assert.deepStrictEqual(undoLine.照片, []);
   // 数据文件还是原来那五个，没有为撤销另开文件
-  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'data')).sort(), ['产品服用.jsonl', '建议.jsonl', '补剂.jsonl', '饮食.jsonl', '档案.jsonl'].sort());
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'data')).sort(), ['产品服用.jsonl', '体重.jsonl', '建议.jsonl', '补剂.jsonl', '饮食.jsonl', '档案.jsonl'].sort());
   assert.strictEqual(undone.撤销了, d2.记录.id);
   assert.strictEqual(undone.撤销的类型, '产品服用');
   assert.ok(undone.提示 && undone.提示.includes('没有删除'));
@@ -2346,10 +2346,10 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // help：每个命令都带「期」，分期和开发说明 10.6 节一致
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
-  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'ledger', 'meal add', 'product add', 'profile get', 'profile set', 'suggest add', 'suggest list', 'suggest status', 'validate', 'view']);
+  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'ledger', 'meal add', 'product add', 'profile get', 'profile set', 'suggest add', 'suggest list', 'suggest status', 'validate', 'view', 'weight add']);
   assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 24);
+  assert.strictEqual(help.命令.length, 25);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
@@ -2651,7 +2651,8 @@ function renderViewPage(dir, withData) {
   const document = {
     getElementById: (id) => ids[id] || (ids[id] = make('#' + id)),
     createElement: make,
-    createTextNode: (text) => { const n = make('#text'); n.textContent = text; return n; }
+    createTextNode: (text) => { const n = make('#text'); n.textContent = text; return n; },
+    createElementNS: (ns, tag) => make(tag)
   };
   const window = {};
   const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
@@ -2848,7 +2849,7 @@ test('写入后自动重建（指令测试 1）：每一种写入命令成功后
   // 以后新增写命令时，要在这里和上表各加一行
   const help = ok(['help']);
   const writers = help.命令.filter((c) => c.权限 === '写').map((c) => c.命令).sort();
-  assert.deepStrictEqual(writers, ['correct', 'day complete', 'init', 'meal add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'view']);
+  assert.deepStrictEqual(writers, ['correct', 'day complete', 'init', 'meal add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'view', 'weight add']);
   assert.ok(help.命令.find((c) => c.命令 === 'view').说明.includes('手动兜底'), 'view 的说明写着它只作手动兜底');
   assert.ok(help.说明.includes('查看页已更新') && help.说明.includes('回复时加一句'), 'help 的说明里写着自动重建和那两个字段');
 });
@@ -4689,6 +4690,416 @@ test('07g 聚餐平分：进食比例、份量依据能写入能读（记录和�
   const c1 = ok(['correct', '--data-dir', dir, '--id', r1.记录.id, '--进食比例', '0.75', '--份量依据', '按三个人平分（推定）'], now);
   assert.strictEqual(c1.记录.进食比例, 0.75);
   assert.strictEqual(c1.记录.份量依据, '按三个人平分（推定）');
+});
+
+// ---------- 第 8 步：体重卡（体重卡定义 v1.0 第 10 节的验收 1～14 + 第 8 步指令加测的几条） ----------
+
+// 体重卡测试用的档案（假数）：女 160 cm、75 kg（BMI 29.3，假数无健康含义）、减重、目标 60。
+// 160 cm 下 BMI 每 1 = 体重 2.56 kg；28 线 = 71.68 kg、24 线 = 61.44 kg。
+function weightProfile(dir, weight = 75) {
+  return ok(['profile', 'set', '--data-dir', dir, '--昵称', '测试乙', '--性别', '女', '--出生年份', '1990',
+    '--身高', '160', '--当前体重', String(weight), '--腰围', '80', '--运动习惯', '有规律运动', '--活动档', '有规律运动',
+    '--目标方向', '减重', '--所选档', '正常减重',
+    '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '60', '--期望时间', '示例'], { BWH_NOW: '2026-12-01T09:00:00+08:00' });
+}
+
+// 记一次称重：每天早上 8 点、用户说的
+function WP(dir, weight, day) {
+  return ['weight', 'add', '--data-dir', dir, '--体重', String(weight), '--报数单位', 'kg', '--读数来源', '用户说',
+    '--发生时间', day + 'T08:00:00+08:00', '--时间来源', '用户说明'];
+}
+
+const readWeightDerived = (dir) => JSON.parse(fs.readFileSync(path.join(dir, '派生', '体重.json'), 'utf8'));
+
+test('体重卡 §10-1：拍卡报一个数记一条，回复复述数字、日期和时间来源；联动不误触发；派生/体重.json 和查看页数据都带上体重', (root) => {
+  const dir = path.join(root, '体重基础');
+  weightProfile(dir);
+  const r = ok(WP(dir, 74, '2026-12-02'), { BWH_NOW: '2026-12-02T10:00:00+08:00' });
+  assert.ok(r.记录.id.startsWith('WEIGHT-'), '编号前缀 WEIGHT-');
+  assert.strictEqual(r.记录.类型, '体重');
+  assert.strictEqual(r.记录.体重, 74);
+  assert.strictEqual(r.记录.报数单位, 'kg');
+  assert.strictEqual(r.记录.读数来源, '用户说');
+  assert.strictEqual(r.归属日期, '2026-12-02');
+  assert.strictEqual(r.记在, '今天');
+  // 回复：复述、和上次比（上一条是建档体重 75）、距目标、进度
+  assert.strictEqual(r.回复.已记.体重, 74);
+  assert.strictEqual(r.回复.已记.日期, '2026-12-02');
+  assert.strictEqual(r.回复.已记.时间来源, '用户说明');
+  assert.strictEqual(r.回复.已记.记在今天, false);
+  assert.deepStrictEqual(r.回复.比上次, { 差: -1, 上次日期: '2026-12-01' });
+  assert.strictEqual(r.回复.这是第一条, false);
+  assert.strictEqual(r.回复.距目标, 14);
+  assert.strictEqual(r.回复.进度, 7);
+  assert.deepStrictEqual(r.回复.起点, { 日期: '2026-12-01', 体重: 75 });
+  assert.strictEqual(r.回复.到目标了, null);
+  // 联动：0.4 kg 的变化不到阈值，目标不变
+  assert.strictEqual(r.联动.已更新, false);
+  assert.ok(r.联动.原因.includes('不到阈值'), '没触发时原因写明变化不到阈值');
+
+  // 派生/体重.json（定义第 4 节）：建档点 + 记录点
+  const w = readWeightDerived(dir);
+  assert.deepStrictEqual(w.每日值, [
+    { 日期: '2026-12-01', 体重: 75, 体脂率: null, 时间来源: '建档' },
+    { 日期: '2026-12-02', 体重: 74, 体脂率: null, 时间来源: '用户说明' }
+  ]);
+  assert.strictEqual(w.参考体重, 74.5, '参考体重 = 最近 7 天每日值的平均');
+  assert.deepStrictEqual(w.基准体重, { 体重: 75, 来源: '建档', 生效日期: '2026-12-01' });
+  assert.deepStrictEqual(w.起点, { 体重: 75, 日期: '2026-12-01' });
+  assert.strictEqual(w.目标, 60);
+  assert.strictEqual(w.方向, '减重');
+  assert.deepStrictEqual(w.当前, { 日期: '2026-12-02', 体重: 74, 体脂率: null });
+  assert.strictEqual(w.距目标, 14);
+  assert.strictEqual(w.进度, 7);
+  assert.deepStrictEqual(w.上次变化, { 差: -1, 日期: '2026-12-02', 上次日期: '2026-12-01' });
+  assert.strictEqual(w.记录天数, 1);
+  assert.strictEqual(w.连续记录周数, 1);
+  assert.strictEqual(w.待更新.满足, false);
+  assert.strictEqual(w.待更新.可判, true);
+
+  // 查看页数据里带上体重模块，且记了体重的那天有当天记录；摘要有「## 体重」
+  const data = viewFiles(dir).data;
+  assert.strictEqual(data.体重.派生.当前.体重, 74);
+  assert.strictEqual(data.体重.记录['2026-12-02'].length, 1);
+  assert.strictEqual(data.体重.记录['2026-12-02'][0].体重, 74);
+  const summary = fs.readFileSync(path.join(dir, '派生', '摘要', '2026-12-02.md'), 'utf8');
+  assert.ok(summary.includes('## 体重') && summary.includes('74 kg'), '摘要里有体重一节');
+  // 体重不进账本：账本里没有体重带来的能量、蛋白
+  const led = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-02'], { BWH_NOW: '2026-12-02T10:00:00+08:00' });
+  assert.strictEqual(led.已摄入.餐数, 0);
+});
+
+test('体重卡 §10-2：用「斤」报数按 ÷2 存 kg，回复里两个单位都说；没说单位时明显像斤的先问一句，不猜；离谱的数拒绝写入', (root) => {
+  const dir = path.join(root, '体重单位');
+  weightProfile(dir);
+  // 斤 → ÷2
+  const r = ok(['weight', 'add', '--data-dir', dir, '--体重', '130', '--报数单位', '斤', '--读数来源', '用户说',
+    '--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r.记录.体重, 65);
+  assert.strictEqual(r.记录.报数单位, '斤');
+  assert.ok(r.回复.已记.单位说明, '「斤」的回复里带单位说明，两个单位都说');
+  // 没说单位、按 kg 超范围按斤正合适（520 kg 不在合理范围、520 斤 = 260 kg 正合适）→ unit_confirm，不写入
+  const e1 = fail(['weight', 'add', '--data-dir', dir, '--体重', '520', '--读数来源', '用户说'], 'unit_confirm');
+  assert.strictEqual(e1.详情.回复原话, '这个数是公斤还是斤？说一声我再记。');
+  // 用户答了是斤 → 正常记
+  const r2 = ok(['weight', 'add', '--data-dir', dir, '--体重', '520', '--报数单位', '斤', '--读数来源', '用户说',
+    '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r2.记录.体重, 260);
+  // 两种理解都超范围 → weight_out_of_range
+  const e2 = fail(['weight', 'add', '--data-dir', dir, '--体重', '700', '--读数来源', '用户说'], 'weight_out_of_range');
+  assert.ok(e2.详情.回复原话.includes('没有记错吧'), 'weight_out_of_range 带核对用的回复原话');
+  // 带了单位但换算后超范围（10～400 kg）也一样拒
+  const e3 = fail(['weight', 'add', '--data-dir', dir, '--体重', '500', '--报数单位', 'kg', '--读数来源', '用户说'], 'weight_out_of_range');
+  const e4 = fail(['weight', 'add', '--data-dir', dir, '--体重', '5', '--报数单位', 'kg', '--读数来源', '用户说'], 'weight_out_of_range');
+  assert.ok(e3 && e4);
+});
+
+test('体重卡 §10-4：没有拍摄时间不问——记今天、标推定；01:30 称的归前一天；「刚称的」是用户说明；--读数来源 缺了拒', (root) => {
+  const dir = path.join(root, '体重时间');
+  weightProfile(dir);
+  // 什么都不传：脚本取当前时间（BWH_NOW 冻结在 12-02 10:00），标推定，记在今天
+  const r = ok(['weight', 'add', '--data-dir', dir, '--体重', '74', '--报数单位', 'kg', '--读数来源', '用户说'], { BWH_NOW: '2026-12-02T10:00:00+08:00' });
+  assert.strictEqual(r.记录.发生时间, '2026-12-02T10:00:00+08:00');
+  assert.strictEqual(r.记录.时间来源, '推定');
+  assert.strictEqual(r.归属日期, '2026-12-02');
+  assert.strictEqual(r.回复.已记.记在今天, true);
+  assert.strictEqual(r.记在, '今天');
+  // 01:30 称的归前一天（日界线凌晨 4 点）
+  const r2 = ok(['weight', 'add', '--data-dir', dir, '--体重', '73.8', '--报数单位', 'kg', '--读数来源', '用户说',
+    '--发生时间', '2026-12-03T01:30:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r2.归属日期, '2026-12-02');
+  assert.strictEqual(r2.记在, '12 月 2 日');
+  // 「刚称的」= now + 用户说明
+  const r3 = ok(['weight', 'add', '--data-dir', dir, '--体重', '73.5', '--报数单位', 'kg', '--读数来源', '用户说',
+    '--发生时间', 'now', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-03T09:00:00+08:00' });
+  assert.strictEqual(r3.记录.发生时间, '2026-12-03T09:00:00+08:00');
+  assert.strictEqual(r3.记录.时间来源, '用户说明');
+  // 读数来源只在有体重时必填；缺了拒
+  fail(['weight', 'add', '--data-dir', dir, '--体重', '73', '--报数单位', 'kg'], 'missing_arg');
+});
+
+test('体重卡 §10-5：体脂率、腰围只在用户主动说时记——只说体脂率也记一条（体重为空、不问读数来源），三个数可以同一条；越界由 schema 拒', (root) => {
+  const dir = path.join(root, '体脂率腰围');
+  weightProfile(dir);
+  const r = ok(['weight', 'add', '--data-dir', dir, '--体脂率', '24.5', '--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r.记录.体脂率, 24.5);
+  assert.strictEqual(r.记录.体重, undefined);
+  assert.strictEqual(r.记录.读数来源, undefined);
+  const r2 = ok(['weight', 'add', '--data-dir', dir, '--体重', '73', '--报数单位', 'kg', '--读数来源', '用户说',
+    '--体脂率', '23', '--腰围', '85', '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r2.记录.体重, 73);
+  assert.strictEqual(r2.记录.体脂率, 23);
+  assert.strictEqual(r2.记录.腰围, 85);
+  // 一个数都没有 → missing_arg；体脂率越界 → schema 拒
+  fail(['weight', 'add', '--data-dir', dir], 'missing_arg');
+  fail(['weight', 'add', '--data-dir', dir, '--体脂率', '120'], 'schema_invalid');
+  fail(['weight', 'add', '--data-dir', dir, '--腰围', '0'], 'schema_invalid');
+  // 每日值里体脂率跟着走；只有体脂率的那天体重是 null，参考体重不用它
+  const w = readWeightDerived(dir);
+  assert.deepStrictEqual(w.每日值.map((d) => d.体重), [75, null, 73]);
+  assert.strictEqual(w.每日值[1].体脂率, 24.5);
+});
+
+test('体重卡 §10-6 + §10-11：一天称几次都记、参考体重取当天最早一条；单条偏离大、7 天平均变化不到阈值时目标不变', (root) => {
+  const dir = path.join(root, '一天多次');
+  weightProfile(dir);
+  ok(WP(dir, 74.5, '2026-12-02'));
+  // 同一天晚些时候称出一个离谱的数：照记，但当天取最早的一条
+  ok(['weight', 'add', '--data-dir', dir, '--体重', '40', '--报数单位', 'kg', '--读数来源', '用户说',
+    '--发生时间', '2026-12-02T20:00:00+08:00', '--时间来源', '用户说明']);
+  const list = ok(['list', '--data-dir', dir, '--类型', '体重'], { BWH_NOW: '2026-12-02T21:00:00+08:00' });
+  assert.strictEqual(list.记录.length, 2, '两次都记在 data/ 里');
+  const w = readWeightDerived(dir);
+  assert.strictEqual(w.每日值.find((d) => d.日期 === '2026-12-02').体重, 74.5, '当天取最早一条');
+  assert.strictEqual(w.参考体重, 74.75);
+  assert.strictEqual(w.待更新.满足, false);
+  // 单条比前几天低不少，但摊进 7 天平均变化不到阈值：目标不变
+  for (const d of ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08']) ok(WP(dir, 74.5, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+  const last = ok(WP(dir, 73, '2026-12-09'), { BWH_NOW: '2026-12-09T09:00:00+08:00' });
+  assert.strictEqual(last.联动.已更新, false, '单条偏离大、平均变化不到 1 个 BMI → 不更新');
+  const w2 = readWeightDerived(dir);
+  assert.strictEqual(w2.基准体重.体重, 75, '基准体重没动');
+  assert.strictEqual(w2.每日值.find((d) => d.日期 === '2026-12-09').体重, 73);
+});
+
+test('体重卡 §10-12：7 天平均的 BMI 比基准差 ≥ 1 → 自动追加档案快照，当天起目标按新体重、前一天的账本不变；回复带新旧能量档和蛋白对照', (root) => {
+  const dir = path.join(root, '阈值触发');
+  weightProfile(dir);
+  // 12-02～12-06 每天一条 72：参考体重从 73.2 一步步走到 72.5，BMI 差一直不到 1
+  for (const d of ['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']) {
+    const r = ok(WP(dir, 72, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+    assert.strictEqual(r.联动.已更新, false, d + ' 还没到阈值');
+  }
+  // 12-07 这条让 7 天平均落到 72.43：和基准 75 差 2.57 kg = BMI 1.004 ≥ 1 → 触发
+  const r = ok(WP(dir, 72, '2026-12-07'), { BWH_NOW: '2026-12-07T09:00:00+08:00' });
+  assert.strictEqual(r.联动.已更新, true);
+  assert.strictEqual(r.联动.撤回, false);
+  assert.strictEqual(r.联动.触发, '阈值');
+  assert.strictEqual(r.联动.新基准体重, 72.43);
+  assert.strictEqual(r.联动.基准BMI >= 28, true, '触发前的基准在 28 线上');
+  assert.ok(typeof r.联动.参考BMI === 'number');
+  assert.ok(r.联动.蛋白 !== null, '蛋白变了要在对照里列出来');
+  assert.ok(r.联动.蛋白.旧.下限 > r.联动.蛋白.新.下限, '减重方向蛋白跟着体重往下走');
+  // 能量档：变了才列，没变是 null，两种都算合规；有对照时旧、新都得有
+  if (r.联动.能量档 !== null) {
+    assert.ok(r.联动.能量档.旧 && r.联动.能量档.新, '能量档对照带旧、新两栏');
+  }
+  // 档案快照：当前体重 = 参考体重，体重来源 = 体重卡，触发 = 阈值
+  const prof = ok(['profile', 'get', '--data-dir', dir], { BWH_NOW: '2026-12-07T09:00:00+08:00' });
+  assert.strictEqual(prof.档案.当前体重, 72.43);
+  assert.strictEqual(prof.档案.体重来源, '体重卡');
+  assert.strictEqual(prof.档案.触发, '阈值');
+  // 从触发那天起目标按新体重；前一天不变
+  const now = { BWH_NOW: '2026-12-08T09:00:00+08:00' };
+  const led6 = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-06'], now);
+  const led7 = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-07'], now);
+  assert.notDeepStrictEqual(led7.能量槽, led6.能量槽, '12-07 起按新体重算');
+  const led5 = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-05'], now);
+  assert.deepStrictEqual(led5.能量槽, led6.能量槽, '之前的日子的目标不被改写');
+  // 派生里的基准体重跟着走
+  const w = readWeightDerived(dir);
+  assert.deepStrictEqual(w.基准体重, { 体重: 72.43, 来源: '体重卡', 生效日期: '2026-12-07' });
+});
+
+test('体重卡 附加（第 8 步指令 §5）：BMI 变化恰好 1 触发、差一点不到 1 不触发——两侧各一条', (root) => {
+  // 160 cm 下 BMI 每 1 = 体重 2.56 kg。基准 75（BMI 29.296875）的「恰好差 1」参考体重 = 72.44，差一点 = 72.45（差 0.996）。
+  // 窗口里全是同一天的数：12-02～12-06 各一条、12-07 起窗口（12-02～12-08）里全是同一个数，参考体重就是它本身
+  const mk = (name, daily) => {
+    const dir = path.join(root, name);
+    weightProfile(dir);
+    for (const d of ['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']) {
+      ok(WP(dir, daily, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+    }
+    // 判定写在 12-08：7 天窗口是 12-02～12-08（建档的 75 已滑出），参考体重就是 daily 本身
+    return { dir, r: ok(WP(dir, daily, '2026-12-08'), { BWH_NOW: '2026-12-08T09:00:00+08:00' }) };
+  };
+  const exact = mk('恰好差1', 72.44);
+  assert.strictEqual(exact.r.联动.已更新, true, 'BMI 差恰好 1（比较精度 6 位）要触发');
+  assert.strictEqual(exact.r.联动.触发, '阈值');
+  assert.strictEqual(exact.r.联动.新基准体重, 72.44);
+  assert.strictEqual(exact.r.联动.BMI差, 1);
+  const under = mk('差一点', 72.45);
+  assert.strictEqual(under.r.联动.已更新, false, 'BMI 差 0.996（差一点不到 1）不触发，不能被四舍五入抬成 1');
+  assert.ok(under.r.联动.原因.includes('不到阈值'), '不触发时原因写明变化不到阈值');
+  const w = readWeightDerived(under.dir);
+  assert.strictEqual(w.基准体重.体重, 75, '差一点不到 1：基准体重没动');
+});
+
+test('体重卡 §10-13：BMI 从 28 以上降到 28 以下，即使没到阈值也更新，触发标「BMI 跨线」；回复不出现人群名称；蛋白改按实际体重算', (root) => {
+  const dir = path.join(root, '跨线触发');
+  weightProfile(dir, 72); // BMI 28.125，压着 28 线
+  const r1 = ok(WP(dir, 71.5, '2026-12-02'));
+  assert.strictEqual(r1.联动.已更新, false, '参考体重还在 28 线上（71.75）时不触发');
+  // 12-03 这条把 7 天平均拉到 71.67（BMI 27.996）：跨线触发，BMI 差只有 0.13
+  const r2 = ok(WP(dir, 71.5, '2026-12-03'));
+  assert.strictEqual(r2.联动.已更新, true);
+  assert.strictEqual(r2.联动.触发, 'BMI 跨线');
+  assert.ok(r2.联动.参考BMI < 28 && r2.联动.基准BMI >= 28, '基准在线上、参考在线下');
+  assert.ok(r2.联动.BMI差 < 1, '没到阈值也更新（跨线优先）');
+  assert.ok(r2.联动.蛋白 !== null, '跨过 28 蛋白改按实际体重算，对照里列出来');
+  // 人群名称不说：查的是给用户念的固定句（说明、原因）；能量档的「档名」（如「正常减重」）按 3.6.4 要列，不在禁语里
+  const spoken = [r2.联动.说明, r2.联动.原因].filter(Boolean).join('；');
+  assert.ok(!spoken.match(/肥胖|超重|不算/), '联动回复不出现人群名称');
+  assert.ok(!JSON.stringify(r2.联动).match(/不算肥胖|已经不是肥胖|脱离肥胖/), '联动回复不出现人群判断句');
+  const prof = ok(['profile', 'get', '--data-dir', dir]);
+  assert.strictEqual(prof.档案.触发, 'BMI 跨线');
+});
+
+test('体重卡 §10-14：说「目标先不变」恢复原基准体重、压住自动更新；参考体重再有新变化时重新触发', (root) => {
+  const dir = path.join(root, '撤回');
+  weightProfile(dir);
+  for (const d of ['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']) ok(WP(dir, 72, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+  const trigger = ok(WP(dir, 72, '2026-12-07'), { BWH_NOW: '2026-12-07T09:00:00+08:00' });
+  assert.strictEqual(trigger.联动.已更新, true);
+  assert.strictEqual(trigger.联动.新基准体重, 72.43);
+  // 用户说「目标先不变」：恢复原基准体重 75，追加撤回快照
+  const undo = ok(['weight', 'add', '--data-dir', dir, '--目标不变', 'true'], { BWH_NOW: '2026-12-08T09:00:00+08:00' });
+  assert.strictEqual(undo.联动.已更新, true);
+  assert.strictEqual(undo.联动.撤回, true);
+  assert.strictEqual(undo.联动.恢复到, 75);
+  const prof = ok(['profile', 'get', '--data-dir', dir]);
+  assert.strictEqual(prof.档案.当前体重, 75);
+  assert.strictEqual(prof.档案.触发, '撤回');
+  // 条件仍满足（参考体重 72.43 和原基准 75 差 ≥ 1）但被压住：不自动更新
+  const hold = ok(['weight', 'add', '--data-dir', dir, '--体脂率', '23.5', '--发生时间', '2026-12-08T09:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-08T09:00:00+08:00' });
+  assert.strictEqual(hold.联动.已更新, false);
+  assert.ok(hold.联动.原因.includes('目标先不变'), '压住时原因写明「目标先不变」');
+  const w = readWeightDerived(dir);
+  assert.strictEqual(w.待更新.条件满足, true);
+  assert.strictEqual(w.待更新.被撤回压住, true);
+  assert.strictEqual(w.待更新.满足, false);
+  // 参考体重再有新变化（12-08 早上 71，比体脂率那条早）：压住解除，重新触发
+  const again = ok(['weight', 'add', '--data-dir', dir, '--体重', '71', '--报数单位', 'kg', '--读数来源', '用户说',
+    '--发生时间', '2026-12-08T07:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-08T09:00:00+08:00' });
+  assert.strictEqual(again.联动.已更新, true, '参考体重变了，重新触发');
+  assert.strictEqual(again.联动.触发, '阈值');
+  // 窗口 12-02～12-08（建档 75 已滑出）：6 天 72 + 1 天 71 → 参考 71.86
+  assert.strictEqual(again.联动.新基准体重, 71.86);
+  // 只说目标先不变、什么数都不带时也可以单独撤回
+  const undo2 = ok(['weight', 'add', '--data-dir', dir, '--目标不变', 'true'], { BWH_NOW: '2026-12-09T09:00:00+08:00' });
+  assert.strictEqual(undo2.联动.撤回, true);
+  assert.strictEqual(undo2.联动.恢复到, 75);
+});
+
+test('体重卡 §10 附加：到达目标体重问一次（两周内不重复问），到达判断按参考体重', (root) => {
+  const dir = path.join(root, '到达目标');
+  ok(['profile', 'set', '--data-dir', dir, '--昵称', '测试丙', '--性别', '女', '--出生年份', '1990',
+    '--身高', '160', '--当前体重', '65', '--腰围', '78', '--运动习惯', '有规律运动', '--活动档', '有规律运动',
+    '--目标方向', '减重', '--所选档', '正常减重',
+    '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '60', '--期望时间', '示例'], { BWH_NOW: '2026-12-01T09:00:00+08:00' });
+  let asked = null;
+  for (const d of ['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08']) {
+    const r = ok(WP(dir, 60, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+    if (r.回复.到目标了 && r.回复.到目标了.问) { asked = r; break; }
+  }
+  assert.ok(asked, '参考体重到达目标时要问');
+  assert.strictEqual(asked.回复.到目标了.原话, '已经到了你设定的目标体重。要不要把目标改成维持，或者设一个新目标？');
+  assert.strictEqual(asked.记录.问换目标, true);
+  assert.strictEqual(asked.回复.距目标, 0);
+  // 用户没回应，下次称重不再问（两周内）
+  const day = String(Number(asked.归属日期.slice(8, 10)) + 1).padStart(2, '0');
+  const next = ok(WP(dir, 60, asked.归属日期.slice(0, 8) + day), { BWH_NOW: asked.归属日期.slice(0, 8) + day + 'T09:00:00+08:00' });
+  assert.strictEqual(next.回复.到目标了.问, false);
+  assert.strictEqual(next.回复.到目标了.上次问过.slice(0, 10), asked.归属日期);
+});
+
+test('体重卡 附加：增重用户 BMI 升 1 同样触发阈值', (root) => {
+  const dir = path.join(root, '增重触发');
+  ok(['profile', 'set', '--data-dir', dir, '--昵称', '测试丁', '--性别', '男', '--出生年份', '1990',
+    '--身高', '170', '--当前体重', '55', '--腰围', '70', '--运动习惯', '有规律运动', '--活动档', '有规律运动',
+    '--目标方向', '增重', '--所选档', '体重增加',
+    '--过敏-乳', 'false', '--过敏-乳糖不耐受', 'false', '--过敏-大豆', 'false', '--过敏-其他', '无',
+    '--目标体重', '70', '--期望时间', '示例'], { BWH_NOW: '2026-12-01T09:00:00+08:00' });
+  for (const d of ['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']) {
+    const r = ok(WP(dir, 58, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+    assert.strictEqual(r.联动.已更新, false, d + ' 增重方向还没到阈值');
+  }
+  const r = ok(WP(dir, 58, '2026-12-08'), { BWH_NOW: '2026-12-08T09:00:00+08:00' });
+  assert.strictEqual(r.联动.已更新, true);
+  assert.strictEqual(r.联动.触发, '阈值');
+  assert.strictEqual(r.联动.新基准体重, 58);
+  assert.ok(r.联动.蛋白.旧.下限 < r.联动.蛋白.新.下限, '增重方向蛋白跟着体重往上走');
+});
+
+test('体重卡 §10 附加：更正、撤销照常——改体重必须带单位；更正后带联动复查（只报告、不自动更新）；撤销后派生不再算那一条', (root) => {
+  const dir = path.join(root, '更正撤销');
+  weightProfile(dir);
+  const r = ok(WP(dir, 74.6, '2026-12-02'));
+  // 只改单位不改数 → 拦
+  fail(['correct', '--data-dir', dir, '--id', r.记录.id, '--报数单位', '斤'], 'invalid_arg');
+  // 改数：斤 → ÷2 存（149 斤 = 74.5 kg，改完参考体重 74.75、BMI 差 0.098，还不到更新条件）
+  const c = ok(['correct', '--data-dir', dir, '--id', r.记录.id, '--体重', '149', '--报数单位', '斤']);
+  assert.strictEqual(c.记录.体重, 74.5);
+  assert.strictEqual(c.记录.报数单位, '斤');
+  assert.ok(c.联动复查, '体重更正带联动复查');
+  assert.strictEqual(c.联动复查.可判, true);
+  assert.strictEqual(c.联动复查.满足, false, '更正后的数没到更新条件');
+  assert.ok(c.联动复查.说明.includes('没到更新条件'));
+  // 改到满足条件：复查报告「满足」，但仍不自动更新（那是 weight add 的事）——更正最新的那条（第二次更正同一编号会被 already_corrected 拦）
+  for (const d of ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']) ok(WP(dir, 72, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+  const c2 = ok(['correct', '--data-dir', dir, '--id', c.记录.id, '--体重', '72', '--报数单位', 'kg']);
+  assert.strictEqual(c2.联动复查.满足, true);
+  assert.strictEqual(c2.联动复查.触发, '阈值');
+  const prof = ok(['profile', 'get', '--data-dir', dir]);
+  assert.strictEqual(prof.档案.当前体重, 75, '更正不自动更新基准体重');
+  assert.strictEqual(prof.档案.触发, undefined, '更正不写触发');
+  // 撤销多记的一条
+  const r2 = ok(WP(dir, 70, '2026-12-08'), { BWH_NOW: '2026-12-08T10:00:00+08:00' });
+  const u = ok(['correct', '--data-dir', dir, '--id', r2.记录.id, '--撤销', 'true']);
+  assert.strictEqual(u.撤销的类型, '体重');
+  const list = ok(['list', '--data-dir', dir, '--类型', '体重'], { BWH_NOW: '2026-12-08T10:00:00+08:00' });
+  assert.strictEqual(list.记录.filter((x) => x.id === r2.记录.id).length, 0, '撤销的记录不再列出');
+  const w = readWeightDerived(dir);
+  assert.strictEqual(w.每日值.find((d) => d.日期 === '2026-12-08'), undefined, '撤销后当天没有每日值');
+});
+
+test('体重卡 §10-9：删掉派生重建，派生/体重.json 逐字节一致；查看页体重区块随记录走', (root) => {
+  const dir = path.join(root, '重建一致');
+  weightProfile(dir);
+  ok(WP(dir, 74, '2026-12-02'));
+  ok(['weight', 'add', '--data-dir', dir, '--体脂率', '24', '--发生时间', '2026-12-02T20:00:00+08:00', '--时间来源', '用户说明']);
+  ok(WP(dir, 73.4, '2026-12-03'));
+  const before = fs.readFileSync(path.join(dir, '派生', '体重.json'), 'utf8');
+  fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
+  ok(['view', '--data-dir', dir]);
+  const after = fs.readFileSync(path.join(dir, '派生', '体重.json'), 'utf8');
+  assert.strictEqual(after, before, '派生/体重.json 重建后逐字节一致');
+  const data = viewFiles(dir).data;
+  assert.strictEqual(data.体重.派生.每日值.length, 3, '建档点 + 12-02（两条取最早）+ 12-03');
+  assert.strictEqual(data.体重.派生.每日值[1].体重, 74);
+  assert.strictEqual(data.体重.记录['2026-12-02'].length, 2, '查看页当天记录两条都列');
+  assert.strictEqual(data.体重.记录['2026-12-02'][1].体脂率, 24);
+});
+
+test('体重卡 §10-8 + 入口：体重卡细则写明回复口径和禁语；SKILL.md、project/README、营养卡的体重更新提示都在', (root) => {
+  const card = readSkill('project/体重卡.md');
+  for (const s of [
+    '**状态：已开放。**',
+    '不问、不提醒、建档也不问',
+    '数字只是复述和相减，不做判断',
+    '不给饮食、运动指令',
+    '不把体重变化和深蓝、浅蓝连在一起',
+    '不评价体重、体脂率、BMI 高低',
+    '只由用户改',
+    '自动更新、不先问，但要说清楚、可撤回',
+    '不说人群名称',
+    '目标先不变',
+    'bw weight add',
+    'bw correct'
+  ]) {
+    assert.ok(card.includes(s), 'project/体重卡.md 里缺少：「' + s + '」');
+  }
+  // 禁语的反面也要写住：体重卡回复不推荐产品
+  assert.ok(card.includes('体重卡回复里不推荐产品'));
+  // 营养卡：体重更新提示
+  const nutrition = readSkill('project/营养卡.md');
+  assert.ok(nutrition.includes('体重更新提示') && nutrition.includes('今天起每日目标已按最新体重更新'), '营养卡.md 写明体重更新提示怎么说');
+  // SKILL.md 卡片表、project/README、参数速查
+  assert.ok(readSkill('SKILL.md').includes('| 体重卡 | 已开放 | `weight add`'), 'SKILL.md 卡片表有体重卡一行');
+  assert.ok(readSkill('project/README.md').includes('`体重卡.md`'), 'project/README.md 列了体重卡细则');
+  assert.ok(readSkill('project/营养卡速查.md').includes('体重卡'), '速查的照片类别里有体重卡');
 });
 
 t.done();

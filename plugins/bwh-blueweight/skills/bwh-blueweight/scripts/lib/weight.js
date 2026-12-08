@@ -1,0 +1,249 @@
+'use strict';
+// 体重卡的计算（体重卡定义 v1.0，第 8 步 / 批次 08）：每日值、参考体重、基准体重、体重联动的判定，
+// 和派生文件 派生/体重.json 的内容。只从 data/ 算，不含系统时钟（「最近 7 天」的窗口终点取最后一个每日值的日期），
+// 所以自动重建和删掉 派生/ 重建得到的文件逐字节一样。
+// 健康数值不在这里：BMI 24、28 两条线和全部目标公式都在 config/calc.json 和 lib/targets.js（计算逻辑 v1.0），这里只做比较。
+
+const q = require('./query');
+const targets = require('./targets');
+const { belongDate } = require('./time');
+
+// 比较用的精度：BMI 四舍五入到 6 位再比，避免浮点尾巴把「恰好差 1」判成不到 1
+function bmiOf(weightKg, heightCm) {
+  const h = Number(heightCm);
+  const w = Number(weightKg);
+  if (!Number.isFinite(h) || h <= 0 || !Number.isFinite(w) || w <= 0) return null;
+  return Math.round((w / Math.pow(h / 100, 2)) * 1e6) / 1e6;
+}
+
+function round1(v) {
+  return Math.round(Number(v) * 10) / 10;
+}
+
+function round2(v) {
+  return Math.round(Number(v) * 100) / 100;
+}
+
+// 每日值（定义第 4 节）：每个归属日期取当天最早的一条（按发生时间；日界线凌晨 4 点，见 query.js）。
+// 建档体重作第一个点（定义第 4 节）：那一天没有体重记录时才补，有了就用记录的（时间来源标「建档」以示区别）。
+// 返回按日期升序的 [{日期, 体重, 体脂率, 时间来源, 来源}]；来源是「建档」或「体重卡」。
+// 只记了体脂率、腰围没有体重的记录也占一天（体重是 null）——曲线跳过它，参考体重的平均也不用它。
+function dailyValues(all) {
+  const timeline = q.profileTimeline(all);
+  const byDay = new Map();
+  for (const r of q.effective(all, '体重')) {
+    const day = q.belongDay(r);
+    if (!day) continue;
+    const prev = byDay.get(day);
+    if (!prev || q.compareTime(r.发生时间, prev.发生时间) < 0 || (q.compareTime(r.发生时间, prev.发生时间) === 0 && r._line < prev._line)) byDay.set(day, r);
+  }
+  const out = [];
+  // 建档点：最早的一条档案（建档）里的体重。取 timeline 第一项的生效日（按日界线算的那一天）。
+  if (timeline.length) {
+    const first = timeline[0].r;
+    const day = timeline[0].day;
+    if (!byDay.has(day)) {
+      out.push({ 日期: day, 体重: typeof first.当前体重 === 'number' ? first.当前体重 : null, 体脂率: typeof first.体脂率 === 'number' ? first.体脂率 : null, 时间来源: '建档', 来源: '建档' });
+    }
+  }
+  for (const day of [...byDay.keys()].sort()) {
+    const r = byDay.get(day);
+    out.push({
+      日期: day,
+      体重: typeof r.体重 === 'number' ? r.体重 : null,
+      体脂率: typeof r.体脂率 === 'number' ? r.体脂率 : null,
+      时间来源: r.时间来源 === undefined ? null : r.时间来源,
+      来源: '体重卡'
+    });
+  }
+  return out;
+}
+
+// 参考体重（定义 3.6.3）：最近 7 天每日值的平均（窗口终点 = 最后一个每日值的日期）；少于 2 条用最近一条。
+// 只数有体重的每日值。返回 null 表示算不出来（一个值都没有）。
+function referenceWeight(daily) {
+  const withWeight = daily.filter((d) => typeof d.体重 === 'number');
+  if (!withWeight.length) return null;
+  const end = withWeight[withWeight.length - 1].日期;
+  const start = require('./time').addDays(end, -6);
+  const window = withWeight.filter((d) => d.日期 >= start && d.日期 <= end);
+  const pool = window.length >= 2 ? window : [withWeight[withWeight.length - 1]];
+  const sum = pool.reduce((s, d) => s + d.体重, 0);
+  return { 参考体重: round2(sum / pool.length), 天数: pool.length, 窗口起: pool[0].日期, 窗口止: pool[pool.length - 1].日期 };
+}
+
+// 起点体重（定义第 4 节）：设定（或最近一次改）目标体重时档案里的体重和日期。
+// 沿档案时间线找目标体重（或目标方向）最后一次变化的快照；一次都没改过就是建档那一条。
+function startPoint(all) {
+  const timeline = q.profileTimeline(all);
+  if (!timeline.length) return null;
+  let pick = timeline[0];
+  for (let i = 1; i < timeline.length; i++) {
+    const prev = timeline[i - 1].r;
+    const cur = timeline[i].r;
+    if (cur.目标体重 !== prev.目标体重 || cur.目标方向 !== prev.目标方向) pick = timeline[i];
+  }
+  return { 体重: typeof pick.r.当前体重 === 'number' ? pick.r.当前体重 : null, 日期: pick.day, 档案记录: pick.r.id };
+}
+
+// 当前基准体重：当前档案的「当前体重」，带来源和生效日期（定义 3.6.2）。
+function baselineOf(all) {
+  const timeline = q.profileTimeline(all);
+  if (!timeline.length) return null;
+  const last = timeline[timeline.length - 1];
+  return {
+    体重: typeof last.r.当前体重 === 'number' ? last.r.当前体重 : null,
+    身高: typeof last.r.身高 === 'number' ? last.r.身高 : null,
+    来源: last.r.体重来源 === undefined ? null : last.r.体重来源,
+    生效日期: last.day,
+    档案记录: last.r.id,
+    目标体重: typeof last.r.目标体重 === 'number' ? last.r.目标体重 : null,
+    期望时间: last.r.期望时间 === undefined ? null : last.r.期望时间,
+    方向: last.r.目标方向 === undefined ? null : last.r.目标方向,
+    所选档: last.r.所选档 === undefined ? null : last.r.所选档,
+    时间线: timeline
+  };
+}
+
+// 撤回的压制（定义 3.6.4「用户说目标先不变……直到再次满足条件前不再自动更新」）：
+// 最新一条档案快照是「撤回」时，看它变更说明里记的当时参考体重；参考体重还是那个数（四舍五入到 0.1 kg 一样）
+// 就继续压住；参考体重变了（条件是「再次」满足的新情况）就放行，重新判。
+// timeline 是 q.profileTimeline(all) 的结果（baselineOf 已经排过一次，不重排）。
+function undoSuppression(timeline, ref) {
+  const last = timeline.length ? timeline[timeline.length - 1] : null;
+  if (!last || last.r.触发 !== '撤回') return { 压住: false };
+  const m = /当时参考体重 ([0-9.]+)/.exec(last.r.变更说明 || '');
+  const then = m ? round1(Number(m[1])) : null;
+  if (ref !== null && then !== null && round1(ref) === then) {
+    return { 压住: true, 撤回时参考体重: then, 撤回日期: last.day };
+  }
+  return { 压住: false, 撤回时参考体重: then };
+}
+
+// 体重联动的判定（定义 3.6.3）。extra 是还没写入的一条体重记录（weight add 判这一条要不要联动时传），
+// 判定把它当最新数据用。返回：
+//   可判 false：档案缺身高或基准体重，BMI 算不出来（联动不判，原因写在「原因」）
+//   满足：{ 触发: '阈值'|'BMI 跨线'（两条同时满足只算一次，优先报「BMI 跨线」——它对用户的解释更直接）, 参考体重, 基准体重 }
+//   不满足时 满足: false，带 各条件的数。压住：撤回的压制在起作用。
+function evaluateLinkage(all, extra) {
+  const base = baselineOf(all);
+  const daily = dailyValues(all);
+  if (extra) {
+    const day = q.belongDay(extra);
+    // 参考体重的「当天最早一条」也要算上还没写入的这一条：它比已有那条早（或同刻）才用它，不然照旧用已有的
+    const existing = byDayOf(all).get(day) || null;
+    const pendingIsEarlier = !existing || q.compareTime(extra.发生时间, existing.发生时间) < 0 || (q.compareTime(extra.发生时间, existing.发生时间) === 0 && (extra._line === undefined || extra._line < existing._line));
+    const pick = pendingIsEarlier
+      ? { 日期: day, 体重: typeof extra.体重 === 'number' ? extra.体重 : null, 体脂率: typeof extra.体脂率 === 'number' ? extra.体脂率 : null, 时间来源: extra.时间来源 === undefined ? null : extra.时间来源, 来源: '体重卡' }
+      : { 日期: day, 体重: typeof existing.体重 === 'number' ? existing.体重 : null, 体脂率: typeof existing.体脂率 === 'number' ? existing.体脂率 : null, 时间来源: existing.时间来源 === undefined ? null : existing.时间来源, 来源: '体重卡' };
+    const clone = daily.filter((d) => d.日期 !== day);
+    clone.push(pick);
+    clone.sort((x, y) => (x.日期 < y.日期 ? -1 : 1));
+    return judge(base, clone, daily);
+  }
+  return judge(base, daily, daily);
+}
+
+function byDayOf(all) {
+  const byDay = new Map();
+  for (const r of q.effective(all, '体重')) {
+    const day = q.belongDay(r);
+    if (!day) continue;
+    const prev = byDay.get(day);
+    if (!prev || q.compareTime(r.发生时间, prev.发生时间) < 0) byDay.set(day, r);
+  }
+  return byDay;
+}
+
+function judge(base, dailyForRef, dailyAll) {
+  const out = { 可判: false, 满足: false, 触发: null, 被撤回压住: false, 参考体重: null, 基准体重: null, 参考BMI: null, 基准BMI: null, 原因: null, 每日值: dailyForRef };
+  if (!base || typeof base.体重 !== 'number' || typeof base.身高 !== 'number') {
+    out.原因 = '档案里算不出基准体重或身高，体重联动不判';
+    return out;
+  }
+  const ref = referenceWeight(dailyForRef);
+  out.参考体重 = ref ? ref.参考体重 : null;
+  out.基准体重 = base.体重;
+  if (!ref) {
+    out.原因 = '还没有可用的体重数据，体重联动不判';
+    return out;
+  }
+  const refBMI = bmiOf(ref.参考体重, base.身高);
+  const baseBMI = bmiOf(base.体重, base.身高);
+  out.参考BMI = refBMI;
+  out.基准BMI = baseBMI;
+  if (refBMI === null || baseBMI === null) {
+    out.原因 = 'BMI 算不出来，体重联动不判';
+    return out;
+  }
+  out.可判 = true;
+  // BMI 差（定义 3.6.3 条件 1）的比较精度到 6 位：0.996… 这种「差一点不到 1」不能被两位四舍五入抬成 1，
+  // 恰好 1 也不能被浮点尾巴压成 0.9999996（bmiOf 本身已取整到 6 位，这里对齐）
+  const diff = Math.round(Math.abs(refBMI - baseBMI) * 1e6) / 1e6;
+  const crossed = [24, 28].find((line) => (baseBMI < line && refBMI >= line) || (baseBMI >= line && refBMI < line));
+  if (crossed !== undefined) {
+    out.满足 = true;
+    out.触发 = 'BMI 跨线';
+    out.跨过的线 = crossed;
+  } else if (diff >= 1) {
+    out.满足 = true;
+    out.触发 = '阈值';
+  }
+  out.BMI差 = diff;
+  const suppression = undoSuppression(base.时间线, ref.参考体重);
+  out.被撤回压住 = suppression.压住;
+  out.撤回 = suppression;
+  return out;
+}
+
+// 派生/体重.json（定义第 4 节）。可删可重建：只从 data/ 算。
+function buildDerived(all) {
+  const daily = dailyValues(all);
+  const base = baselineOf(all);
+  const link = evaluateLinkage(all);
+  const start = startPoint(all);
+  const withWeight = daily.filter((d) => typeof d.体重 === 'number');
+  const current = withWeight.length ? withWeight[withWeight.length - 1] : null;
+  const previous = withWeight.length >= 2 ? withWeight[withWeight.length - 2] : null;
+  let 距目标 = null;
+  let 进度 = null;
+  if (base && base.方向 !== '维持' && typeof base.目标体重 === 'number' && current) {
+    距目标 = round2(Math.abs(base.目标体重 - current.体重));
+    if (start && typeof start.体重 === 'number' && start.体重 !== base.目标体重) {
+      const raw = base.方向 === '增重'
+        ? (current.体重 - start.体重) / (base.目标体重 - start.体重)
+        : (start.体重 - current.体重) / (start.体重 - base.目标体重);
+      if (Number.isFinite(raw)) 进度 = Math.round(Math.min(Math.max(raw, 0), 1) * 100);
+    }
+  }
+  // 记录行为（成就用）：有体重记录（不含建档点）的天数；连续记录周数 = 从最后一周往前数、每周至少有一条记录的周数
+  const recordDays = [...new Set(q.effective(all, '体重').map((r) => q.belongDay(r)).filter(Boolean))].sort();
+  const { weekRange } = require('./time');
+  let 连续周 = 0;
+  if (recordDays.length) {
+    const weeks = new Set(recordDays.map((d) => weekRange(d).起));
+    let cursor = weekRange(recordDays[recordDays.length - 1]).起;
+    while (weeks.has(String(cursor))) {
+      连续周 += 1;
+      cursor = require('./time').addDays(String(cursor), -7);
+    }
+  }
+  return {
+    每日值: daily.map((d) => ({ 日期: d.日期, 体重: d.体重, 体脂率: d.体脂率, 时间来源: d.时间来源 })),
+    起点: start ? { 体重: start.体重, 日期: start.日期 } : null,
+    参考体重: link.参考体重,
+    基准体重: base ? { 体重: base.体重, 来源: base.来源, 生效日期: base.生效日期 } : null,
+    待更新: { 满足: Boolean(link.满足 && !link.被撤回压住), 条件满足: Boolean(link.满足), 触发: link.满足 ? link.触发 : null, 被撤回压住: Boolean(link.被撤回压住), 可判: link.可判, 原因: link.原因 },
+    目标: base ? base.目标体重 : null,
+    期望时间: base ? base.期望时间 : null,
+    方向: base ? base.方向 : null,
+    当前: current ? { 日期: current.日期, 体重: current.体重, 体脂率: current.体脂率 } : null,
+    距目标,
+    进度,
+    上次变化: current && previous ? { 差: round2(current.体重 - previous.体重), 日期: current.日期, 上次日期: previous.日期 } : null,
+    记录天数: recordDays.length,
+    连续记录周数: 连续周
+  };
+}
+
+module.exports = { bmiOf, dailyValues, referenceWeight, startPoint, baselineOf, evaluateLinkage, buildDerived, round1, round2 };

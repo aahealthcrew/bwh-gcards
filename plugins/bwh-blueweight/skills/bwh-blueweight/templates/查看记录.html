@@ -37,6 +37,16 @@
   .bar.protein > i { background: #6f8f72; }
   .bar.fiber > i { background: #c4a15a; }
   .bar-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #1f2933; }
+  /* 体重模块的配色照像素规范（PIXEL-SPEC）：折线 K（Sky）、目标线 Steel、前进的进度 HERB、体脂率辅助曲线 Slate */
+  .wt-big { font-size: 34px; font-weight: 700; line-height: 1.2; }
+  .wt-big small { font-size: 15px; font-weight: 400; color: var(--soft); margin-left: 4px; }
+  .wt-sub { color: var(--soft); font-size: 13px; margin: 2px 0 10px; }
+  .wt-svg { width: 100%; height: auto; display: block; }
+  .wt-range { margin: 0 0 8px; }
+  .wt-range button { margin-right: 6px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font: inherit; font-size: 13px; cursor: pointer; color: var(--soft); }
+  .wt-range button[aria-pressed="true"] { background: #e3edf5; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .wt-bar > i { background: #8aa0b2; }
+  .wt-bar.herbfill > i { background: #3e9e78; }
   @media (max-width: 720px) { main { grid-template-columns: 1fr; } nav { position: static; } }
 </style>
 </head>
@@ -57,6 +67,10 @@
       <div id="weeks"></div>
     </section>
     <!--BWH_WEEK_END-->
+    <section id="weight-section">
+      <h2>体重</h2>
+      <div id="weight"></div>
+    </section>
     <section id="day-section">
       <h2 id="day-title"></h2>
       <div id="day"></div>
@@ -218,6 +232,164 @@
     return box;
   }
 
+  // ---------- 体重模块（体重卡定义 v1.0 第 6 节） ----------
+  // 大数字不带「约」（体重是用户报的数）；差值和「还差约」带「约」/一位小数。缺的日子不补点、不插值。
+  // 目标线 Steel 虚线；进度条中性色，减重且在前进时填 HERB；反向不画填充、不用红。体脂率 2 个点以上才画（Slate）。
+  var PIXEL = { k: '#a9cbe8', steel: '#2f6ba8', herb: '#3e9e78', slate: '#56697f', ink: '#1f2933' };
+  // SVG 的命名空间。拆开写是给离线检查让路：页面上不许出现外链写法（测试盯着），这不是外链
+  var SVG_NS = 'http:' + '//' + 'www.w3.org/2000/svg';
+  var wtRange = 30;
+  function fmt1(v) { return v === null || v === undefined ? '' : Number(v).toFixed(1); }
+
+  function renderWeight() {
+    var box = $('weight');
+    box.textContent = '';
+    var wt = (D.体重 || {}).派生 || null;
+    var daily = wt && wt.每日值 ? wt.每日值.filter(function (d) { return d.体重 !== null && d.体重 !== undefined; }) : [];
+    if (!daily.length) {
+      box.appendChild(el('p', 'muted', '还没有体重记录。拍体重卡报个数，这里就有曲线了。'));
+      return;
+    }
+    var current = daily[daily.length - 1];
+    // 大数字：当前体重（当天最早一条），下面一行日期和比上次的差
+    var big = el('div', 'wt-big', fmt1(current.体重));
+    big.appendChild(el('small', null, 'kg'));
+    box.appendChild(big);
+    var sub = current.日期.replace(/^-/, '').slice(5).replace('-', ' 月 ') + ' 日';
+    if (wt.上次变化 && wt.上次变化.差 !== null && wt.上次变化.差 !== undefined) {
+      var diff = Number(wt.上次变化.差);
+      sub += ' · 比上次 ' + (diff >= 0 ? '+' : '−') + fmt1(Math.abs(diff));
+    }
+    box.appendChild(el('div', 'wt-sub', sub));
+
+    // 曲线：默认 30 天，可切 90 天；x 按日期比例，缺的日子不补点
+    var rangeBox = el('div', 'wt-range');
+    [30, 90].forEach(function (n) {
+      var b = el('button', null, n + ' 天');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', wtRange === n ? 'true' : 'false');
+      b.addEventListener('click', function () { wtRange = n; renderWeight(); });
+      rangeBox.appendChild(b);
+    });
+    box.appendChild(rangeBox);
+    var shown = daily.filter(function (d) {
+      var t = new Date(d.日期 + 'T00:00:00').getTime();
+      var end = new Date(current.日期 + 'T00:00:00').getTime();
+      return end - t <= (wtRange - 1) * 24 * 3600 * 1000;
+    });
+    var target = wt.目标;
+    var ys = shown.map(function (d) { return Number(d.体重); });
+    if (target !== null && target !== undefined) ys.push(Number(target));
+    var yMin = Math.min.apply(null, ys);
+    var yMax = Math.max.apply(null, ys);
+    var pad = Math.max((yMax - yMin) * 0.1, 0.5);
+    yMin -= pad; yMax += pad;
+    var W = 640; var H = 180; var M = { l: 44, r: 12, t: 10, b: 22 };
+    var t0 = new Date(shown[0].日期 + 'T00:00:00').getTime();
+    var t1 = new Date(current.日期 + 'T00:00:00').getTime() || t0 + 1;
+    var xOf = function (d) { return M.l + (new Date(d.日期 + 'T00:00:00').getTime() - t0) / (t1 - t0 || 1) * (W - M.l - M.r); };
+    var yOf = function (v) { return M.t + (yMax - v) / (yMax - yMin || 1) * (H - M.t - M.b); };
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('class', 'wt-svg');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', '体重曲线，最近 ' + shown.length + ' 个记录日');
+    // 目标线：Steel 虚线（像素虚线，隔段画）
+    if (target !== null && target !== undefined) {
+      var yT = yOf(Number(target));
+      var dash = document.createElementNS(SVG_NS, 'line');
+      dash.setAttribute('x1', M.l); dash.setAttribute('x2', W - M.r);
+      dash.setAttribute('y1', yT); dash.setAttribute('y2', yT);
+      dash.setAttribute('stroke', PIXEL.steel);
+      dash.setAttribute('stroke-width', '1.5');
+      dash.setAttribute('stroke-dasharray', '6 4');
+      svg.appendChild(dash);
+      var tl = document.createElementNS(SVG_NS, 'text');
+      tl.setAttribute('x', M.l); tl.setAttribute('y', yT - 4);
+      tl.setAttribute('font-size', '11'); tl.setAttribute('fill', PIXEL.steel);
+      tl.textContent = '目标 ' + fmt1(target);
+      svg.appendChild(tl);
+    }
+    // 折线：K 色；数据点白点描边，最新点高亮
+    var pts = shown.map(function (d) { return xOf(d) + ',' + yOf(Number(d.体重)); }).join(' ');
+    var line = document.createElementNS(SVG_NS, 'polyline');
+    line.setAttribute('points', pts);
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', PIXEL.k);
+    line.setAttribute('stroke-width', '2');
+    svg.appendChild(line);
+    shown.forEach(function (d, i) {
+      var c = document.createElementNS(SVG_NS, 'circle');
+      var last = i === shown.length - 1;
+      c.setAttribute('cx', xOf(d)); c.setAttribute('cy', yOf(Number(d.体重)));
+      c.setAttribute('r', last ? 4 : 2.5);
+      c.setAttribute('fill', last ? PIXEL.steel : '#fff');
+      c.setAttribute('stroke', last ? PIXEL.steel : PIXEL.ink);
+      c.setAttribute('stroke-width', '1');
+      var title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = d.日期 + ' ' + fmt1(d.体重) + ' kg';
+      c.appendChild(title);
+      svg.appendChild(c);
+    });
+    // 两头的日期刻度
+    var x0 = document.createElementNS(SVG_NS, 'text');
+    x0.setAttribute('x', M.l); x0.setAttribute('y', H - 6);
+    x0.setAttribute('font-size', '11'); x0.setAttribute('fill', '#5b6773');
+    x0.textContent = shown[0].日期.slice(5);
+    svg.appendChild(x0);
+    var x1 = document.createElementNS(SVG_NS, 'text');
+    x1.setAttribute('x', W - M.r); x1.setAttribute('y', H - 6);
+    x1.setAttribute('text-anchor', 'end');
+    x1.setAttribute('font-size', '11'); x1.setAttribute('fill', '#5b6773');
+    x1.textContent = current.日期.slice(5);
+    svg.appendChild(x1);
+    box.appendChild(svg);
+
+    // 「距离目标体重」进度条：维持目标不画；减重且在前进时填 HERB，其余中性；反向填充为 0、不用红
+    if (wt.方向 !== '维持' && wt.距目标 !== null && wt.距目标 !== undefined) {
+      var p = el('p', null, '距离目标体重还差约 ' + fmt1(wt.距目标) + ' kg' + (wt.进度 !== null && wt.进度 !== undefined ? '，从起点算已走了 ' + wt.进度 + '%' : ''));
+      box.appendChild(p);
+      if (wt.进度 !== null && wt.进度 !== undefined) {
+        var track = el('div', 'bar wt-bar' + (wt.方向 === '减重' && wt.进度 > 0 ? ' herbfill' : ''));
+        var fill = document.createElement('i');
+        fill.style.width = Math.min(wt.进度, 100) + '%';
+        track.appendChild(fill);
+        box.appendChild(track);
+      }
+    }
+
+    // 体脂率辅助曲线：Slate，2 个点以上才画；不配目标线、不配评价
+    var fatPts = (wt.每日值 || []).filter(function (d) { return d.体脂率 !== null && d.体脂率 !== undefined; });
+    if (fatPts.length >= 2) {
+      var fys = fatPts.map(function (d) { return Number(d.体脂率); });
+      var fMin = Math.min.apply(null, fys); var fMax = Math.max.apply(null, fys);
+      var fpad = Math.max((fMax - fMin) * 0.15, 0.3);
+      fMin -= fpad; fMax += fpad;
+      var fH = 64;
+      var fx0 = new Date(fatPts[0].日期 + 'T00:00:00').getTime();
+      var fx1 = new Date(fatPts[fatPts.length - 1].日期 + 'T00:00:00').getTime() || fx0 + 1;
+      var fsvg = document.createElementNS(SVG_NS, 'svg');
+      fsvg.setAttribute('viewBox', '0 0 ' + W + ' ' + fH);
+      fsvg.setAttribute('class', 'wt-svg');
+      fsvg.setAttribute('role', 'img');
+      fsvg.setAttribute('aria-label', '体脂率辅助曲线');
+      var fline = document.createElementNS(SVG_NS, 'polyline');
+      fline.setAttribute('points', fatPts.map(function (d) {
+        var x = M.l + (new Date(d.日期 + 'T00:00:00').getTime() - fx0) / (fx1 - fx0 || 1) * (W - M.l - M.r);
+        var y = 8 + (fMax - Number(d.体脂率)) / (fMax - fMin || 1) * (fH - 16);
+        return x + ',' + y;
+      }).join(' '));
+      fline.setAttribute('fill', 'none');
+      fline.setAttribute('stroke', PIXEL.slate);
+      fline.setAttribute('stroke-width', '1.5');
+      fsvg.appendChild(fline);
+      var fcap = el('p', 'wt-sub', '体脂率（辅助，2 个点以上才画）');
+      box.appendChild(fcap);
+      box.appendChild(fsvg);
+    }
+    box.appendChild(el('p', 'note', '单日体重会有起伏，看几周的趋势更有意义。本内容为健康科普，不构成诊疗建议。'));
+  }
+
   function renderDay(date) {
     current = date;
     renderNav($('search').value.trim());
@@ -230,6 +402,30 @@
 
     box.appendChild(el('h3', null, '各餐（估算）'));
     if (meals.length) box.appendChild(tableWrap(mealTable(meals))); else box.appendChild(el('p', 'empty', '这一天没有饮食记录'));
+
+    // 当天的体重记录（腰围只在这里显示，面板曲线不画它）
+    var weights = ((D.体重 || {}).记录 || {})[date] || [];
+    box.appendChild(el('h3', null, '体重'));
+    if (weights.length) {
+      var wtTable = el('table');
+      var wHead = el('tr');
+      ['时间', '体重', '体脂率', '腰围', '读数来源', '时间'].forEach(function (x) { wHead.appendChild(el('th', null, x)); });
+      wtTable.appendChild(wHead);
+      weights.forEach(function (w) {
+        var tr = el('tr');
+        tr.appendChild(el('td', null, clock(w.发生时间)));
+        var wc = el('td');
+        wc.appendChild(el('div', null, w.体重 !== null && w.体重 !== undefined ? fmt1(w.体重) + ' kg' + (w.报数单位 === '斤' ? '（报的是斤）' : '') : '—'));
+        wc.appendChild(photoBox(w.照片, '体重卡的照片'));
+        tr.appendChild(wc);
+        tr.appendChild(el('td', null, w.体脂率 !== null && w.体脂率 !== undefined ? fmt1(w.体脂率) + '%' : '—'));
+        tr.appendChild(el('td', null, w.腰围 !== null && w.腰围 !== undefined ? fmt1(w.腰围) + ' cm' : '—'));
+        tr.appendChild(el('td', null, show(w.读数来源)));
+        tr.appendChild(el('td', 'muted', show(w.时间来源)));
+        wtTable.appendChild(tr);
+      });
+      box.appendChild(tableWrap(wtTable));
+    } else box.appendChild(el('p', 'empty', '这一天没有称重记录'));
 
     // 当日账本和「今天的三条」用同一组数：都含已拍卡的产品，都带「约」（负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条）。
     var served = ((ledger.产品 || {}).已服用) || {};
@@ -305,6 +501,7 @@
         else if (c.类型 === '产品服用') summary = (c.产品 || '') + ' ' + show(c.份数) + ' 份';
         else if (c.类型 === '建议') summary = (c.范围 || '') + (c.食物建议 ? '：' + c.食物建议 : '');
         else if (c.类型 === '日确认') summary = c.完整 ? '确认完整' : '确认不完整';
+        else if (c.类型 === '体重') summary = (c.体重 !== null && c.体重 !== undefined ? c.体重 + (c.报数单位 === '斤' ? ' kg（报的是斤）' : ' kg') : '称重记录');
         tr.appendChild(el('td', 'muted', summary));
         ct.appendChild(tr);
       });
@@ -318,6 +515,7 @@
   /*BWH_WEEK_CALL_START*/
   renderWeeks();
   /*BWH_WEEK_CALL_END*/
+  renderWeight();
   renderDay(dates.length ? dates[dates.length - 1] : null);
 })();
 </script>

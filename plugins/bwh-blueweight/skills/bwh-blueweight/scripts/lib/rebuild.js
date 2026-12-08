@@ -11,6 +11,7 @@ const path = require('path');
 const q = require('./query');
 const { loadParams } = require('./params');
 const ledger = require('./ledger');
+const weight = require('./weight');
 const view = require('./view');
 const { DataError, DATA_FILES } = require('./datadir');
 
@@ -166,13 +167,15 @@ function rebuildOnce(skillDir, dir, 派生, dirs, template, showWeek) {
   const embedded = Object.assign({}, page);
   if (!showWeek) delete embedded.周对比;
   const plan = [{ file: path.join(派生, '目标.json'), text: jsonText(ledger.buildGoal(all, params)), label: '派生/目标.json' }];
+  // 派生/体重.json（体重卡定义 v1.0 第 4 节，第 8 步并进 07a 的写入后自动重建；可删可重建）
+  plan.push({ file: path.join(派生, '体重.json'), text: jsonText(weight.buildDerived(all)), label: '派生/体重.json' });
   const ledgerNames = [];
   const summaryNames = [];
   for (const d of page.日期列表) {
     const l = `${d}.json`;
     const s = `${d}.md`;
     plan.push({ file: path.join(dirs.账本, l), text: jsonText(page.账本[d]), label: `派生/账本/${l}` });
-    plan.push({ file: path.join(dirs.摘要, s), text: view.summaryMarkdown(page.账本[d], page.建议[d], page.产品服用[d]), label: `派生/摘要/${s}` });
+    plan.push({ file: path.join(dirs.摘要, s), text: view.summaryMarkdown(page.账本[d], page.建议[d], page.产品服用[d], (page.体重.记录 || {})[d]), label: `派生/摘要/${s}` });
     ledgerNames.push(l);
     summaryNames.push(s);
   }

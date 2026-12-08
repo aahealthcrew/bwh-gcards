@@ -1,6 +1,6 @@
 ---
 name: bwh-blueweight
-description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题时使用。
+description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题，或者要称重、记体重、记录体重体脂率腰围时使用。
 allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Skill(bwh-blueweight:bwh-meal), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *)
 ---
 
@@ -28,6 +28,7 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 | 身份卡 | 已开放 | `where`、`rules add`、`profile get`、`profile set` | `project/身份卡.md` |
 | 营养卡 | 已开放 | `meal add`、`day complete`、`ledger`、`suggest add`、`check-ul` | `project/营养卡速查.md`（记一餐只读这一份）、`project/营养卡.md`（速查里列的情况才读） |
 | 深蓝卡、浅蓝卡 | 已开放 | `profile get`、`product add`、`list`、`correct` | `project/产品卡.md` |
+| 体重卡 | 已开放 | `weight add`、`list`、`correct` | `project/体重卡.md` |
 | 药物卡 | 未开放（第二期实现） | 不写入 | `project/药物卡.md` |
 | 运动记录卡 | 未开放（第二期） | 无 | 无 |
 

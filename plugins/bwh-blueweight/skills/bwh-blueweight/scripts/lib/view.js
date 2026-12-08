@@ -12,6 +12,7 @@ const path = require('path');
 const q = require('./query');
 const ledger = require('./ledger');
 const targets = require('./targets');
+const weight = require('./weight');
 const { weekRange } = require('./time');
 const { DataError } = require('./datadir');
 
@@ -53,6 +54,9 @@ function pickCorrected(r, replacementByOld) {
     item.食物建议 = r.食物建议 === undefined ? null : r.食物建议;
   } else if (r.类型 === '日确认') {
     item.完整 = r.完整;
+  } else if (r.类型 === '体重') {
+    item.体重 = r.体重 === undefined ? null : r.体重;
+    item.报数单位 = r.报数单位 === undefined ? null : r.报数单位;
   }
   return item;
 }
@@ -81,7 +85,10 @@ function pageData(all, params, asOf, problems) {
     bucket[d].push(pickCorrected(r, replacementByOld));
   }
   const days = [...daySet].sort();
-  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 产品服用: {}, 已更正: {}, 已撤销: {}, 周对比: [] };
+  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {} }, 已更正: {}, 已撤销: {}, 周对比: [] };
+  // 体重模块（体重卡定义 v1.0 第 6 节，第 8 步起并入查看页）：大数字、折线、目标线、进度条的数据都从派生来；
+  // 每天的体重记录单列（腰围只在记录里显示）。体重不进账本，但记了体重的那天在页面上有这一天
+  page.体重.派生 = weight.buildDerived(all);
   // 档案的先后只排一次：页头上的昵称用最后一条（当前档案）；各天账本里的目标按那一天有效的档案算（ledger.buildDay）
   const profileList = q.profileTimeline(all);
   const profile = profileList.length ? profileList[profileList.length - 1].r : null;
@@ -103,6 +110,16 @@ function pageData(all, params, asOf, problems) {
     }));
     page.已更正[d] = correctedByDay[d] || [];
     page.已撤销[d] = undoneByDay[d] || [];
+    // 当天的体重记录（全部字段照列；面板的折线只看 派生.每日值）
+    page.体重.记录[d] = q.effective(all, '体重')
+      .filter((r) => q.belongDay(r) === d)
+      .sort((x, y) => q.compareTime(x.发生时间, y.发生时间))
+      .map((r) => ({
+        id: r.id, 发生时间: r.发生时间, 时间来源: r.时间来源 === undefined ? null : r.时间来源,
+        体重: r.体重 === undefined ? null : r.体重, 报数单位: r.报数单位 === undefined ? null : r.报数单位,
+        体脂率: r.体脂率 === undefined ? null : r.体脂率, 腰围: r.腰围 === undefined ? null : r.腰围,
+        读数来源: r.读数来源 === undefined ? null : r.读数来源, 照片: r.照片 === undefined ? [] : r.照片
+      }));
   }
   for (const key of [...weeks.keys()].sort()) {
     page.周对比.push(ledger.buildPeriod(all, '周', weeks.get(key).起, weeks.get(key).止));
@@ -123,12 +140,24 @@ function approx(v) {
 // 某一天的摘要（派生/摘要/日期.md）。口径和查看页一样（负责人 2026-12-06《第 6 步收尾修复指令》修 4 条）：
 // 只写给人看的话：不列内部标签（产品·已建议 / 产品·计划、完整：未确认、记录编号、建议的当前状态）和还没定的参数名；
 // 「当日账本」和「今天的三条」是同一组数，都含已拍卡的产品、都带「约」，写明含不含产品。
-function summaryMarkdown(day, suggestions, servings) {
+function summaryMarkdown(day, suggestions, servings, weightsArg) {
   const lines = [];
   lines.push(`# ${day.日期} 摘要`);
   lines.push('');
   lines.push(`- 数据截止：${dayStamp(day.计算基准时间)}`);
   lines.push(`- 已记录餐数：${day.已摄入.餐数}`);
+  lines.push('');
+  lines.push('## 体重');
+  const weights = weightsArg || [];
+  if (!weights.length) lines.push('（这一天没有称重记录）');
+  for (const w of weights) {
+    const parts = [];
+    if (w.体重 !== null && w.体重 !== undefined) parts.push(w.体重 + (w.报数单位 === '斤' ? ' kg（报的是斤）' : ' kg'));
+    if (w.体脂率 !== null && w.体脂率 !== undefined) parts.push('体脂率 ' + w.体脂率 + '%');
+    if (w.腰围 !== null && w.腰围 !== undefined) parts.push('腰围 ' + w.腰围 + ' cm');
+    lines.push(`- ${w.发生时间.slice(11, 16)} ${parts.join('、') || '（没有数值）'}（${w.时间来源 || '时间来源未记'}）`);
+    lines.push(`  - 照片：${(w.照片 || []).length ? w.照片.join('、') : '无'}`);
+  }
   lines.push('');
   lines.push('## 各餐（估算）');
   if (!day.已摄入.各餐.length) lines.push('（这一天没有饮食记录）');
