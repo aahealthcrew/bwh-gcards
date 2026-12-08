@@ -387,8 +387,6 @@
   .c-p-over { background: repeating-linear-gradient(to right, var(--hp-l) 0 var(--px), var(--hp-b) 0 calc(var(--px) * 2)); }
   .c-e-over { background: repeating-linear-gradient(to right, var(--c-slate) 0 var(--px), var(--c-line) 0 calc(var(--px) * 2)); }
   .c-p-met { background: var(--hp-b); }
-  .c-p-floor { background: linear-gradient(to top, var(--hp-s) 0 50%, var(--c-slate) 50%); }
-  .c-f-floor { background: linear-gradient(to top, var(--rg-s) 0 50%, var(--c-slate) 50%); }
   .c-unconf { background: repeating-conic-gradient(var(--c-navy) 0 25%, var(--c-deep) 0 50%) 0 0 / calc(var(--px) * 2) calc(var(--px) * 2); box-shadow: inset 0 0 0 var(--px) var(--c-slate); }
   .c-f-met { background: var(--rg-b); }
   .c-no { background: var(--c-slate); opacity: .45; }
@@ -430,11 +428,6 @@
 table.week.left th, table.week.left td { text-align: left; vertical-align: top; }
 .photos { display: flex; flex-wrap: wrap; gap: calc(var(--px) * 2); margin-top: calc(var(--px) * 2); }
 .photos img { width: 160px; height: 160px; object-fit: cover; display: block; background: var(--c-navy); box-shadow: 0 0 0 var(--px) var(--c-abyss); image-rendering: auto !important; }
-.rbar { position: relative; height: calc(var(--px) * 10); margin: calc(var(--px) * 2) 0; background: var(--c-abyss); box-shadow: 0 0 0 var(--px) var(--c-navy); overflow: hidden; }
-.rbar > i { display: block; height: 100%; background: var(--c-slate); }
-.rbar.protein > i { background: var(--hp-b); }
-.rbar.fiber > i { background: var(--rg-b); }
-.bar-mark { position: absolute; top: 0; bottom: 0; width: var(--px); background: var(--c-paper); }
 .muted { color: var(--text-mute); }
 .note { color: var(--text-mute); margin: var(--px) 0 calc(var(--px) * 2); }
 .empty { color: var(--text-mute); }
@@ -1804,7 +1797,8 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       if (v === 'no') return 'c-no';
       if (v === 'met') return 'c-' + kindKey + '-met';
       if (v === 'over') return 'c-' + kindKey + '-over'; // 蛋白超过上限（09c）
-      return 'c-' + kindKey + '-' + v; // 旧数据的 floor 照旧类名画（page.css 还留着）
+      if (v === 'floor') return 'c-' + kindKey + '-no'; // 旧派生文件的旧桶名（批次 09），照「还没到」画（09c 续：floor 色格已删）
+      return 'c-' + kindKey + '-' + v;
     }
     function statusRow(name, key, kindKey) {
       var tr = el('tr');
@@ -1944,46 +1938,65 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     return table;
   }
 
-  // 明细页的三条小条（数字照列）；竖线是下限，带 title 提示
-  function resourceBar(kind, value, full, mark) {
-    var row = el('div');
-    var track = el('div', 'rbar ' + kind);
-    var fill = document.createElement('i');
-    var pct = full > 0 ? Math.max(0, Number(value) / full * 100) : 0;
-    fill.style.width = Math.min(pct, 100) + '%';
-    track.appendChild(fill);
-    if (mark !== null && mark !== undefined && full > 0) {
-      var tick = el('span', 'bar-mark');
-      tick.style.left = Math.min(100, Number(mark) / full * 100) + '%';
-      tick.title = '下限';
-      track.appendChild(tick);
+  // 明细页的三条（09c 续，负责人 2026-12-08 裁定）：画法与今天页一致——同一条 barSeg 分段画法（线数组、线外区、
+  // 端帽分离），词也照显示；数字照列（「约」一行），和上方「当日账本」同一组数。数据读当天账本的 面板.三条，
+  // 页面不比数；没有面板数据（档案还没补全）就整块说一句，和今天页同款。
+  // 注意：renderDay 是先拼好整块再挂进文档，而 barSeg 要读轨道宽度，所以几何统一推到挂载后（块上的 _draw）再画。
+  var RBAR_ROWS = [
+    ['能量', '能量', 'px-bar--nt', 'bolt', 'st-full-nt'],
+    ['蛋白', '蛋白', 'px-bar--hp', 'heart', 'st-full-hp'],
+    ['膳食纤维', '纤维', 'px-bar--rg', 'flame', 'st-full-rg']
+  ];
+  function drawRecordsBar(bar, label, 条, fullCls) {
+    barSeg(bar, 条);
+    label.textContent = '';
+    if (条.词 === undefined || 条.词 === null || 条.词 === '') {
+      label.appendChild(el('span', 'mute', '这条暂时算不出来（档案补全就有）'));
+      bar.dataset.state = 'normal';
+    } else {
+      label.appendChild(el('span', wordClass(条, fullCls), 条.词));
     }
-    row.appendChild(track);
-    return row;
   }
-
   function renderBars(ledger) {
     var slot = ledger.能量槽 || {};
-    var b = block('今天的三条');
+    var b = block('这一天的三条');
     if (!slot.可用) {
       b.appendChild(el('p', 'muted', '部分目标还没设定，这三条暂时画不出来'));
       return b;
     }
+    var 三条 = ledger.面板 && ledger.面板.三条 ? ledger.面板.三条 : null;
     var got = ((ledger.含产品摄入 || {}).全天) || {};
-    var selected = slot.所选 || {};
-    var rows = [
-      ['能量', 'energy', got.能量, selected.上沿, selected.下沿],
-      ['蛋白', 'protein', got.蛋白, (slot.蛋白 || {}).下限, null],
-      ['膳食纤维', 'fiber', got.膳食纤维, slot.纤维下限, null]
-    ];
-    rows.forEach(function (r) {
+    var notes = [];
+    var pending = [];
+    RBAR_ROWS.forEach(function (m) {
       var line = el('p');
-      line.appendChild(document.createTextNode(r[0] + ' 约 ' + approx(r[2])));
+      line.appendChild(document.createTextNode(m[0] + ' 约 ' + approx(got[m[0]])));
       b.appendChild(line);
-      if (r[3] !== null && r[3] !== undefined) b.appendChild(resourceBar(r[1], r[2], r[3], r[4]));
+      var 条 = 三条 && 三条[m[1]] ? 三条[m[1]] : { 填充: null, 线: null, 段: null, 词: null, 色: 'low', 超出: false, 说明: null };
+      var bar = el('div', 'px-bar ' + m[2]);
+      bar.setAttribute('role', 'meter');
+      bar.setAttribute('aria-label', m[0]);
+      var cap = icon(m[3]);
+      cap.className = 'px-bar__cap';
+      bar.appendChild(cap);
+      var track = el('div', 'px-bar__track');
+      track.appendChild(el('div', 'px-bar__zone3'));
+      track.appendChild(el('div', 'px-bar__fill'));
+      track.appendChild(el('div', 'px-bar__over'));
+      bar.appendChild(track);
+      var label = el('span', 'px-bar__label px-t1');
+      bar.appendChild(label);
+      b.appendChild(bar);
+      pending.push(function () { drawRecordsBar(bar, label, 条, m[4]); });
+      if (条.说明) notes.push(条.说明);
     });
-    b.appendChild(el('p', 'note', '能量条上的竖线是下限，条走到头是上沿；蛋白、膳食纤维两条走到头是下限。'));
+    var seen = {};
+    notes.forEach(function (n) { if (!seen[n]) { seen[n] = 1; b.appendChild(el('p', 'mute sec', n)); } });
     if (slot.提示) b.appendChild(el('p', null, slot.提示));
+    b._draw = function () {
+      pending.forEach(function (f) { f(); });
+      mount(b);
+    };
     return b;
   }
 
@@ -2038,8 +2051,10 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       sum.appendChild(tr);
     });
     b3.appendChild(tableWrap(sum));
-    b3.appendChild(renderBars(ledger));
+    var barsBlock = renderBars(ledger);
+    b3.appendChild(barsBlock);
     box.appendChild(b3);
+    if (barsBlock._draw) barsBlock._draw(); // barSeg 读轨道宽度，挂进文档后才能画（renderBars 里推到这一步）
 
     var servings = (D.产品服用 || {})[date] || [];
     var b4 = block('产品打卡');
@@ -2172,7 +2187,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
 
   // ---------- 标签页（规范 §8：只显示当前 .screen，按标签重画；全套卡片页隐藏页头印章）。函数名用 switchTab：records 区的 show(v) 是「暂未覆盖」字符串助手，两个名字不能撞（09b 自查修） ----------
   var cur = 'today';
-  var renderers = { today: renderToday, weight: renderWeightTab, week: renderWeekTab, records: function () {}, cards: renderCards, about: function () {} };
+  var renderers = { today: renderToday, weight: renderWeightTab, week: renderWeekTab, records: function () { renderDay(current); }, cards: renderCards, about: function () {} };
   function switchTab(tab) {
     cur = tab;
     document.querySelectorAll('[data-tab]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'); });
@@ -2180,7 +2195,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     $('logo').style.visibility = tab === 'cards' ? 'hidden' : 'visible';
     if (renderers[tab]) renderers[tab]();
   }
-  document.querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.tab); }); });
+  document.querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
 
   // 启动：先过一遍精灵检查，再挂图标、把六页一次画好（数据都在本地，藏着的页先画着），
   // 最后按网址 #标签 打开对应页（默认今天；近 7 天开关没开就不出这一页）。

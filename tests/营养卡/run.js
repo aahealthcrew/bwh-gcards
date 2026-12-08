@@ -452,7 +452,7 @@ test('默认查看页不出现周对比', (root) => {
   assert.strictEqual(page.html.includes('周对比'), false, '默认生成的查看页不得出现周对比');
   assert.strictEqual(page.html.includes('weeks-section'), false);
   assert.strictEqual(page.js.includes('周对比'), false, '数据文件里也没有周对比');
-  assert.ok(page.html.includes('今天的三条'));
+  assert.ok(page.html.includes('这一天的三条'), '三条块在（09c 续起叫「这一天的三条」，画法与今天页同款）');
   assert.strictEqual(Object.prototype.hasOwnProperty.call(page.data, '周对比'), false);
 });
 

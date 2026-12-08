@@ -123,7 +123,8 @@ function pickCorrected(r, replacementByOld) {
 // 近 7 天格子（修订单 §3.7；09c §2.2 按分段槽规则 v1.1 §4 的段名）：账本「段」→ 页面的格子值（类名照演示页）。
 // 能量 4 种：减重→in、过减重线→slow、超出→over、低→low（增重的达标也画 in：超过目标不提示，Q5）；
 // 蛋白 3 种：达标→met、超出→over、低→no；纤维 2 种：达标→met、低→no。
-// 算不出来（段为 null、没有面板）是 null，页面画「?」。旧数据（只有「状态」字段）照批次 09 的映射兜底。
+// 算不出来（段为 null、没有面板）是 null，页面画「?」。旧数据（只有「状态」字段）兜底：
+// 「过底线 / 在槽里（还没到目标）」照「还没到」画（09c 续：page.css 的 floor 色格已删，桶名不再用 floor）。
 function energyCell(三条, 目标类型) {
   const e = 三条 && 三条.能量;
   const 段 = e && e.段;
@@ -142,7 +143,7 @@ function proteinCell(条) {
   if (段) return 段 === '达标' ? 'met' : 段 === '超出' ? 'over' : 'no';
   const 状态 = 条 && 条.状态;
   if (状态 === '没满') return 'no';
-  if (状态 === '在槽里') return 'floor';
+  if (状态 === '在槽里') return 'no';
   if (状态 === '高于上限') return 'met';
   return null;
 }
@@ -152,7 +153,7 @@ function fiberCell(条) {
   if (段) return 段 === '达标' ? 'met' : 'no';
   const 状态 = 条 && 条.状态;
   if (状态 === '没满') return 'no';
-  if (状态 === '过底线') return 'floor';
+  if (状态 === '过底线') return 'no';
   if (状态 === '到目标') return 'met';
   return null;
 }

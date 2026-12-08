@@ -2763,7 +2763,7 @@ function renderViewPage(dir, withData, prep) {
 }
 
 // 负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条：查看页只写给人看的话。
-test('查看页：不列内部参数名和内部标记；当日账本和三条是同一组数、带「约」、写明含不含产品；能量条的竖线有说明', (root) => {
+test('查看页：不列内部参数名和内部标记；当日账本和三条是同一组数、带「约」、写明含不含产品；记录页三条与今天页同款分段画法', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const D = '2026-12-03';
   const clock = { BWH_NOW: '2026-12-03T21:00:00+08:00' };
@@ -2813,11 +2813,13 @@ test('查看页：不列内部参数名和内部标记；当日账本和三条�
   // 已经不起作用的建议用一句话说明
   assert.ok(day.includes('这条建议已经被新的建议取代'));
   assert.ok(day.includes('这条建议已经取消'));
-  // 能量条的竖线有说明：页面上有一句话，竖线上有「下限」的提示
-  assert.ok(day.includes('能量条上的竖线是下限，条走到头是上沿；蛋白、膳食纤维两条走到头是下限。'));
-  const marks = page.findAll((e) => e.className === 'bar-mark');
-  assert.strictEqual(marks.length, 1, '只有能量条有竖线');
-  assert.strictEqual(marks[0].title, '下限');
+  // 记录页三条与今天页同一画法（09c 续裁定）：分段槽的线数组、状态词、说明；旧画法的「竖线/走到头」图例不再出现
+  assert.strictEqual(day.includes('能量条上的竖线是下限'), false, '旧画法的图例没有了');
+  const marks = page.findAll((e) => /px-bar__mark/.test(e.className));
+  assert.strictEqual(marks.length, 6, '减重目标：能量 3 线 + 蛋白 2 线 + 纤维 1 线');
+  assert.strictEqual(marks.filter((m) => /--tgt/.test(m.className)).length, 3, '每条最后一根线是粗线');
+  assert.ok(marks.every((m) => m.title !== '下限'), '记录页的线不再带「下限」提示');
+  assert.ok(day.includes('能量三条线：底线、减重线、超出线。'), '说明区照今天页显示');
 
   // 换一天看：那一天没有产品打卡，账本写明不含产品
   page.ids.days.children[1].listeners.click();
@@ -5630,10 +5632,10 @@ test('批次09 查看页四页（修订单 §3）：今天页的状态词、接�
   assert.ok(page.day.includes(P.纤维), '记录页里那行原样');
   assert.ok(page.day.includes('含已拍卡的产品。账本和下面三条是同一组数。'));
   assert.ok(page.ids['day-title'].textContent === D, '默认打开最后一天');
-  // 记录页的三条块还是老口径：竖线一条、带「约」
-  const marks = page.findAll((e) => e.className === 'bar-mark');
-  assert.strictEqual(marks.length, 1);
-  assert.strictEqual(marks[0].title, '下限');
+  // 记录页的三条：分段画法（09c 续裁定，与今天页同款），数字「约」行保留
+  const marks = page.findAll((e) => /px-bar__mark/.test(e.className));
+  assert.strictEqual(marks.length, 6, '能量 3 线 + 蛋白 2 线 + 纤维 1 线');
+  assert.ok(marks.every((m) => m.title !== '下限'), '线不再带「下限」提示');
   // 页面上不出现内部标记
   for (const s2 of ['暂未覆盖', '已建议', '被替代', '已取消', '产品服用', '面板基础']) {
     assert.strictEqual(page.day.includes(s2), false, '记录页不显示：「' + s2 + '」');
@@ -6300,9 +6302,10 @@ test('09c 叫法与卡片（指令 §5 之 11、14；规则 §7 测试 4）：�
   assert.strictEqual(tpl.includes('便秘'), false, '页面上没有「便秘」');
   assert.strictEqual(tpl.includes('排便'), false, '页面上没有「排便」');
   // 近 7 天的新色格：c-e-slow（过减重线）、c-p-over（蛋白超上限）在（page.css 12-08 版经 build_view_inlines 注入模板）。
-  // 旧的 c-p-floor、c-f-floor 还留在 CardS 的 page.css 里（负责人的规范文件，模板注入块照它逐字回填）——
-  // 页面侧已经没有格子会发这两个类（近 7 天的桶只出 met/over/no/in/slow/low），等负责人改 page.css 时一起清，见批次报告。
+  // 旧的 c-p-floor、c-f-floor 已删（负责人 2026-12-08 裁定）：page.css、模板注入块、页面代码三处都没有了；
+  // 旧派生文件里的 floor 桶值在 cellCls 兜底成 c-*-no（合成数据测试验过）。
   for (const s of ['c-e-slow', 'c-p-over']) assert.ok(tpl.includes(s), '模板有新色格：「' + s + '」');
+  for (const s of ['c-p-floor', 'c-f-floor', 'rbar', 'bar-mark']) assert.strictEqual(tpl.includes(s), false, '模板里不再有：「' + s + '」');
   // 全套卡片：assets/cards 六张，编号对上；模板的 CARD_META 一一对应，每张可点开放大（灯箱）
   const cardsDir = path.join(path.dirname(SKILL_DIR), '..', 'assets', 'cards');
   const got = fs.readdirSync(cardsDir).map((f) => /BWH-BLUEWEIGHT-(\d{2})\.jpg/.exec(f)).filter(Boolean).map((m) => m[1]).sort();
@@ -6311,6 +6314,165 @@ test('09c 叫法与卡片（指令 §5 之 11、14；规则 §7 测试 4）：�
   assert.ok(tpl.includes("'放大 ' + c.name"), '每张卡可点开放大（aria-label）');
   assert.ok(tpl.includes("lb.querySelector('img')") && tpl.includes('lb.hidden = false'), '点卡片打开灯箱');
   // page.css（12-08 版）的色格已由 build_view_inlines 注入模板，模板里查过即可；CardS 仓库那份样式由 CardS 自己的核对把守
+});
+
+// 负责人 2026-12-08 裁定（09c 续）：记录页三条改分段画法（与今天页一致）；page.css 的 floor 色格删除。
+// 合成数据一次验四样：记录页分段条 + 标签按钮点击接线（09b 改名 switchTab 时漏改的调用点）+ 切到记录页重画。
+// 旧形状三条与 floor 桶值兜底在下一个测试里。
+test('09c 续（负责人裁定）：记录页三条与今天页同款分段画法（zone3/fill/over/端帽/线数组/词/说明，约数行保留）；标签按钮点击走 switchTab；切到记录页重画', (root) => {
+  const D = '2026-12-08';
+  const dir = path.join(root, '裁定09c续');
+  fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  const put = (d) => fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
+  put({
+    计算基准时间: D + 'T21:00:00+08:00',
+    数据问题: 0,
+    档案: { 昵称: '裁定例', 性别: '女', 身高: 165, 档案记录: 'PROF-1' },
+    日期列表: [D],
+    账本: {
+      [D]: {
+        完整: false,
+        已摄入: { 餐数: 1, 各餐: [] },
+        含产品摄入: { 全天: { 能量: 1200, 蛋白: 70, 碳水: 150, 脂肪: 30, 膳食纤维: 15 } },
+        能量槽: { 可用: true, 所选: { 上沿: 1450, 下沿: 1300 }, 蛋白: { 下限: 90 }, 纤维下限: 25, 提示: null },
+        面板: {
+          三条: {
+            能量: { 填充: 0.78, 线: [0.6452, 0.9355, 1], 段: '减重', 词: '在减重范围里，还能吃一点', 色: 'in', 超出: false, 说明: '能量三条线：底线、减重线、超出线。两条细线之间是减重范围，过了减重线还不算吃多，过了粗线（超出线）才是吃多了。' },
+            蛋白: { 填充: 0.58, 线: [0.75, 1], 段: '低', 词: '还没到目标', 色: 'low', 超出: false, 说明: '蛋白两条线：细线是目标，粗线是上限。到细线就到目标了，过了粗线说一声「超过上限了」。' },
+            纤维: { 填充: 0.6, 线: [1], 段: '低', 词: '还没够', 色: 'low', 超出: false, 说明: '膳食纤维一条线：推荐量。没到是还没够，到了就够了。' }
+          },
+          目标类型: '减重',
+          都到位: false,
+          多样性: { 有数据: true, 绿叶: { 克: 100, 格: 1, 评价: { 字: '合格', 色: 'in' } }, 水果: { 克: 50, 格: 1, 评价: { 字: '合格', 色: 'in' } }, 豆制品: { 克: 0, 格: 0, 评价: null } },
+          记录条数: 1
+        },
+        产品: { 已服用: { 深蓝: 0, 浅蓝: 0 } }
+      }
+    },
+    建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: {},
+    体重: { 派生: { 说明: '', 记录天数: 1, 开始日期: D, 起点: { 体重: 60, 日期: D }, 目标: 55, 方向: '减重', 距目标: 5, 进度: 0, 上次变化: null, 每日值: [{ 日期: D, 体重: 60, 体脂率: null }], 换算说明: '' }, 记录: {} },
+    已更正: {}, 已撤销: {}, 周对比: [],
+    面板基础: { 今天日期: D, 开始日期: D, 第N天: 1, 连续记录天数: 1, 时段表: {}, 近7天启用: false, 多样性每格: { 绿叶: '100 g 一格', 水果: '50 g 一格', 豆制品: '折干豆 25 g 一格' } },
+    知识卡片: [],
+    近7天: { 说明: '', 启用: false, 今天日期: D, 各日: [], 周小结: { 完整天数: 0, 能量: { 低: 0, 减重: 0, 过减重线: 0, 维持: 0, 达标: 0, 超出: 0 }, 蛋白: { 到目标: 0, 超过上限: 0 }, 纤维: { 够了: 0 }, 绿叶: { 天数: 0, 格数: 0, 合格天数: 0, 推荐天数: 0 }, 水果: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 }, 豆制品: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 }, 水果够了: 0, 打卡: { 深蓝: 0, 浅蓝: 0 } } }
+  });
+  // 外壳的标签按钮和页签区块是静态结构，假 DOM 不解析（querySelectorAll 是空桩）：prep 里补桩并接线，
+  // 才能真的「点一下」标签验证 09b 改名 switchTab 时漏改的调用点（点击原来调的是字符串助手 show，什么都不做）。
+  const tabIds = ['today', 'weight', 'week', 'records', 'cards', 'about'];
+  const page = renderViewPage(dir, true, ({ make, ids, document }) => {
+    const buttons = tabIds.map((t) => {
+      const b = make('button');
+      b.className = 'px-btn px-t1';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('data-tab', t);
+      b.setAttribute('aria-selected', 'false');
+      return b;
+    });
+    const screens = tabIds.map((t) => {
+      const s = make('section');
+      s.className = 'screen sec';
+      s.id = 'tab-' + t;
+      s.hidden = true;
+      return s;
+    });
+    document.querySelectorAll = (sel) => (sel === '[data-tab]' ? buttons : sel === '.screen' ? screens : []);
+    ids.__tabButtons = buttons;
+    ids.__screens = screens;
+  });
+
+  // —— 1) 记录页三条：与今天页同款的分段画法 ——
+  const day = page.day;
+  assert.ok(day.includes('这一天的三条'), '块标题（看哪天就是哪天的三条）');
+  assert.strictEqual(day.includes('能量条上的竖线是下限'), false, '旧画法的图例没有了');
+  assert.ok(day.includes('能量 约 1200') && day.includes('蛋白 约 70') && day.includes('膳食纤维 约 15'), '「约」数行保留（和当日账本同一组数）');
+  const bars = page.findAll((e) => /^px-bar px-bar--/.test(e.className));
+  assert.strictEqual(bars.length, 3, '三根条都是 px-bar 组件');
+  for (const b of bars) {
+    assert.strictEqual(b.children[0].className, 'px-bar__cap', '端帽在条头');
+    assert.strictEqual(b.querySelectorAll('.px-bar__zone3').length, 1, '线外区（zone3）在');
+    assert.strictEqual(b.querySelectorAll('.px-bar__fill').length, 1, '填充层在');
+    assert.strictEqual(b.querySelectorAll('.px-bar__over').length, 1, '超出层在');
+    assert.strictEqual(b.querySelectorAll('.px-bar__label').length, 1, '词的占位在');
+  }
+  const marks = page.findAll((e) => /px-bar__mark/.test(e.className));
+  assert.strictEqual(marks.length, 6, '能量 3 线 + 蛋白 2 线 + 纤维 1 线');
+  assert.strictEqual(marks.filter((m) => /--tgt/.test(m.className)).length, 3, '每条最后一根线是粗线（--tgt）');
+  assert.ok(day.includes('在减重范围里，还能吃一点') && day.includes('还没到目标') && day.includes('还没够'), '状态词照今天页显示');
+  assert.ok(day.includes('能量三条线：底线、减重线、超出线。') && day.includes('蛋白两条线：细线是目标') && day.includes('膳食纤维一条线：推荐量。'), '说明区三条都在');
+
+  // —— 2) 标签按钮点击：走 switchTab（09b 漏改的调用点），切到记录页时重画 ——
+  const recordsBtn = page.ids.__tabButtons.find((b) => b.dataset.tab === 'records');
+  const screens = page.ids.__screens;
+  assert.strictEqual(screens.find((s) => s.id === 'tab-records').hidden, true, '启动时记录页藏着');
+  page.ids.day.textContent = '';
+  recordsBtn.listeners.click();
+  assert.strictEqual(recordsBtn['aria-selected'], 'true', '点中的按钮 aria-selected 翻成 true');
+  assert.strictEqual(screens.find((s) => s.id === 'tab-records').hidden, false, '记录页显示出来');
+  assert.ok(page.ids.day.textContent.includes('这一天的三条'), '切页重画了记录页（renderer 实化，不是空函数）');
+});
+
+// 同上裁定的旧数据兼容：旧派生文件 + 新外壳——三条只有旧「竖线」字段时，记录页照今天页的 [竖线, 1] 兼容画；
+// 近 7 天格子里的旧桶名 floor 兜底成 c-*-no（page.css 的 floor 色格已删，类名不再出现在页面上）。
+test('09c 续（负责人裁定）：旧数据兼容——记录页三条按旧竖线画；近 7 天旧 floor 桶值兜底成 c-p-no / c-f-no', (root) => {
+  const D = '2026-12-08';
+  const dir = path.join(root, '裁定09c续旧数据');
+  fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  const put = (d) => fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
+  put({
+    计算基准时间: D + 'T21:00:00+08:00',
+    数据问题: 0,
+    档案: { 昵称: '旧数据例', 性别: '女', 身高: 165, 档案记录: 'PROF-1' },
+    日期列表: [D],
+    账本: {
+      [D]: {
+        完整: false,
+        已摄入: { 餐数: 1, 各餐: [] },
+        含产品摄入: { 全天: { 能量: 1100, 蛋白: 66, 碳水: 140, 脂肪: 28, 膳食纤维: 12 } },
+        能量槽: { 可用: true, 所选: { 上沿: 1450, 下沿: 1300 }, 蛋白: { 下限: 90 }, 纤维下限: 25, 提示: null },
+        面板: {
+          三条: {
+            能量: { 词: '吃多了', 色: 'over', 填充: 0.72, 竖线: 0.85, 超出: false, 说明: null },
+            蛋白: { 词: '过了底线，离目标还差一点', 色: 'in', 填充: 0.5, 竖线: 0.4, 超出: false, 说明: null },
+            纤维: { 词: '到目标了', 色: 'full', 填充: 1.25, 竖线: 0.5, 超出: true, 说明: null }
+          },
+          目标类型: '减重',
+          都到位: false,
+          多样性: { 有数据: true, 绿叶: { 克: 100, 格: 1, 评价: { 字: '合格', 色: 'in' } }, 水果: { 克: 50, 格: 1, 评价: { 字: '合格', 色: 'in' } }, 豆制品: { 克: 0, 格: 0, 评价: null } },
+          记录条数: 1
+        },
+        产品: { 已服用: { 深蓝: 0, 浅蓝: 0 } }
+      }
+    },
+    建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: {},
+    体重: { 派生: { 说明: '', 记录天数: 1, 开始日期: D, 起点: { 体重: 60, 日期: D }, 目标: 55, 方向: '减重', 距目标: 5, 进度: 0, 上次变化: null, 每日值: [{ 日期: D, 体重: 60, 体脂率: null }], 换算说明: '' }, 记录: {} },
+    已更正: {}, 已撤销: {}, 周对比: [],
+    面板基础: { 今天日期: D, 开始日期: D, 第N天: 1, 连续记录天数: 1, 时段表: {}, 近7天启用: true, 多样性每格: { 绿叶: '100 g 一格', 水果: '50 g 一格', 豆制品: '折干豆 25 g 一格' } },
+    知识卡片: [],
+    近7天: { 说明: '', 启用: true, 今天日期: D, 各日: [
+      { 日期: '2026-12-07', 是今天: false, 有记录: true, 确认: true, 能量: 'in', 蛋白: 'floor', 纤维: 'floor', 深蓝: 0, 浅蓝: 0, 绿叶格: 2, 水果格: 1, 豆制品格: 0 },
+      { 日期: D, 是今天: true, 有记录: true, 确认: false, 能量: 'in', 蛋白: 'no', 纤维: 'no', 深蓝: 0, 浅蓝: 0, 绿叶格: 1, 水果格: 1, 豆制品格: 0 }
+    ], 周小结: { 完整天数: 0, 能量: { 低: 0, 减重: 0, 过减重线: 0, 维持: 0, 达标: 0, 超出: 0 }, 蛋白: { 到目标: 0, 超过上限: 0 }, 纤维: { 够了: 0 }, 绿叶: { 天数: 0, 格数: 0, 合格天数: 0, 推荐天数: 0 }, 水果: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 }, 豆制品: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 }, 水果够了: 0, 打卡: { 深蓝: 0, 浅蓝: 0 } } }
+  });
+  const page = renderViewPage(dir);
+
+  // 记录页：旧竖线按 [竖线, 1] 兼容（每条两根线，最后一根粗线）；旧词照显示；说明为 null 就没有说明段
+  const day = page.day;
+  const marks = page.findAll((e) => /px-bar__mark/.test(e.className));
+  assert.strictEqual(marks.length, 6, '旧竖线各兼容成两根线 × 3 条');
+  assert.strictEqual(marks.filter((m) => /--tgt/.test(m.className)).length, 3, '每条最后一根线是粗线');
+  assert.ok(day.includes('吃多了') && day.includes('过了底线，离目标还差一点') && day.includes('到目标了'), '旧词照显示');
+  assert.strictEqual(day.includes('能量三条线'), false, '旧数据说明为 null，不出现新说明');
+  assert.strictEqual(day.includes('能量条上的竖线是下限'), false, '旧图例也不出现');
+
+  // 近 7 天：旧 floor 桶值兜底成 c-p-no / c-f-no；floor 类名不再出现
+  const cells = page.ids.week.querySelectorAll('.cell').map((e) => e.className);
+  assert.strictEqual(cells.length, 6, '两行 × 三行（能量 / 蛋白 / 纤维）');
+  assert.ok(cells.includes('cell c-e-in'), '旧桶能量 in 照画');
+  assert.ok(cells.includes('cell c-p-no') && cells.includes('cell c-f-no'), '旧 floor 桶兜底成「还没到」的色格');
+  assert.ok(cells.every((c) => !/floor/.test(c)), 'floor 类名不再出现在页面上');
+  assert.strictEqual(cells.filter((c) => c === 'cell c-tbd').length, 3, '今天列照旧画占位');
 });
 
 // 指令 §5 之 12（缺口 G2）+ §2.3（依据句叫法）+ 规则 §7 测试 10（重建后三条逐字节一致）
