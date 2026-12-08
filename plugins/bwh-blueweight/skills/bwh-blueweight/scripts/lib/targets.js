@@ -301,6 +301,9 @@ function computeTargets(profile, calc) {
   // 不和任何产品挂钩。答「不规律」时按哪一档算是仓库 AI 定的，列在 06c 批次报告里，等负责人确认。
   const fiberHigh = p.便秘 === true || p.排便规律 === false;
   const fiberLo = fiberHigh ? calc.纤维.有便秘下限 : calc.纤维.无便秘下限;
+  // 纤维区间上端（批次 09，修订单 §3.1）：面板的纤维条满格按它画（规律 25 / 30，不规律 30 / 35）。
+  // 状态判断仍只看下限：纤维多吃不算溢出，上端只是「到目标了」的那条线
+  const fiberHi = fiberHigh ? calc.纤维.有便秘提示上端 : calc.纤维.无便秘提示上端;
   const nodes = {};
   for (const meal of MEALS) {
     const r = calc.三餐比[meal];
@@ -346,6 +349,7 @@ function computeTargets(profile, calc) {
     碳水下限: carbMin,
     脂肪: fat,
     纤维下限: fiberLo,
+    纤维上端: typeof fiberHi === 'number' ? fiberHi : null,
     // 下面两个是档案里原样的标记，给查账用；纤维下限按上面的 fiberHigh 选档。
     便秘: p.便秘 === true,
     排便规律: p.排便规律 === undefined ? null : p.排便规律,

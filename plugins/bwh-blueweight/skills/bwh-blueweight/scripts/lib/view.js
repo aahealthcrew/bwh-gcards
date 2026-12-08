@@ -13,8 +13,9 @@ const q = require('./query');
 const ledger = require('./ledger');
 const targets = require('./targets');
 const weight = require('./weight');
-const { weekRange } = require('./time');
+const { weekRange, belongDate, addDays } = require('./time');
 const { DataError } = require('./datadir');
+const panel = require('./panel');
 
 // 数据文件在数据目录下的位置（相对路径，正斜杠，直接写进外壳的 <script src>）；文件里把数据赋给 window.BWH_VIEW_DATA
 const DATA_FILE_REL = '派生/查看页数据.js';
@@ -61,6 +62,124 @@ function pickCorrected(r, replacementByOld) {
   return item;
 }
 
+// 近 7 天格子（修订单 §3.7）：账本状态 → 页面的格子类。算不出来（档案缺项、配置没读到）是 null，页面画「?」。
+function energyCell(三条, 目标类型) {
+  const e = 三条 && 三条.能量;
+  if (!e || !e.状态 || e.状态 === '暂未覆盖') return null;
+  if (e.状态 === '没满') return 'low';
+  // 增重超过目标不提示（Q5）：格子不画「吃多」色，照「到位」画
+  if (目标类型 === '增重') return 'in';
+  if (e.状态 === '溢出') return 'over';
+  return 'in';
+}
+
+function proteinCell(条) {
+  const 状态 = 条 && 条.状态;
+  if (状态 === '没满') return 'no';
+  if (状态 === '在槽里') return 'floor';
+  if (状态 === '高于上限') return 'met';
+  return null;
+}
+
+function fiberCell(条) {
+  const 状态 = 条 && 条.状态;
+  if (状态 === '没满') return 'no';
+  if (状态 === '过底线') return 'floor';
+  if (状态 === '到目标') return 'met';
+  return null;
+}
+
+// 近 7 天一页的数据 + 周小结（修订单 §3.7，核对表 Q8）。只有「完整」的日子进小结；
+// 多样性「吃到的有几天」数格数大于 0 的完整日（汇总 §5.1、演示面板同款），合格 / 推荐（优秀）按当天评价字分档各算各的。
+function recent7(all, params, asOf, timeline, today) {
+  const dates = [];
+  for (let i = 6; i >= 0; i--) dates.push(addDays(today, -i));
+  const rows = dates.map((d) => {
+    const day = ledger.buildDay(all, d, params, asOf, timeline);
+    const 面板 = day.面板 || {};
+    const 多样性 = 面板.多样性 || null;
+    return {
+      日期: d,
+      是今天: d === today,
+      有记录: (面板.记录条数 || 0) > 0,
+      确认: day.完整 === true,
+      能量: energyCell(面板.三条, 面板.目标类型),
+      蛋白: proteinCell(面板.三条 && 面板.三条.蛋白),
+      纤维: fiberCell(面板.三条 && 面板.三条.纤维),
+      深蓝: (day.产品.已服用.深蓝 || 0),
+      浅蓝: (day.产品.已服用.浅蓝 || 0),
+      绿叶格: 多样性 ? 多样性.绿叶.格 : null,
+      水果格: 多样性 ? 多样性.水果.格 : null,
+      豆制品格: 多样性 ? 多样性.豆制品.格 : null,
+      _day: day
+    };
+  });
+  const comp = rows.filter((r) => r.确认);
+  const 能量 = { 还没吃够: 0, 在范围内: 0, 吃多了: 0, 到目标: 0 };
+  const 蛋白 = { 过底线: 0, 到目标: 0 };
+  const 纤维 = { 过底线: 0, 到目标: 0 };
+  const kinds = {
+    绿叶: { 天数: 0, 格数: 0, 合格天数: 0, 推荐天数: 0 },
+    水果: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 },
+    豆制品: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 }
+  };
+  let 水果够了 = 0;
+  const 打卡 = { 深蓝: 0, 浅蓝: 0 };
+  for (const r of comp) {
+    const 面板 = r._day.面板 || {};
+    const e = 面板.三条 && 面板.三条.能量;
+    if (e && e.状态 && e.状态 !== '暂未覆盖') {
+      if (面板.目标类型 === '增重' && e.状态 !== '没满') 能量.到目标 += 1;
+      else if (e.状态 === '没满') 能量.还没吃够 += 1;
+      else if (e.状态 === '溢出') 能量.吃多了 += 1;
+      else 能量.在范围内 += 1;
+    }
+    const p = 面板.三条 && 面板.三条.蛋白;
+    if (p && p.状态 && p.状态 !== '暂未覆盖') {
+      if (p.状态 !== '没满') 蛋白.过底线 += 1;
+      if (p.状态 === '高于上限') 蛋白.到目标 += 1;
+    }
+    const f = 面板.三条 && 面板.三条.纤维;
+    if (f && f.状态) {
+      if (f.状态 !== '没满') 纤维.过底线 += 1;
+      if (f.状态 === '到目标') 纤维.到目标 += 1;
+    }
+    const 多样性 = 面板.多样性;
+    if (多样性) {
+      for (const kind of Object.keys(kinds)) {
+        const cells = 多样性[kind] ? 多样性[kind].格 : null;
+        // 「吃到的有几天」数格数大于 0 的日子；没吃的那天（0 格）不进天数、不进任何一档
+        if (typeof cells !== 'number' || cells <= 0) continue;
+        const k = kinds[kind];
+        k.天数 += 1;
+        k.格数 += cells;
+        const g = panel.grade(kind, cells);
+        // 合格 / 推荐（优秀）各算各的：评了「推荐」的那天不再重复算「合格」（演示面板照这个口径）
+        if (g && g.字 === '合格') k.合格天数 += 1;
+        if (g && g.字 === '推荐') k.推荐天数 += 1;
+        if (g && g.字 === '优秀') k.优秀天数 += 1;
+        if (kind === '水果' && cells >= 3) 水果够了 += 1;
+      }
+    }
+    打卡.深蓝 += r.深蓝;
+    打卡.浅蓝 += r.浅蓝;
+  }
+  const 小结 = {
+    说明: '只统计这 7 天里确认「记全了」的日子（修订单 §3.7）。多样性的「吃到的有几天」数格数大于 0 的日子，合格 / 推荐（优秀）按当天评价字分档各算各的。',
+    完整天数: comp.length,
+    能量,
+    蛋白,
+    纤维,
+    绿叶: kinds.绿叶,
+    水果: kinds.水果,
+    豆制品: kinds.豆制品,
+    水果够了,
+    打卡
+  };
+  for (const r of rows) delete r._day;
+  return { 说明: '近 7 天视图（修订单 §3.7）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。', 启用: false, 今天日期: today, 各日: rows, 周小结: 小结 };
+}
+
 // 查看页的全部数据
 function pageData(all, params, asOf, problems) {
   const replacementByOld = new Map();
@@ -85,7 +204,7 @@ function pageData(all, params, asOf, problems) {
     bucket[d].push(pickCorrected(r, replacementByOld));
   }
   const days = [...daySet].sort();
-  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {} }, 已更正: {}, 已撤销: {}, 周对比: [] };
+  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 饮食建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {} }, 已更正: {}, 已撤销: {}, 周对比: [], 面板基础: null, 知识卡片: [], 近7天: null };
   // 体重模块（体重卡定义 v1.0 第 6 节，第 8 步起并入查看页）：大数字、折线、目标线、进度条的数据都从派生来；
   // 每天的体重记录单列（腰围只在记录里显示）。体重不进账本，但记了体重的那天在页面上有这一天
   page.体重.派生 = weight.buildDerived(all);
@@ -96,12 +215,46 @@ function pageData(all, params, asOf, problems) {
   // 产品算在哪一餐（钟点表，每次算出来，不存）。配置读不出来时留空，页面那一格不显示。
   let calc = null;
   try { calc = targets.loadCalc(path.resolve(__dirname, '../..')); } catch (e) { calc = null; }
+  // —— 批次 09：健康面板的页级数据（修订单 §3）。今天 = 数据截止时间的归属日期，不用系统时钟 ——
+  const today = belongDate(asOf);
+  const 开始 = panel.startDay(all);
+  page.面板基础 = {
+    说明: '健康面板的页级常数（批次 09）：第 N 天从当前目标第一次生效那天起算（修订单 §3.6）；连续记录天数看每天有没有没撤销的记录（§3.5）。页面只画不算。',
+    今天日期: today,
+    开始日期: 开始 || null,
+    第N天: panel.dayNumber(today, 开始),
+    连续记录天数: panel.streakDays(all, today),
+    时段表: calc && calc.钟点分界 ? calc.钟点分界 : null,
+    近7天启用: Boolean(calc && calc.面板 && calc.面板.近7天页启用 === true),
+    // 多样性三行的固定说明字（每格多少克，数在 calc.json「面板」），页面照抄不自己拼数
+    多样性每格: calc && calc.面板
+      ? {
+          绿叶: calc.面板.绿叶每格克数 + ' g 一格',
+          水果: calc.面板.水果每格克数 + ' g 一格',
+          豆制品: '折干豆 ' + calc.面板.折干豆每格克数 + ' g 一格'
+        }
+      : null
+  };
   // 周报只按有有效记录的日子来分周；只剩更正记录的日子不单独拉出一周
   const weeks = new Map();
   for (const d of ledgerDayList) weeks.set(weekRange(d).起, weekRange(d));
   for (const d of days) {
     page.账本[d] = ledger.buildDay(all, d, params, asOf, profileList);
     page.建议[d] = q.suggestionsOn(all, d).map(pickSuggestion);
+    // 「接下来怎么吃」的落盘记录（批次 09）：同一天追加多条时取记录时间最晚的一条；没有就是空数组
+    const dietAdvices = q.effective(all, '饮食建议')
+      .filter((r) => r.归属日期 === d)
+      .sort((x, y) => q.compareTime(x.记录时间, y.记录时间));
+    const latestDiet = dietAdvices.length ? dietAdvices[dietAdvices.length - 1] : null;
+    page.饮食建议[d] = latestDiet
+      ? {
+          id: latestDiet.id,
+          建议时间: latestDiet.发生时间,
+          今天还剩: latestDiet.今天还剩 === undefined ? [] : latestDiet.今天还剩,
+          行: latestDiet.行 === undefined ? [] : latestDiet.行,
+          关联建议: latestDiet.关联建议 === undefined ? [] : latestDiet.关联建议
+        }
+      : [];
     page.产品服用[d] = q.productsOn(all, d).map((p) => ({
       id: p.id, 发生时间: p.发生时间, 产品: p.产品, 份数: p.份数 === undefined ? null : p.份数, 服用方式: p.服用方式 === undefined ? null : p.服用方式,
       照片: p.照片 === undefined ? [] : p.照片,
@@ -124,6 +277,9 @@ function pageData(all, params, asOf, problems) {
   for (const key of [...weeks.keys()].sort()) {
     page.周对比.push(ledger.buildPeriod(all, '周', weeks.get(key).起, weeks.get(key).止));
   }
+  // 近 7 天（批次 09）：数据总是算好，页面按「面板基础.近7天启用」决定显不显示这一页
+  page.近7天 = recent7(all, params, asOf, profileList, today);
+  page.近7天.启用 = page.面板基础.近7天启用;
   return page;
 }
 

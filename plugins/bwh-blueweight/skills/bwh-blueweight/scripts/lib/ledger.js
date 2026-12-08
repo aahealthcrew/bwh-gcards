@@ -9,6 +9,7 @@ const q = require('./query');
 const { eachDay } = require('./time');
 const { take, paramMeta } = require('./params');
 const targets = require('./targets');
+const panel = require('./panel');
 
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
@@ -185,9 +186,14 @@ function buildDay(all, date, params, asOfValue, timeline) {
   // 改之前的日子照旧。用的哪一条档案写在「档案记录」里，所以派生文件能从 data/ 原样重建。
   const profile = q.profileOn(all, date, timeline);
   const slot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: '目标配置没读到，这一项暂时算不了；重新安装或更新 BlueWeight 再试，已经记的饮食和打卡不受影响。' };
-  const intake = targets.accumulateIntake(meals, q.productsOn(all, date), calc || {}, content);
+  const dayProducts = q.productsOn(all, date);
+  const intake = targets.accumulateIntake(meals, dayProducts, calc || {}, content);
   const confirmed = q.dayConfirmation(all, date) === true;
   const verdict = targets.dayVerdict(slot, intake, confirmed, calc || {}, counts.已服用);
+  // 面板的「记录条数」（修订单 §3.5）：当天没撤销的餐食、产品、体重记录条数（按归属日期）。成就只看记录行为。
+  let weightCount = 0;
+  for (const w of q.effective(all, '体重')) if (q.belongDay(w) === date) weightCount += 1;
+  const recordCount = meals.length + dayProducts.length + weightCount;
 
   for (const n of BUDGET_PARAMS) take(params, n, missing);
 
@@ -205,6 +211,8 @@ function buildDay(all, date, params, asOfValue, timeline) {
     能量槽: slot,
     含产品摄入: intake,
     全天判断: verdict,
+    // 健康面板的显示层数据（批次 09，修订单 §3）：状态词、比例、格数由脚本算好，页面只画不算
+    面板: panel.dayPanel(slot, intake, meals, calc, recordCount),
     目标版本: null,
     所用条目: usedEntries(params),
     已摄入: {
@@ -225,6 +233,10 @@ function buildDay(all, date, params, asOfValue, timeline) {
         // 07g 多人同桌按人数平分：比例和份量依据跟着记录走，读的时候原样带出，没有就是 null
         进食比例: m.进食比例 === undefined ? null : m.进食比例,
         份量依据: m.份量依据 === undefined ? null : m.份量依据,
+        // 批次 09 多样性格子的原料：克数在记录里，格数由 lib/panel.js 统一算
+        多样性: m.多样性 === undefined ? null : m.多样性,
+        折干豆克数: m.折干豆克数 === undefined ? null : m.折干豆克数,
+        折算来源: m.折算来源 === undefined ? null : m.折算来源,
         估算: m.估算 === undefined ? null : m.估算,
         分类: m.分类 === undefined ? null : m.分类,
         照片: m.照片 === undefined ? [] : m.照片,

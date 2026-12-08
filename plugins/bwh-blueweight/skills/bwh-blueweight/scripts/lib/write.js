@@ -16,6 +16,7 @@ const a = require('./args');
 const targets = require('./targets');
 const ledger = require('./ledger');
 const weightLib = require('./weight');
+const panel = require('./panel');
 const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
@@ -675,9 +676,161 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
   }
 }
 
+// ---------- 批次 09：「接下来怎么吃」的全天建议（修订单 §2、§10.6；行文负责人 2026-12-07 在展示面板线里逐字定） ----------
+// 晚餐后窗口（钟点表的晚餐、睡前两段）的写入命令（meal add、product add、correct 改饮食/产品服用、undo 撤产品服用）
+// 在写入成功以后按全天重算一次，自动追加两条记录（都只追加，不改旧行）：
+//   建议（范围「全天」，依据以「全天建议：<归属日期>」开头）——有产品建议才写；
+//   饮食建议（新类型，id 前缀 DIET）——每次触发都写一条，同一天取记录时间最新的一条；行可能为空数组（没有要建议的）。
+// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字）：全天蛋白没到底线 → 睡前一小时喝一份深蓝；
+//   全天纤维没到底线 → 晚餐后喝一份浅蓝；都到位（能量在槽里 + 蛋白、纤维都过底线）→ 只有一句「今天都到位了。」。
+//   顺序先蛋白、再纤维（P6）；行里不出现千卡和克数（P10、Q2）。只说今天，不给明天的建议（§10.3）。
+// 和 suggest add 的两条不同（都记批次报告）：
+//   ① 不要求「当天已确认完整」——§10.6 是晚餐后窗口的自动重算，修订单没有把「确认后」这条搬过来；
+//   ② 没有开放的 bw 命令：全天建议由脚本算、脚本写，助手不手写（避免同一口径两处真相；修订单 §2.4 的「建议 add」按此不实现）。
+// 产品建议照过 suggest add 同一套核对（assertSuggestionLimits：单日上限、所选档上沿、UL、乳过敏）；
+//   被挡的那一行不出现（建议给不出就不能再念那句话），原因记在返回的「挡下的」里给助手看，不给用户念。
+// 旧的「全天建议」记录按重算结果替代或取消（用户标了「计划」的不动）；可叠加、先到先停，口径和单餐建议一致。
+const ALLDAY_BASIS_RE = /^全天建议：(\d{4}-\d{2}-\d{2})/;
+const DINNER_WINDOW_SLOTS = ['晚餐', '睡前'];
+
+// 「行」的取舍：缺口在、建议也过得了核对，那行才出现；两个缺口都没有且能量在槽里，才是「今天都到位了。」
+// （缺口在但建议被挡下 → 不出「都到位」，也不出那一行——只让页面的条说状态）。
+function composeDinnerLines(gaps, accepted, energyOk) {
+  const 行 = [];
+  if (gaps.蛋白 && accepted.some((x) => x.产品 === '深蓝')) 行.push(panel.DINNER_ADVICE_LINES.蛋白);
+  if (gaps.纤维 && accepted.some((x) => x.产品 === '浅蓝')) 行.push(panel.DINNER_ADVICE_LINES.纤维);
+  if (!行.length && !gaps.蛋白 && !gaps.纤维 && energyOk) 行.push(panel.DINNER_ADVICE_LINES.到位);
+  return 行;
+}
+
+function dinnerAdviceError(e) {
+  return { 结果: '没有写入', 行: [], 建议: null, 挡下的: [], 替代或取消: [], 原因: '全天建议这一步出错（' + (e && e.message ? e.message : String(e)) + '）；记录已经写入，不受影响。不重试。' };
+}
+
+function writeDinnerAdvice(ctx, dataDir, date) {
+  const now = nowIso();
+  let calc = null;
+  try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
+  const nowSlot = calc ? targets.clockSlot(now, calc) : null;
+  const out = { 结果: '没有写入', 时段: nowSlot, 行: [], 建议: null, 挡下的: [], 替代或取消: [], 原因: null };
+  if (date !== today()) {
+    out.原因 = '只对今天做晚餐后的全天建议（' + date + ' 不是今天）';
+    return out;
+  }
+  if (!calc || !DINNER_WINDOW_SLOTS.includes(nowSlot)) {
+    out.原因 = calc ? '现在不在晚餐后的窗口（' + nowSlot + '），不写全天建议' : '计算配置读不到，不写全天建议';
+    return out;
+  }
+  const all = q.withStatus(q.loadData(dataDir).records);
+  const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
+  if (!slotNow.可用) {
+    out.原因 = slotNow.提示 || '每日目标算不出来，不写全天建议';
+    return out;
+  }
+  const missingContent = new Set();
+  const params = loadParams(ctx.skillDir);
+  const content = {};
+  let contentKnown = true;
+  for (const name of ledger.PRODUCTS) {
+    content[name] = targets.productContent(params, calc, name, missingContent);
+    if (content[name] === null) contentKnown = false;
+  }
+  if (!contentKnown) {
+    out.原因 = '产品每份含量读不到，不写全天建议';
+    return out;
+  }
+  const meals = q.mealsOn(all, date);
+  const products = q.productsOn(all, date);
+  const intake = targets.accumulateIntake(meals, products, calc, content);
+  const got = intake.全天;
+  const gaps = {
+    蛋白: Boolean(slotNow.蛋白 && typeof got.蛋白 === 'number' && got.蛋白 < slotNow.蛋白.下限),
+    纤维: Boolean(typeof slotNow.纤维下限 === 'number' && typeof got.膳食纤维 === 'number' && got.膳食纤维 < slotNow.纤维下限)
+  };
+  const energyOk = Boolean(slotNow.所选 && targets.slotStatus(got.能量, slotNow.所选.下沿, slotNow.所选.上沿, '能量') === '在槽里');
+  // 逐条过 suggest add 同一套核对；先到的先占名额，被挡的不报错、行里不出现
+  const accepted = [];
+  const blocked = [];
+  const wanted = [];
+  if (gaps.蛋白) wanted.push({ 产品: '深蓝', 份数: 1 });
+  if (gaps.纤维) wanted.push({ 产品: '浅蓝', 份数: 1 });
+  // 旧的「全天建议」这次都要有个结果（替代或取消），核对时先把它们的份数让出来（assertSuggestionLimits 的 replaced 口径）
+  const oursOld = q.activeSuggestionsOn(all, date).filter((s) => (ALLDAY_BASIS_RE.exec(s.依据 || '') || [])[1] === date);
+  const replacedMap = new Map();
+  for (const s of oursOld) if (s.当前状态 === '已建议') replacedMap.set(s.id, s);
+  for (const item of wanted) {
+    try {
+      assertSuggestionLimits(ctx, all, date, [...accepted, item], replacedMap);
+      accepted.push(item);
+    } catch (e) {
+      blocked.push({ 产品: item.产品, 原因: e && e.message ? e.message : String(e) });
+    }
+  }
+  const 行 = composeDinnerLines(gaps, accepted, energyOk);
+  let sugRec = null;
+  const changes = [];
+  if (accepted.length) {
+    const 缺口 = {};
+    const basisLines = [];
+    if (gaps.蛋白 && accepted.some((x) => x.产品 === '深蓝')) {
+      缺口.蛋白 = Math.round((slotNow.蛋白.下限 - got.蛋白) * 100) / 100;
+      // 依据里的数四舍五入到两位：几餐和产品加起来会带出一长串小数尾巴，这条要写到查看页上
+      basisLines.push('全天蛋白 ' + (Math.round(got.蛋白 * 100) / 100) + ' 低于底线 ' + (Math.round(slotNow.蛋白.下限 * 100) / 100));
+    }
+    if (gaps.纤维 && accepted.some((x) => x.产品 === '浅蓝')) {
+      缺口.膳食纤维 = Math.round((slotNow.纤维下限 - got.膳食纤维) * 100) / 100;
+      basisLines.push('全天膳食纤维 ' + (Math.round(got.膳食纤维 * 100) / 100) + ' 低于底线 ' + (Math.round(slotNow.纤维下限 * 100) / 100));
+    }
+    sugRec = Object.assign(
+      makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
+      { 归属日期: date, 范围: '全天', 缺口, 食物建议: null, 产品建议: accepted, 依据: '全天建议：' + date + '；' + basisLines.join('；') + (blocked.length ? '；另一条建议被核对挡下' : '') }
+    );
+    assertValid(ctx.schema, '建议', sugRec);
+  }
+  // 旧的「全天建议」：产品都被这次接住 → 被替代；有接不住的 → 已取消（缺口已补上，或那一行的建议被挡下）。标了「计划」的不动
+  const acceptedProds = accepted.map((x) => x.产品);
+  for (const old of oursOld) {
+    if (old.当前状态 !== '已建议') continue;
+    const prods = (old.产品建议 || []).map((x) => x.产品);
+    const 缺的 = prods.filter((p) => !acceptedProds.includes(p));
+    const ch = Object.assign(
+      makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+      sugRec && !缺的.length
+        ? { 建议编号: old.id, 新状态: '被替代', 替代它的建议编号: sugRec.id, 原因: '全天建议重算：由新建议替代' }
+        : {
+            建议编号: old.id,
+            新状态: '已取消',
+            替代它的建议编号: null,
+            原因: 缺的.some((p) => blocked.some((b) => b.产品 === p))
+              ? '全天建议重算：' + 缺的.filter((p) => blocked.some((b) => b.产品 === p)).join('、') + '的建议被核对挡下，不再建议'
+              : '全天建议重算：缺口已补上，不再建议'
+          }
+    );
+    assertValid(ctx.schema, '建议状态变更', ch);
+    changes.push(ch);
+  }
+  const dietRec = Object.assign(
+    makeCommon(ctx.schema, '饮食建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+    { 归属日期: date, 今天还剩: panel.slotsAfter(now, calc), 行, 关联建议: sugRec ? [sugRec.id] : [] }
+  );
+  assertValid(ctx.schema, '饮食建议', dietRec);
+  const adviceFile = fileOf(dataDir, ctx.schema, '建议');
+  const toAppend = [...(sugRec ? [sugRec] : []), ...changes];
+  if (toAppend.length) store.append(adviceFile, toAppend);
+  store.append(fileOf(dataDir, ctx.schema, '饮食建议'), [dietRec]);
+  out.结果 = '已写入';
+  out.行 = 行;
+  out.今天还剩 = dietRec.今天还剩;
+  out.建议 = sugRec ? { 记录编号: sugRec.id, 产品建议: accepted } : null;
+  out.挡下的 = blocked;
+  out.替代或取消 = changes.map((c) => ({ 建议编号: c.建议编号, 新状态: c.新状态, 原因: c.原因 }));
+  if (!行.length) out.说明 = gaps.蛋白 || gaps.纤维 ? '有缺口但建议没能给出（见「挡下的」），行里不出现那一句' : '能量不在槽里，行里只字不提（条会说状态）';
+  return out;
+}
+
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', '进食比例', '份量依据', ...SELF_CHECK_FLAGS]);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', ...SELF_CHECK_FLAGS]);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -728,6 +881,16 @@ function mealAdd(ctx, opts) {
   // 07g 多人同桌按人数平分：比例和份量依据跟着记录走（选填；「分类」「估算」传的已经是按比例折过的数，脚本不再折）
   if (a.has(opts, '进食比例')) rec.进食比例 = a.parseNum(a.one(opts, '进食比例'), '--进食比例');
   if (a.has(opts, '份量依据')) rec.份量依据 = a.one(opts, '份量依据');
+  // 批次 09 多样性格子的原料（修订单 §3.4、§4.4）：克数照传的存（折干豆克数和折算来源不互相校验口径，见批次报告），
+  // 格数由 lib/panel.js 统一算（克数 ÷ config/calc.json「面板」的每格克数，保留到半格）
+  if (a.has(opts, '多样性-绿叶克数') || a.has(opts, '多样性-水果克数')) {
+    rec.多样性 = {
+      绿叶克数: a.has(opts, '多样性-绿叶克数') ? a.parseNum(a.one(opts, '多样性-绿叶克数'), '--多样性-绿叶克数') : 0,
+      水果克数: a.has(opts, '多样性-水果克数') ? a.parseNum(a.one(opts, '多样性-水果克数'), '--多样性-水果克数') : 0
+    };
+  }
+  if (a.has(opts, '折干豆克数')) rec.折干豆克数 = a.parseNum(a.one(opts, '折干豆克数'), '--折干豆克数');
+  if (a.has(opts, '折算来源')) rec.折算来源 = a.one(opts, '折算来源');
   // 识别自检的结果：照传的存，没传就没有这个字段。只存不算，下面算账本、目标都不读它
   const 自检 = parseSelfCheck(opts);
   if (自检 !== undefined) rec.自检 = 自检;
@@ -753,13 +916,20 @@ function mealAdd(ctx, opts) {
   } catch (e) {
     advice = { 结果: '无', 单子: [], 挡下的: [], 未判: [], 原因: '单餐建议这一步出错（' + (e && e.message ? e.message : String(e)) + '），这一餐已经记上；这次回复先不提产品，不重试。' };
   }
+  // 批次 09：晚餐后窗口的「接下来怎么吃」全天建议（修订单 §2、§10.6）。同样兜住：出错不影响已经记上的这一餐
+  let 全天建议;
+  try {
+    全天建议 = writeDinnerAdvice(ctx, info.dir, words.归属日期);
+  } catch (e) {
+    全天建议 = dinnerAdviceError(e);
+  }
   // 回复要用的内容随成功的返回一起给（07d）：助手不用在回复以前再查一次账本
   return Object.assign(
     { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
     words,
     { 只计入全天: 餐次 === '加餐' },
     mealReplyBlock(ctx, info.dir, rec, words.归属日期),
-    { 建议: advice }
+    { 建议: advice, 全天建议 }
   );
 }
 
@@ -944,10 +1114,19 @@ function productAdd(ctx, opts) {
   store.append(fileOf(info.dir, ctx.schema, '产品服用'), [rec]);
   if (statusChange) store.append(fileOf(info.dir, ctx.schema, '建议状态变更'), [statusChange]);
 
+  // 批次 09：晚餐后窗口的产品打卡会改变全天蛋白 / 纤维，按写入后的数据重写全天建议（「接下来怎么吃」）。兜住：出错不影响这条打卡
+  let 全天建议;
+  try {
+    全天建议 = writeDinnerAdvice(ctx, info.dir, belongDate(timeInfo.发生时间));
+  } catch (e) {
+    全天建议 = dinnerAdviceError(e);
+  }
+
   const res = {
     记录: rec,
     建议状态变更: statusChange,
     该建议尚余份数: remaining,
+    全天建议,
     文件: 'data/' + ctx.schema.记录.产品服用.文件
   };
   // 算在哪一餐：深蓝、浅蓝按同一张钟点表（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节），回复里都要说出来。
@@ -1564,6 +1743,14 @@ function undoRecord(ctx, opts) {
     撤销的类型: old.类型,
     文件: 'data/' + ctx.schema.记录[old.类型].文件
   };
+  // 批次 09：撤销产品服用落在晚餐后窗口时，按撤销后的数据重写全天建议（「接下来怎么吃」）
+  if (old.类型 === '产品服用') {
+    try {
+      res.全天建议 = writeDinnerAdvice(ctx, info.dir, belongDate(old.发生时间));
+    } catch (e) {
+      res.全天建议 = dinnerAdviceError(e);
+    }
+  }
   // 只追加、不删除：被撤销那份的照片还留在数据目录里
   const photoCount = Array.isArray(old.照片) ? old.照片.length : 0;
   if (photoCount > 0) res.提示 = '被撤销的那份记录和它的 ' + photoCount + ' 张照片都还留着，没有删除；只是以后读取、统计都不再算这一份。';
@@ -1597,7 +1784,7 @@ function correctRecord(ctx, opts) {
 
   const allowedByType = {
     档案: [...PROFILE_STR, ...PROFILE_INT, ...PROFILE_NUM, ...PROFILE_BOOL, '过敏-乳', '过敏-乳糖不耐受', '过敏-大豆', '过敏-其他', '发生时间', '照片', '照片类别', '清空照片'],
-    饮食: ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '进食比例', '份量依据', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    饮食: ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     日确认: ['完整', '日期', '时间来源'],
     产品服用: ['产品', '关联建议', '取消关联建议', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     体重: ['体重', '报数单位', '体脂率', '腰围', '读数来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
@@ -1638,6 +1825,16 @@ function correctRecord(ctx, opts) {
     // 07g 聚餐字段：平分比例和份量依据也可以更正
     if (a.has(opts, '进食比例')) { rec.进食比例 = a.parseNum(a.one(opts, '进食比例'), '--进食比例'); changed = true; }
     if (a.has(opts, '份量依据')) { rec.份量依据 = a.one(opts, '份量依据'); changed = true; }
+    // 批次 09 多样性：克数可以更正；没传的原样保留（拷贝旧记录时已经带上）
+    if (a.has(opts, '多样性-绿叶克数') || a.has(opts, '多样性-水果克数')) {
+      const div = rec.多样性 && typeof rec.多样性 === 'object' ? Object.assign({}, rec.多样性) : { 绿叶克数: 0, 水果克数: 0 };
+      if (a.has(opts, '多样性-绿叶克数')) div.绿叶克数 = a.parseNum(a.one(opts, '多样性-绿叶克数'), '--多样性-绿叶克数');
+      if (a.has(opts, '多样性-水果克数')) div.水果克数 = a.parseNum(a.one(opts, '多样性-水果克数'), '--多样性-水果克数');
+      rec.多样性 = div;
+      changed = true;
+    }
+    if (a.has(opts, '折干豆克数')) { rec.折干豆克数 = a.parseNum(a.one(opts, '折干豆克数'), '--折干豆克数'); changed = true; }
+    if (a.has(opts, '折算来源')) { rec.折算来源 = a.one(opts, '折算来源'); changed = true; }
     if (changed) rec.主营养素 = targets.mainNutrient(rec.分类);
   } else if (type === '日确认') {
     if (a.has(opts, '完整')) { rec.完整 = a.parseBool(a.one(opts, '完整'), '--完整'); changed = true; }
@@ -1795,6 +1992,14 @@ function correctRecord(ctx, opts) {
           ? '更正后条件仍满足，但用户说过「目标先不变」，不自动更新'
           : (judge.原因 || '更正后的参考体重没到更新条件，基准体重不变')
     };
+  }
+  // 批次 09：饮食、产品服用的更正落在晚餐后窗口时，按更正后的数据重写全天建议（「接下来怎么吃」）
+  if (type === '饮食' || type === '产品服用') {
+    try {
+      res.全天建议 = writeDinnerAdvice(ctx, info.dir, belongDate(rec.发生时间));
+    } catch (e) {
+      res.全天建议 = dinnerAdviceError(e);
+    }
   }
   return res;
 }

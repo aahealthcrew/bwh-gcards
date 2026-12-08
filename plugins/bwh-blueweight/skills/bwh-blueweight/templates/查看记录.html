@@ -5,84 +5,354 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BWH 记录</title>
 <style>
-  :root { color-scheme: light; --line: #d9dee5; --ink: #1f2933; --soft: #5b6773; --bg: #f6f7f9; --card: #ffffff; --accent: #1f5f8b; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif; }
-  header { padding: 16px; border-bottom: 1px solid var(--line); background: var(--card); }
-  header h1 { font-size: 18px; margin: 0 0 4px; }
-  header p { margin: 0; color: var(--soft); font-size: 13px; }
-  main { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 16px; align-items: start; }
-  /* 表格宽过屏幕（手机宽度）时在表格自己那一块里左右滑动，不把整页撑宽 */
-  #content { min-width: 0; }
-  .table-wrap { overflow-x: auto; }
-  nav { position: sticky; top: 16px; }
-  nav input { width: 100%; padding: 6px 8px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
-  nav button { display: block; width: 100%; text-align: left; padding: 6px 8px; margin-bottom: 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
-  nav button:hover { background: #eef2f6; }
-  nav button[aria-current="true"] { background: #e3edf5; border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-  h2 { font-size: 16px; margin: 0 0 12px; }
-  h3 { font-size: 15px; margin: 20px 0 8px; }
-  table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
-  th { background: #f0f3f6; font-weight: 600; }
-  .muted { color: var(--soft); }
-  .note { color: var(--soft); font-size: 13px; margin: 2px 0 8px; }
-  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2f6; font-size: 12px; margin-right: 4px; }
-  .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-  .photos img { width: 160px; height: 160px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #eee; }
-  .empty { color: var(--soft); }
-  .bar { position: relative; height: 10px; margin: 6px 0 2px; background: #e6ebf0; border-radius: 999px; overflow: hidden; }
-  .bar > i { display: block; height: 100%; background: #8aa0b2; }
-  .bar.protein > i { background: #6f8f72; }
-  .bar.fiber > i { background: #c4a15a; }
-  .bar-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #1f2933; }
-  /* 体重模块的配色照像素规范（PIXEL-SPEC）：折线 K（Sky）、目标线 Steel、前进的进度 HERB、体脂率辅助曲线 Slate */
-  .wt-big { font-size: 34px; font-weight: 700; line-height: 1.2; }
-  .wt-big small { font-size: 15px; font-weight: 400; color: var(--soft); margin-left: 4px; }
-  .wt-sub { color: var(--soft); font-size: 13px; margin: 2px 0 10px; }
+  /* =====================================================================
+   * 健康面板（批次 09，负责人 2026-12-06《健康面板规则落地_修订单》§3、2026-12-07 §10）
+   * 样式照团队展示面板（BWH Pixel v1，PIXEL-SPEC）：中性色阶 + HP/MP/RAGE/HERB 功能色阶，
+   * 全部尺寸 = 整数 × var(--px)，不用圆角、不用平滑渐变、红色从不表示警告（核对表 A5）。
+   * 字体：优先本机装了的 Fusion Pixel（OFL-1.1，展示面板用的那款）；没装就退到等宽，页面照常能用。
+   *   要装的话：npm i @fontsource/fusion-pixel-12px-proportional-sc
+   * 页面只画不算：状态词、比例、格数、评价、「接下来怎么吃」的行都由脚本算好放在 派生/查看页数据.js。
+   * ===================================================================== */
+  :root {
+    --px: 2px;
+    --c-abyss: #050F1F; --c-navy: #0B2244; --c-deep: #16365F; --c-steel: #2F6BA8;
+    --c-sky: #A9CBE8; --c-mist: #E9F0F6; --c-paper: #FFFFFF; --c-slate: #56697F; --c-line: #D3DEE8;
+    --hp-o: #3A0A1E; --hp-s: #8A1A30; --hp-b: #D0313F; --hp-l: #F0645A; --hp-h: #FFC2B0;
+    --mp-o: #0B2244; --mp-s: #1E4C8C; --mp-b: #2F6BA8; --mp-l: #5FA2E6; --mp-h: #CDE8FF;
+    --rg-o: #4A2806; --rg-s: #B0650C; --rg-b: #EDA515; --rg-l: #FFD84A; --rg-h: #FFF6C2;
+    --hb-o: #0E3A35; --hb-s: #1F6B55; --hb-b: #3E9E78; --hb-l: #84D39F; --hb-h: #DDF5DC;
+    --scene-bg: var(--c-abyss);
+    --panel-bg: rgba(22, 54, 95, .92);
+    --panel-edge: var(--c-abyss);
+    --panel-bevel-hi: var(--c-steel);
+    --panel-bevel-lo: var(--c-navy);
+    --slot-bg: rgba(47, 107, 168, .45);
+    --text: var(--c-paper);
+    --text-dim: var(--c-sky);
+    --text-mute: #7F93AB;
+    --text-edge: var(--c-abyss);
+    --font-px: 'Fusion Pixel 12px Proportional SC', 'Fusion Pixel 12px Proportional zh_hans', monospace;
+    --fs-1: 12px; --fs-2: 24px; --fs-3: 36px;
+  }
+  @media (min-width: 1280px) { :root { --px: 3px; } }
+  .px-root {
+    font-family: var(--font-px); font-size: var(--fs-1); line-height: 1.5;
+    color: var(--text); background: var(--scene-bg);
+    -webkit-font-smoothing: none; text-rendering: optimizeSpeed;
+  }
+  .px-root *, .px-root *::before, .px-root *::after { border-radius: 0 !important; box-sizing: border-box; }
+  .px-root img, .px-root canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+  .px-t1, .px-t2, .px-t3 { text-shadow:
+    calc(var(--t, 1px) * -1) 0 0 var(--text-edge), var(--t, 1px) 0 0 var(--text-edge),
+    0 calc(var(--t, 1px) * -1) 0 var(--text-edge), 0 var(--t, 1px) 0 var(--text-edge),
+    calc(var(--t, 1px) * -1) calc(var(--t, 1px) * -1) 0 var(--text-edge), var(--t, 1px) var(--t, 1px) 0 var(--text-edge),
+    calc(var(--t, 1px) * -1) var(--t, 1px) 0 var(--text-edge), var(--t, 1px) calc(var(--t, 1px) * -1) 0 var(--text-edge); }
+  .px-t1 { font-size: var(--fs-1); line-height: 18px; --t: 1px; }
+  .px-t2 { font-size: var(--fs-2); line-height: 36px; --t: 2px; }
+  .px-scene { background: linear-gradient(to bottom, var(--c-abyss) 0 40%, var(--c-navy) 40% 70%, var(--c-deep) 70% 100%); }
+  .px-notch { --n: var(--px); clip-path: polygon(
+    var(--n) 0, calc(100% - var(--n)) 0, calc(100% - var(--n)) var(--n), 100% var(--n),
+    100% calc(100% - var(--n)), calc(100% - var(--n)) calc(100% - var(--n)), calc(100% - var(--n)) 100%,
+    var(--n) 100%, var(--n) calc(100% - var(--n)), 0 calc(100% - var(--n)), 0 var(--n), var(--n) var(--n)); }
+  .px-panel { position: relative; background: var(--panel-bg); padding: calc(var(--px) * 6);
+    box-shadow: inset 0 0 0 var(--px) var(--panel-edge),
+      inset calc(var(--px) * 2) calc(var(--px) * 2) 0 0 var(--panel-bevel-hi),
+      inset calc(var(--px) * -2) calc(var(--px) * -2) 0 0 var(--panel-bevel-lo); }
+  .px-panel__title { margin: 0 0 calc(var(--px) * 4); display: flex; align-items: center; gap: calc(var(--px) * 3); flex-wrap: wrap; }
+  .px-slot { position: relative; width: calc(var(--px) * 26); height: calc(var(--px) * 26);
+    display: grid; place-items: center; background: var(--slot-bg);
+    box-shadow: inset 0 0 0 var(--px) var(--c-navy),
+      inset calc(var(--px) * 2) calc(var(--px) * 2) 0 0 rgba(169, 203, 232, .35),
+      inset calc(var(--px) * -2) calc(var(--px) * -2) 0 0 rgba(5, 15, 31, .5);
+    cursor: pointer; border: 0; padding: 0; font: inherit; color: var(--text); }
+  .px-slot:hover, .px-slot:focus-visible { box-shadow: inset 0 0 0 var(--px) var(--rg-l), inset 0 0 0 calc(var(--px) * 2) var(--rg-o); outline: none; }
+  .px-slot.empty { cursor: default; opacity: .45; }
+  .px-slot.empty:hover { box-shadow: inset 0 0 0 var(--px) var(--c-navy), inset calc(var(--px) * 2) calc(var(--px) * 2) 0 0 rgba(169, 203, 232, .35), inset calc(var(--px) * -2) calc(var(--px) * -2) 0 0 rgba(5, 15, 31, .5); }
+  .px-slot__count { position: absolute; right: calc(var(--px) * 1); bottom: 0; }
+  .px-tip { position: absolute; z-index: 20; pointer-events: none; min-width: calc(var(--px) * 80);
+    padding: calc(var(--px) * 4) calc(var(--px) * 5); background: rgba(5, 15, 31, .94);
+    box-shadow: inset 0 0 0 var(--px) var(--c-steel); }
+  .px-tip div + div { margin-top: var(--px); }
+
+  /* 资源条：[端帽 16u][track 外描边 + 内高 10u][状态词]；竖线 = 底线；超出层 = 条纹 */
+  .px-bar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: calc(var(--px) * 3);
+    --o: var(--c-abyss); --s: var(--c-slate); --b: var(--c-line); --l: var(--c-mist); --h: var(--c-paper); }
+  .px-bar--hp { --o: var(--hp-o); --s: var(--hp-s); --b: var(--hp-b); --l: var(--hp-l); --h: var(--hp-h); }
+  .px-bar--rg { --o: var(--rg-o); --s: var(--rg-s); --b: var(--rg-b); --l: var(--rg-l); --h: var(--rg-h); }
+  .px-bar__cap { display: block; margin-right: calc(var(--px) * -6); position: relative; z-index: 1; }
+  .px-bar__track { position: relative; height: calc(var(--px) * 10); margin: var(--px);
+    background: var(--c-abyss); box-shadow: 0 0 0 var(--px) var(--o), inset 0 var(--px) 0 0 var(--c-navy); overflow: hidden; }
+  .px-bar__fill { height: 100%; width: 0;
+    background:
+      repeating-linear-gradient(to right, transparent 0 calc(var(--px) * 7), var(--s) 0 calc(var(--px) * 8)),
+      linear-gradient(to bottom, var(--h) 0 var(--px), var(--l) var(--px) calc(var(--px) * 3), var(--b) calc(var(--px) * 3) calc(var(--px) * 7), var(--s) calc(var(--px) * 7) 100%); }
+  .px-bar__over { position: absolute; left: 0; top: 0; height: calc(var(--px) * 3); width: 0; display: none;
+    background: repeating-linear-gradient(to right, var(--h) 0 calc(var(--px) * 2), var(--l) 0 calc(var(--px) * 4)); }
+  .px-bar__over[data-on] { display: block; }
+  .px-bar__mark { position: absolute; top: 0; bottom: 0; width: var(--px); background: var(--c-sky); z-index: 2; }
+  .px-bar--hp .px-bar__mark, .px-bar--rg .px-bar__mark { background: var(--c-paper); }
+  .px-bar__label { white-space: nowrap; }
+  .bars { display: grid; gap: calc(var(--px) * 6); }
+  .bar-row { display: grid; grid-template-columns: calc(var(--px) * 34) 1fr; gap: calc(var(--px) * 4); align-items: center; }
+  .bar-row > span { text-align: right; }
+
+  body { margin: 0; min-height: 100vh; }
+  .wrap { max-width: calc(var(--px) * 460); margin: 0 auto; padding: calc(var(--px) * 12) calc(var(--px) * 8) calc(var(--px) * 40); }
+  .mute { color: var(--text-mute); } .dim { color: var(--text-dim); }
+  .hp { color: var(--hp-l); } .rg { color: var(--rg-l); } .hb { color: var(--hb-l); } .st-in { color: var(--c-paper); }
+  .st-low { color: var(--text-mute); } .st-over { color: var(--text-mute); }
+  .st-full-hp { color: var(--hp-l); } .st-full-rg { color: var(--rg-l); } .st-full-nt { color: var(--c-paper); }
+  .row { display: flex; flex-wrap: wrap; gap: calc(var(--px) * 6); align-items: center; }
+  .grid { display: grid; gap: calc(var(--px) * 8); grid-template-columns: 1fr; }
+  @media (min-width: 900px) { .grid--2 { grid-template-columns: 3fr 2fr; } }
+  .sec { margin-top: calc(var(--px) * 8); }
+  .hud-head { display: flex; align-items: center; gap: calc(var(--px) * 6); flex-wrap: wrap; }
+  .hud-head .grow { flex: 1; min-width: calc(var(--px) * 120); }
+  .chip { display: inline-block; padding: var(--px) calc(var(--px) * 4); background: var(--c-navy); box-shadow: inset 0 0 0 var(--px) var(--c-steel); margin: calc(var(--px) * 2) calc(var(--px) * 2) 0 0; }
+  .tabs { display: flex; flex-wrap: wrap; gap: calc(var(--px) * 3); margin-top: calc(var(--px) * 8); }
+  .px-btn { font: inherit; color: var(--text); cursor: pointer; padding: calc(var(--px) * 3) calc(var(--px) * 6);
+    background: var(--c-navy); border: 0;
+    box-shadow: inset 0 0 0 var(--px) var(--c-abyss),
+      inset calc(var(--px) * 2) calc(var(--px) * 2) 0 0 var(--mp-l),
+      inset calc(var(--px) * -2) calc(var(--px) * -3) 0 0 var(--c-navy); }
+  .px-btn:hover { background: var(--c-steel); }
+  .px-btn[aria-selected="true"], .px-btn[aria-pressed="true"] { background: var(--c-steel); color: var(--c-paper); }
+  .px-btn[aria-selected="true"]::before { content: '▶ '; color: var(--rg-l); }
+  .px-btn:focus-visible { outline: var(--px) solid var(--rg-l); outline-offset: var(--px); }
+  .screen[hidden] { display: none; }
+  .reply { background: rgba(5, 15, 31, .7); box-shadow: inset 0 0 0 var(--px) var(--c-steel); padding: calc(var(--px) * 4) calc(var(--px) * 5); }
+  .reply p { margin: 0; } .reply p + p { margin-top: calc(var(--px) * 3); }
+  .explain { margin-top: calc(var(--px) * 4); padding-top: calc(var(--px) * 3); box-shadow: inset 0 var(--px) 0 0 var(--c-navy); }
+
+  /* 今天的记录：六个固定格子（早 / 午 / 晚 / 加 / 深 / 浅） */
+  .hotbar { display: flex; flex-wrap: wrap; gap: calc(var(--px) * 2); position: relative; }
+  .slot-cell { display: grid; justify-items: center; gap: var(--px); }
+  .half-wrap { display: inline-block; overflow: hidden; width: calc(var(--px) * 8); height: calc(var(--px) * 16); }
+  .half-wrap canvas { max-width: none; }
+
+  /* 多样性格子 */
+  .vrow { display: grid; grid-template-columns: calc(var(--px) * 52) 1fr auto; gap: calc(var(--px) * 4); align-items: center; padding: calc(var(--px) * 3) 0; }
+  .vrow + .vrow { box-shadow: inset 0 var(--px) 0 0 var(--c-navy); }
+  .icons { display: flex; flex-wrap: wrap; gap: var(--px); align-items: center; }
+
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: calc(var(--px) * 2) calc(var(--px) * 6); }
+  .big { display: flex; align-items: baseline; gap: calc(var(--px) * 3); flex-wrap: wrap; }
+  .chart-box { width: 100%; }
   .wt-svg { width: 100%; height: auto; display: block; }
-  .wt-range { margin: 0 0 8px; }
-  .wt-range button { margin-right: 6px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font: inherit; font-size: 13px; cursor: pointer; color: var(--soft); }
-  .wt-range button[aria-pressed="true"] { background: #e3edf5; border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  .wt-bar > i { background: #8aa0b2; }
-  .wt-bar.herbfill > i { background: #3e9e78; }
-  @media (max-width: 720px) { main { grid-template-columns: 1fr; } nav { position: static; } }
+  .wt-bar { position: relative; height: calc(var(--px) * 10); margin: var(--px); background: var(--c-abyss);
+    box-shadow: 0 0 0 var(--px) var(--c-abyss), inset 0 var(--px) 0 0 var(--c-navy); overflow: hidden; }
+  .wt-bar > i { display: block; height: 100%; background: var(--c-slate); }
+  .wt-bar.herbfill > i { background: var(--hb-b); }
+  .wt-range button { margin-right: calc(var(--px) * 2); }
+  .axis { display: flex; justify-content: space-between; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: calc(var(--px) * 6); margin-top: calc(var(--px) * 3); }
+  .sw { display: inline-block; width: calc(var(--px) * 6); height: calc(var(--px) * 2); vertical-align: middle; margin-right: calc(var(--px) * 2); }
+
+  /* 近 7 天 */
+  .week { width: 100%; border-collapse: separate; border-spacing: calc(var(--px) * 2); }
+  .week th { font-weight: 400; color: var(--text-dim); text-align: center; }
+  .week th.rh { text-align: left; }
+  .week td { text-align: center; }
+  .cell { display: inline-block; width: calc(var(--px) * 10); height: calc(var(--px) * 10); box-shadow: inset 0 0 0 var(--px) var(--c-abyss); vertical-align: middle; }
+  .c-e-in { background: var(--c-line); }
+  .c-e-low { background: var(--c-slate); opacity: .45; }
+  .c-e-over { background: repeating-linear-gradient(to right, var(--c-slate) 0 var(--px), var(--c-line) 0 calc(var(--px) * 2)); }
+  .c-p-met { background: var(--hp-b); }
+  .c-p-floor { background: linear-gradient(to top, var(--hp-s) 0 50%, var(--c-slate) 50%); }
+  .c-f-floor { background: linear-gradient(to top, var(--rg-s) 0 50%, var(--c-slate) 50%); }
+  .c-f-met { background: var(--rg-b); }
+  .c-no { background: var(--c-slate); opacity: .45; }
+  .c-unconf { background: repeating-conic-gradient(var(--c-navy) 0 25%, var(--c-deep) 0 50%) 0 0 / calc(var(--px) * 2) calc(var(--px) * 2); box-shadow: inset 0 0 0 var(--px) var(--c-slate); }
+  .c-tbd { background: transparent; box-shadow: inset 0 0 0 var(--px) var(--c-slate); }
+  .today-col { color: var(--rg-l) !important; }
+  @media (prefers-reduced-motion: reduce) { .px-root *, .px-root *::after { animation: none !important; transition: none !important; } }
+
+  /* 「记录」页：按日期看明细的表格。表格块用浅色底（沿用旧版明细页的样式），嵌在深色面板里像一张纸 */
+  .sheet { background: #f6f7f9; color: #1f2933; padding: 12px; box-shadow: inset 0 0 0 var(--px) var(--c-navy); }
+  .sheet h2 { font-size: 16px; margin: 0 0 12px; }
+  .sheet h3 { font-size: 15px; margin: 20px 0 8px; }
+  .sheet table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .sheet th, .sheet td { border: 1px solid #d9dee5; padding: 6px 8px; text-align: left; vertical-align: top; }
+  .sheet th { background: #f0f3f6; font-weight: 600; }
+  .sheet .muted { color: #5b6773; }
+  .sheet .note { color: #5b6773; font-size: 13px; margin: 2px 0 8px; }
+  .sheet .empty { color: #5b6773; }
+  .sheet nav2, .sheet .daynav button { display: block; width: 100%; text-align: left; padding: 6px 8px; margin-bottom: 4px; border: 1px solid transparent; background: transparent; color: #1f2933; font: inherit; cursor: pointer; }
+  .sheet .daynav button:hover { background: #eef2f6; }
+  .sheet .daynav button[aria-current="true"] { background: #e3edf5; border-color: #1f5f8b; color: #1f5f8b; font-weight: 600; }
+  .sheet .daynav input { width: 100%; padding: 6px 8px; margin-bottom: 8px; border: 1px solid #d9dee5; font: inherit; }
+  .sheet .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .sheet .photos img { width: 160px; height: 160px; object-fit: cover; border: 1px solid #d9dee5; background: #eee; }
+  .sheet .bar { position: relative; height: 10px; margin: 6px 0 2px; background: #e6ebf0; overflow: hidden; }
+  .sheet .bar > i { display: block; height: 100%; background: #8aa0b2; }
+  .sheet .bar.protein > i { background: #6f8f72; }
+  .sheet .bar.fiber > i { background: #c4a15a; }
+  .sheet .bar-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #1f2933; }
+  .sheet .table-wrap { overflow-x: auto; }
+  .sheet .reply { color: var(--text); }
+  .sheet .reply .muted { color: var(--text-dim); }
+  @media (max-width: 720px) { .daycols { grid-template-columns: 1fr !important; } }
+  .daycols { display: grid; grid-template-columns: 200px 1fr; gap: 12px; align-items: start; }
+  #content { min-width: 0; }
+  .daynav { position: sticky; top: 8px; }
 </style>
 </head>
-<body>
-<header>
-  <h1>BWH 健康记录</h1>
-  <p id="meta"></p>
-</header>
-<main>
-  <nav>
-    <input id="search" type="search" placeholder="搜索食物或建议" aria-label="搜索">
-    <div id="days"></div>
+<body class="px-root px-scene">
+<div class="wrap">
+  <header class="px-panel px-notch hud-head">
+    <div class="grow">
+      <div class="px-t2">BWH 健康记录</div>
+      <div class="dim" id="meta"></div>
+      <div id="chips"></div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="px-btn px-t1" type="button" role="tab" data-tab="today" aria-selected="true">今天</button>
+    <button class="px-btn px-t1" type="button" role="tab" data-tab="weight" aria-selected="false">体重</button>
+    <button class="px-btn px-t1" type="button" role="tab" data-tab="week" aria-selected="false" id="tab-week-btn" hidden>近 7 天</button>
+    <button class="px-btn px-t1" type="button" role="tab" data-tab="records" aria-selected="false">记录</button>
   </nav>
-  <div id="content">
-    <!--BWH_WEEK_START-->
-    <section id="weeks-section">
-      <h2>周对比</h2>
-      <div id="weeks"></div>
-    </section>
-    <!--BWH_WEEK_END-->
-    <section id="weight-section">
-      <h2>体重</h2>
-      <div id="weight"></div>
-    </section>
-    <section id="day-section">
-      <h2 id="day-title"></h2>
-      <div id="day"></div>
-    </section>
-  </div>
-</main>
+
+  <!-- ================= 今天 ================= -->
+  <section class="screen sec" id="tab-today">
+    <div class="grid grid--2">
+      <div class="grid">
+        <div class="px-panel">
+          <div class="px-panel__title"><span class="px-t2" id="today-title"></span><span class="mute" id="today-sub"></span></div>
+          <div class="bars">
+            <div class="bar-row"><span class="dim">能量</span>
+              <div class="px-bar px-bar--nt" id="bar-energy" role="meter" aria-label="能量">
+                <i data-sprite="bolt" data-scale="u" class="px-bar__cap"></i>
+                <div class="px-bar__track"><div class="px-bar__fill"></div><div class="px-bar__over"></div><div class="px-bar__mark"></div></div>
+                <span class="px-bar__label px-t1"></span>
+              </div></div>
+            <div class="bar-row"><span class="dim">蛋白</span>
+              <div class="px-bar px-bar--hp" id="bar-protein" role="meter" aria-label="蛋白">
+                <i data-sprite="heart" data-scale="u" class="px-bar__cap"></i>
+                <div class="px-bar__track"><div class="px-bar__fill"></div><div class="px-bar__over"></div><div class="px-bar__mark"></div></div>
+                <span class="px-bar__label px-t1"></span>
+              </div></div>
+            <div class="bar-row"><span class="dim">膳食纤维</span>
+              <div class="px-bar px-bar--rg" id="bar-fiber" role="meter" aria-label="膳食纤维">
+                <i data-sprite="flame" data-scale="u" class="px-bar__cap"></i>
+                <div class="px-bar__track"><div class="px-bar__fill"></div><div class="px-bar__over"></div><div class="px-bar__mark"></div></div>
+                <span class="px-bar__label px-t1"></span>
+              </div></div>
+          </div>
+          <div class="reply sec" id="advice-box" hidden>
+            <div class="px-panel__title"><span class="px-t2">接下来怎么吃</span><span class="mute" id="advice-time"></span></div>
+            <div id="advice-lines"></div>
+          </div>
+          <div class="explain mute" id="bar-notes"></div>
+        </div>
+
+        <div class="px-panel">
+          <div class="px-panel__title"><span class="px-t2">今天的记录</span><span class="mute">悬停或点按查看</span></div>
+          <div class="hotbar" id="hotbar"></div>
+          <div class="row sec mute" id="legend-icons"></div>
+          <p class="mute sec">记录是拍卡交给助手记的；哪一条记错了，跟助手说一声就能改。</p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="px-panel" id="variety-panel" hidden>
+          <div class="px-panel__title"><span class="px-t2">今天吃得多样吗</span></div>
+          <div id="variety"></div>
+        </div>
+
+        <div class="px-panel" id="cards-panel" hidden>
+          <div class="px-panel__title"><span class="px-t2">知识卡片</span></div>
+          <div class="reply" id="cards-body"></div>
+          <p class="mute sec">只放资料里逐字有的内容；没有的不写。</p>
+        </div>
+
+        <div class="px-panel">
+          <div class="px-panel__title"><i data-sprite="trophy" data-scale="u"></i><span class="px-t2">记录成就</span></div>
+          <div class="kv" id="achv"></div>
+          <p class="mute sec">成就只看「有没有记录」，不看吃得好不好。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 体重 ================= -->
+  <section class="screen sec" id="tab-weight" hidden>
+    <div class="grid grid--2">
+      <div class="px-panel">
+        <div class="px-panel__title"><i data-sprite="scale" data-scale="u"></i><span class="px-t2">体重</span><span class="mute" id="wt-sub2"></span></div>
+        <div id="weight"></div>
+      </div>
+      <div class="grid">
+        <div class="px-panel">
+          <div class="px-panel__title"><span class="px-t2">距离目标体重</span><span class="mute" id="wt-goal-sub"></span></div>
+          <div id="wt-goal"></div>
+        </div>
+        <div class="px-panel">
+          <div class="px-panel__title"><i data-sprite="trophy" data-scale="u"></i><span class="px-t2">称重记录</span></div>
+          <div class="kv" id="wt-achv"></div>
+          <p class="mute sec">单日体重会有起伏，看几周的趋势更有意义。本内容为健康科普，不构成诊疗建议。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 近 7 天 ================= -->
+  <section class="screen sec" id="tab-week" hidden>
+    <div class="px-panel">
+      <div class="px-panel__title"><span class="px-t2">近 7 天</span><span class="mute" id="week-range"></span></div>
+      <table class="week" id="week"></table>
+      <div class="chart-legend mute" id="week-legend">
+        <span><span class="cell c-e-in"></span> 能量在范围内</span>
+        <span><span class="cell c-e-low"></span> 还没吃够 / 没到底线</span>
+        <span><span class="cell c-e-over"></span> 吃多了</span>
+        <span><span class="cell c-p-floor"></span> 蛋白过底线</span>
+        <span><span class="cell c-p-met"></span> 蛋白到目标</span>
+        <span><span class="cell c-f-floor"></span> 膳食纤维过底线</span>
+        <span><span class="cell c-f-met"></span> 膳食纤维到目标</span>
+        <span><span class="cell c-unconf"></span> 没确认全天，不评</span>
+        <span><span class="cell c-tbd"></span> 当天还没结束</span>
+      </div>
+    </div>
+    <div class="px-panel sec">
+      <div class="px-panel__title"><span class="px-t2">这一周</span><span class="mute">只算确认「记全了」的日子</span></div>
+      <div class="kv" id="week-sum"></div>
+    </div>
+  </section>
+
+  <!-- ================= 记录（按日期看明细，数字照列） ================= -->
+  <section class="screen sec" id="tab-records" hidden>
+    <div class="px-panel">
+      <div class="px-panel__title"><span class="px-t2">按日期看记录</span><span class="mute">明细页里数字照列</span></div>
+      <div class="sheet">
+        <!--BWH_WEEK_START-->
+        <section id="weeks-section">
+          <h2>周对比</h2>
+          <div id="weeks"></div>
+        </section>
+        <!--BWH_WEEK_END-->
+        <div class="daycols">
+          <div class="daynav">
+            <input id="search" type="search" placeholder="搜索食物或建议" aria-label="搜索">
+            <div id="days"></div>
+          </div>
+          <div id="content">
+            <section>
+              <h2 id="day-title"></h2>
+              <div id="day"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
 <script src="派生/查看页数据.js" charset="utf-8"></script>
 <script>
 (function () {
   'use strict';
-  // 数据在同目录的 派生/查看页数据.js 里（上面用 script 标签从那个文件载入，赋给 window.BWH_VIEW_DATA）。每次记完东西这个文件都会换新的，按刷新就能看到。
-  // 读不到时只在页头说一句，不弹报错：数据文件丢了或被改坏都会这样，再记一条记录或者让智能体重新生成就恢复。
+  // 数据在同目录的 派生/查看页数据.js 里（上面用 script 标签载入，赋给 window.BWH_VIEW_DATA）。每次记完东西都会换新的，刷新就能看到。
+  // 读不到时只在页头说一句，不弹报错；再记一条记录或者让智能体重新生成就恢复。
   var D = window.BWH_VIEW_DATA;
   if (!D || typeof D !== 'object') {
     document.getElementById('meta').textContent = '页面里的数据读不出来。请在对话里告诉智能体「查看页打不开了」，它会重新生成；再记一条记录也会自动补上。';
@@ -96,15 +366,15 @@
     return e;
   }
   function show(v) { return v === null || v === undefined ? '暂未覆盖' : String(v); }
-  // 页面上的数最多留两位小数：几餐和产品的数加起来会带出一长串小数尾巴
   function approx(v) { return v === null || v === undefined ? show(v) : String(Math.round(Number(v) * 100) / 100); }
   function photoSrc(rel) { return String(rel).split('/').map(encodeURIComponent).join('/'); }
   function clock(iso) { return typeof iso === 'string' && iso.length >= 16 ? iso.slice(11, 16) : ''; }
-  // 页头「数据截止」给人看的写法：2026-12-06T20:04:00+08:00 → 2026-12-06 20:04
   function stamp(iso) { return typeof iso === 'string' && iso.length >= 16 ? iso.slice(0, 10) + ' ' + iso.slice(11, 16) : ''; }
-  // 表格外面包一层：宽过屏幕时在这一层里左右滑动
-  function tableWrap(table) { var w = el('div', 'table-wrap'); w.appendChild(table); return w; }
-  // 一组照片的小图（饭和产品卡通用）
+  function fmtMD(date) { return typeof date === 'string' && date.length >= 10 ? Number(date.slice(5, 7)) + ' 月 ' + Number(date.slice(8, 10)) + ' 日' : show(date); }
+  function weekdayOf(date) {
+    var t = new Date(date + 'T00:00:00').getDay();
+    return isNaN(t) ? '' : '周' + '日一二三四五六'.charAt(t);
+  }
   function photoBox(list, alt) {
     var photos = el('div', 'photos');
     (list || []).forEach(function (rel) {
@@ -116,16 +386,830 @@
     });
     return photos;
   }
+  function tableWrap(table) { var w = el('div', 'table-wrap'); w.appendChild(table); return w; }
 
+  /* =====================================================================
+   * BWH Pixel v1 · 精灵数据 + 渲染器（照团队展示面板逐字搬来的那一份）
+   * 每个精灵 = 字符串数组，一个字符一个像素，'.' = 透明，其余查 PALETTE。
+   * 新增精灵照同样格式追加；启动时 validate 一遍（PIXEL-SPEC §11 的检查单），有问题 console.warn。
+   * ===================================================================== */
+  var PALETTE = {
+    O: '#050F1F', N: '#0B2244', D: '#16365F', T: '#2F6BA8', K: '#A9CBE8',
+    M: '#E9F0F6', W: '#FFFFFF', S: '#56697F', L: '#D3DEE8',
+    a: '#3A0A1E', b: '#8A1A30', c: '#D0313F', d: '#F0645A', e: '#FFC2B0',
+    f: '#0B2244', g: '#1E4C8C', h: '#2F6BA8', i: '#5FA2E6', j: '#CDE8FF',
+    k: '#4A2806', l: '#B0650C', m: '#EDA515', n: '#FFD84A', p: '#FFF6C2',
+    q: '#0E3A35', r: '#1F6B55', s: '#3E9E78', t: '#84D39F', u: '#DDF5DC'
+  };
+  var SPRITES = {
+    heart: [
+      '................',
+      '..aaaa....aaaa..',
+      '.adddca..acccca.',
+      'adeedccaacccccba',
+      'adeedcccccccccba',
+      'addccccccccccbba',
+      'acccccccccccccba',
+      '.acccccccccccba.',
+      '..acccccccccba..',
+      '...acccccccba...',
+      '....abccccba....',
+      '.....abccba.....',
+      '......abba......',
+      '.......aa.......',
+      '................',
+      '................'
+    ],
+    flame: [
+      '.......k........',
+      '......kmk.......',
+      '......kmk...k...',
+      '.....kmnmk.kmk..',
+      '.....kmnmkkmmk..',
+      '....kmnnmmmmmk..',
+      '...kmmnpnmmmlk..',
+      '..kmmnppnnmmlk..',
+      '..kmnppppnmmlk..',
+      '.kmmnpppnnmmllk.',
+      '.kmmnnppnnmmllk.',
+      '.klmmnnnnmmmllk.',
+      '..klmmmmmmmllk..',
+      '...kkllllllkk...',
+      '.....kkkkkk.....',
+      '................'
+    ],
+    apple: [
+      '................',
+      '.........qqq....',
+      '........qtssq...',
+      '.......Nqqqq....',
+      '...aaaaNaaaa....',
+      '..addcaNacccca..',
+      '.adeedcccccccba.',
+      '.adeddcccccccba.',
+      '.adddcccccccbba.',
+      '.acdccccccccbba.',
+      '.accccccccccbba.',
+      '..acccccccbbba..',
+      '..abccccccbbba..',
+      '...abbbaabbba...',
+      '....aaa..aaa....',
+      '................'
+    ],
+    scale: [
+      '................',
+      '..OOOOOOOOOOOO..',
+      '.OWWWWWWWWWWWMO.',
+      '.OWMNNNNNNNNMLO.',
+      '.OWMNKKjKKKNMLO.',
+      '.OWMNKKKjKKNMLO.',
+      '.OWMNNNNNNNNMLO.',
+      '.OWMMMMMMMMMMLO.',
+      '.OWMMMMMMMMMMLO.',
+      '.OWMMMMMMMMMMLO.',
+      '.OWMMMMMMMMMMLO.',
+      '.OLLLLLLLLLLLLO.',
+      '.OSSSSSSSSSSSSO.',
+      '..OOOOOOOOOOOO..',
+      '..OO........OO..',
+      '................'
+    ],
+    trophy: [
+      '................',
+      '..kkkkkkkkkkkk..',
+      'kkkpnnnmmmmmlkkk',
+      'k.kpnmmmmmmmlk.k',
+      'k.knnmmmmmmmlk.k',
+      '.kknmmmmmmmmlkk.',
+      '...knmmmmmmlk...',
+      '....kmmmmmlk....',
+      '.....kkmlkk.....',
+      '......kmlk......',
+      '......kmlk......',
+      '.....kmmmlk.....',
+      '....kkkkkkkk....',
+      '....kNTTTTNk....',
+      '....kkkkkkkk....',
+      '................'
+    ],
+    leaf: [
+      '................',
+      '..........qqq...',
+      '........qqtsq...',
+      '......qqttsssq..',
+      '.....qtttsssrq..',
+      '....qtutssssrq..',
+      '....qttssssrrq..',
+      '...qttsssqsrq...',
+      '...qtsssqssrq...',
+      '...qssqqsrrq....',
+      '...qsqssrrq.....',
+      '..qqqrrqq.......',
+      '.qq.qqq.........',
+      '.q..............',
+      '................',
+      '................'
+    ],
+    tofu: [
+      '................',
+      '................',
+      '................',
+      '.....OOOOOOOOO..',
+      '....OWWWWWWWMO..',
+      '...OWWWWWWWMLO..',
+      '..OOOOOOOOOOLO..',
+      '..OWWWWWWWMOLO..',
+      '..OWMMMMMMLOLO..',
+      '..OWMMMMMMLOSO..',
+      '..OWMMMMMMLOO...',
+      '..OMLLLLLLSO....',
+      '..OOOOOOOOOO....',
+      '................',
+      '................',
+      '................'
+    ],
+    mealB: [
+      '....K...........',
+      '.K.OOO.K........',
+      '..OWWWO.........',
+      'KOWWWWWOK.......',
+      '..OWWWO.........',
+      '.K.OOO.K........',
+      '....K...........',
+      '...OWWWWWWWWMO..',
+      '.OOOOOOOOOOOOOO.',
+      '.OKKKKKKKKKKKTO.',
+      '..OKKKKKKKKKTO..',
+      '..OKKKKKKKKTNO..',
+      '...OKKKKKKTNO...',
+      '....OOOOOOOO....',
+      '.....ONNNNO.....',
+      '................'
+    ],
+    mealL: [
+      '................',
+      '................',
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '....OWWWWWMO....',
+      '...OWWWWWWWMO...',
+      '..OWWWWWWWWWMO..',
+      '.OOOOOOOOOOOOOO.',
+      '.OKKKKKKKKKKKTO.',
+      '..OKKKKKKKKKTO..',
+      '..OKKKKKKKKTNO..',
+      '...OKKKKKKTNO...',
+      '....OOOOOOOO....',
+      '.....ONNNNO.....',
+      '................'
+    ],
+    mealD: [
+      '..........OOO...',
+      '.........OKKO...',
+      '........OKKO....',
+      '........OKKO....',
+      '........OKKKO...',
+      '.........OKKKO..',
+      '..........OOO...',
+      '...OWWWWWWWWMO..',
+      '.OOOOOOOOOOOOOO.',
+      '.OKKKKKKKKKKKTO.',
+      '..OKKKKKKKKKTO..',
+      '..OKKKKKKKKTNO..',
+      '...OKKKKKKTNO...',
+      '....OOOOOOOO....',
+      '.....ONNNNO.....',
+      '................'
+    ],
+    snack: [
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '....OMMMMMLO....',
+      '...OMMSMMMMLO...',
+      '...OMMMMMSMLO...',
+      '...OMSMMMMMLO...',
+      '...OMMMMSMMLO...',
+      '...OLMMMMMLLO...',
+      '....OLLLLLSO....',
+      '.....OOOOOO.....',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    bolt: [
+      '................',
+      '.........OOOO...',
+      '........OWWLO...',
+      '.......OWWLO....',
+      '......OWWLO.....',
+      '.....OWWLOOOO...',
+      '....OWWWWWWLO...',
+      '...OOOOOWWLO....',
+      '......OWWLO.....',
+      '.....OWWLO......',
+      '.....OWLO.......',
+      '....OWLO........',
+      '....OLO.........',
+      '....OO..........',
+      '................',
+      '................'
+    ],
+    cupNavy: [
+      '................',
+      '................',
+      '...OOOOOOOOO....',
+      '...OTNNNNNNO....',
+      '...OTNNNNNNOOO..',
+      '...OTNWWWNNO.O..',
+      '...OTNNNNNNO.O..',
+      '...OTNWWNNNO.O..',
+      '...OTNNNNNNOOO..',
+      '...OTNNNNNNO....',
+      '....OTNNNNO.....',
+      '....OOOOOOO.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    cupSky: [
+      '................',
+      '................',
+      '...OOOOOOOOO....',
+      '...OWWWWWMLO....',
+      '...OWWWWWMLOOO..',
+      '...OKKKKKKKO.O..',
+      '...OKKKKKKKO.O..',
+      '...OWWWWWMLO.O..',
+      '...OWWWWWMLOOO..',
+      '...OWWWWWMLO....',
+      '....OWWWMLO.....',
+      '....OOOOOOO.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ]
+  };
+  // 水果：apple 换成 HERB 色阶（红色留给蛋白）——展示面板同一个推导
+  SPRITES.fruit = SPRITES.apple.map(function (r) {
+    return r.replace(/q/g, 'N').replace(/a/g, 'q').replace(/b/g, 'r').replace(/c/g, 's').replace(/d/g, 't').replace(/e/g, 'u');
+  });
+
+  function spriteValidate() {
+    var problems = [];
+    Object.keys(SPRITES).forEach(function (name) {
+      var rows = SPRITES[name];
+      var w = rows[0].length;
+      rows.forEach(function (r, y) {
+        if (r.length !== w) problems.push(name + ' 第' + y + '行宽度 ' + r.length + '≠' + w);
+        for (var x = 0; x < r.length; x++) {
+          var ch = r.charAt(x);
+          if (ch !== '.' && !(ch in PALETTE)) problems.push(name + ' (' + x + ',' + y + ') 未知色键 ' + ch);
+        }
+      });
+    });
+    if (problems.length) console.warn('BWH 精灵图检查有问题（不影响记录，只影响图标）：', problems);
+    return problems;
+  }
+  function toCanvas(name, scale, doc) {
+    var rows = SPRITES[name];
+    if (!rows) throw new Error('Unknown sprite: ' + name);
+    var h = rows.length, w = rows[0].length;
+    var c = (doc || document).createElement('canvas');
+    c.width = w * scale; c.height = h * scale;
+    c.style.imageRendering = 'pixelated';
+    var ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    rows.forEach(function (r, y) {
+      for (var x = 0; x < r.length; x++) {
+        var ch = r.charAt(x);
+        if (ch === '.') continue;
+        ctx.fillStyle = PALETTE[ch];
+        ctx.fillRect(x * scale, y * scale, scale, scale);
+      }
+    });
+    return c;
+  }
+  function mountIcons(root) {
+    (root || document).querySelectorAll('i[data-sprite]').forEach(function (elm) {
+      var raw = elm.dataset.scale || 'u';
+      var u = PixelUI.unit();
+      var s = raw === 'u' ? Math.max(1, Math.round(u)) : parseInt(raw, 10);
+      var c = toCanvas(elm.dataset.sprite, s);
+      c.className = elm.className;
+      c.setAttribute('aria-hidden', 'true');
+      elm.replaceWith(c);
+    });
+  }
+  var PixelUI = {
+    unit: function () { return parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue('--px')) || 2; },
+    snap: function (v) { var u = this.unit(); return Math.round(v / u) * u; },
+    // 条：value/max 都由脚本算好传进来（0～1）；mark 是竖线位置（0～1 或 null）；over 是「超过目标」布尔
+    setBar: function (elBar, ratio, markRatio, over) {
+      var u = this.unit();
+      var track = elBar.querySelector('.px-bar__track');
+      var fill = elBar.querySelector('.px-bar__fill');
+      var mark = elBar.querySelector('.px-bar__mark');
+      var overEl = elBar.querySelector('.px-bar__over');
+      var unitsTotal = Math.floor(track.clientWidth / u);
+      var n = Math.max(0, Math.min(unitsTotal, Math.round(unitsTotal * Math.min(ratio, 1))));
+      fill.style.width = n * u + 'px';
+      if (mark) {
+        if (markRatio === null || markRatio === undefined) { mark.style.display = 'none'; }
+        else { mark.style.display = 'block'; mark.style.left = Math.round(unitsTotal * markRatio) * u + 'px'; }
+      }
+      if (overEl) { if (over) { overEl.setAttribute('data-on', '1'); overEl.style.width = '100%'; } else { overEl.removeAttribute('data-on'); overEl.style.width = '0'; } }
+    }
+  };
+
+  // ---------- 页头 ----------
+  var base = D.面板基础 || {};
+  var today = base.今天日期 || null;
+  var dates = D.日期列表 || [];
+  var profile = D.档案 || null;
+  $('meta').textContent = (profile && profile.昵称 ? profile.昵称 + ' · ' : '') + (dates.length ? '共 ' + dates.length + ' 天有记录' : '还没有记录') + (D.计算基准时间 ? ' · 数据截止 ' + stamp(D.计算基准时间) : '') + ' · 本页离线可用，数据只存在这台电脑上';
+  (function () {
+    var chips = $('chips');
+    if (base.第N天 !== null && base.第N天 !== undefined) chips.appendChild(el('span', 'chip', '第 ' + base.第N天 + ' 天'));
+    if (base.开始日期) chips.appendChild(el('span', 'chip', fmtMD(base.开始日期) + ' 开始'));
+    if (base.近7天启用) chips.appendChild(el('span', 'chip', '近 7 天已开'));
+  })();
+
+  // ---------- 今天 ----------
+  var BAR_KIND_CLASS = { low: 'st-low', in: 'st-in', over: 'st-over', full: null };
+  function barWordClass(条, barEl) {
+    var cls;
+    if (条.色 === 'full') cls = barEl === 'bar-protein' ? 'st-full-hp' : barEl === 'bar-fiber' ? 'st-full-rg' : 'st-full-nt';
+    else cls = BAR_KIND_CLASS[条.色] || 'st-in';
+    return cls;
+  }
+  function renderToday() {
+    var L = (D.账本 || {})[today] || null;
+    var 面板 = L && L.面板 ? L.面板 : null;
+    var 三条 = 面板 && 面板.三条 ? 面板.三条 : null;
+    // 页头：第 N 天 + 日期
+    $('today-title').textContent = base.第N天 !== null && base.第N天 !== undefined ? '第 ' + base.第N天 + ' 天' : (base.开始日期 ? '目标进行中' : '还没设定目标');
+    var sub = today ? fmtMD(today) + ' · ' + weekdayOf(today) : '';
+    if (D.计算基准时间 && today && D.计算基准时间.slice(0, 10) === today) sub += ' · 截至 ' + clock(D.计算基准时间);
+    else if (D.计算基准时间) sub += ' · 数据截至 ' + stamp(D.计算基准时间);
+    $('today-sub').textContent = sub;
+
+    // 三条：状态词 + 比例 + 竖线 + 超出条纹，全是脚本算好的；算不出的那条单独说一句
+    // 页面上叫「膳食纤维」，面板数据里的键是「纤维」（lib/panel.js），这里按键取
+    var bars = [['能量', 'bar-energy', '能量'], ['蛋白', 'bar-protein', '蛋白'], ['膳食纤维', 'bar-fiber', '纤维']];
+    var notes = [];
+    bars.forEach(function (b) {
+      var node = $(b[1]);
+      var 条 = 三条 ? 三条[b[2]] : null;
+      var label = node.querySelector('.px-bar__label');
+      if (!条 || 条.词 === undefined || 条.词 === null) {
+        PixelUI.setBar(node, 0, null, false);
+        label.innerHTML = '';
+        label.appendChild(el('span', 'mute', '这条暂时算不出来（档案补全就有）'));
+        return;
+      }
+      PixelUI.setBar(node, 条.填充, 条.竖线, Boolean(条.超出));
+      label.innerHTML = '';
+      var sp = el('span', barWordClass(条, b[1]), 条.词);
+      label.appendChild(sp);
+      if (条.说明) notes.push(条.说明);
+    });
+    var notesBox = $('bar-notes');
+    notesBox.textContent = '';
+    var seen = {};
+    notes.forEach(function (n) { if (!seen[n]) { seen[n] = 1; notesBox.appendChild(el('p', null, n)); } });
+
+    // 接下来怎么吃：脚本晚餐后窗口自动写的最新一条；行是空的（或没有）就整块不显示
+    var adv = (D.饮食建议 || {})[today] || null;
+    var box = $('advice-box');
+    if (adv && adv.行 && adv.行.length) {
+      box.hidden = false;
+      $('advice-time').textContent = '助手 ' + clock(adv.建议时间) + ' 的建议 · 今天还剩：' + ((adv.今天还剩 || []).join('、') || '无');
+      var linesBox = $('advice-lines');
+      linesBox.textContent = '';
+      adv.行.forEach(function (line) { linesBox.appendChild(el('p', null, line)); });
+    } else {
+      box.hidden = true;
+    }
+
+    // 今天的记录：六个固定格子（早 / 午 / 晚 / 加 / 深 / 浅），悬停看明细（不看千卡）
+    var hotbar = $('hotbar');
+    hotbar.textContent = '';
+    var tip = el('div', 'px-tip px-t1');
+    tip.hidden = true;
+    hotbar.appendChild(tip);
+    var meals = (L && L.已摄入 && L.已摄入.各餐) || [];
+    var servings = (D.产品服用 || {})[today] || [];
+    var groups = [
+      { k: '早', sprite: 'mealB', name: '早餐', items: meals.filter(function (m) { return m.餐次 === '早餐'; }) },
+      { k: '午', sprite: 'mealL', name: '午餐', items: meals.filter(function (m) { return m.餐次 === '午餐'; }) },
+      { k: '晚', sprite: 'mealD', name: '晚餐', items: meals.filter(function (m) { return m.餐次 === '晚餐'; }) },
+      { k: '加', sprite: 'snack', name: '加餐', items: meals.filter(function (m) { return m.餐次 === '加餐' || m.餐次 === '睡前'; }) },
+      { k: '深', sprite: 'cupNavy', name: '深蓝', items: servings.filter(function (p) { return p.产品 === '深蓝'; }) },
+      { k: '浅', sprite: 'cupSky', name: '浅蓝', items: servings.filter(function (p) { return p.产品 === '浅蓝'; }) }
+    ];
+    groups.forEach(function (g) {
+      var cell = el('div', 'slot-cell');
+      var slot = el('div', 'px-slot' + (g.items.length ? '' : ' empty'));
+      if (g.items.length) {
+        slot.tabIndex = 0;
+        slot.appendChild(toCanvas(g.sprite, Math.max(1, Math.round(PixelUI.unit()))));
+        if (g.items.length > 1) slot.appendChild(el('span', 'px-slot__count px-t1', String(g.items.length)));
+        var showTip = function () {
+          tip.textContent = '';
+          tip.appendChild(el('div', 'px-tip__name', g.name + (g.items.length > 1 ? ' × ' + g.items.length : '')));
+          g.items.forEach(function (it) {
+            var name = it.识别 || (it.产品 ? it.产品 + ' ' + show(it.份数) + ' 份' : '');
+            tip.appendChild(el('div', 'dim', clock(it.发生时间) + ' ' + name));
+            var extra = [];
+            if (it.餐次 === '睡前') extra.push('睡前');
+            if (it.餐次说法 && it.餐次说法 !== it.餐次) extra.push(it.餐次说法);
+            if (it.进食比例 !== null && it.进食比例 !== undefined) extra.push('按人数平分记（' + it.进食比例 + '）');
+            if (it.来源) extra.push(it.来源);
+            else if (!it.产品) extra.push('看照片认的');
+            if (extra.length) tip.appendChild(el('div', 'mute', extra.join(' · ')));
+            if (it.照片 && it.照片.length) tip.appendChild(el('div', 'mute', '带照片，在「记录」页看'));
+          });
+          tip.hidden = false;
+          var u = PixelUI.unit();
+          tip.style.left = PixelUI.snap(Math.min(cell.offsetLeft + slot.offsetWidth + u * 2, hotbar.clientWidth - u * 96)) + 'px';
+          tip.style.top = PixelUI.snap(cell.offsetTop + (cell.offsetLeft + slot.offsetWidth + u * 100 > hotbar.clientWidth ? slot.offsetHeight + u * 2 : 0)) + 'px';
+        };
+        slot.addEventListener('mouseenter', showTip);
+        slot.addEventListener('focus', showTip);
+        slot.addEventListener('click', showTip);
+        slot.addEventListener('mouseleave', function () { tip.hidden = true; });
+        slot.addEventListener('blur', function () { tip.hidden = true; });
+      }
+      cell.appendChild(slot);
+      cell.appendChild(el('span', g.items.length ? 'dim' : 'mute', g.k));
+      hotbar.appendChild(cell);
+    });
+    var legend = $('legend-icons');
+    legend.innerHTML = '';
+    [['mealB', '早餐'], ['mealL', '午餐'], ['mealD', '晚餐'], ['snack', '加餐'], ['cupNavy', '深蓝'], ['cupSky', '浅蓝']].forEach(function (p) {
+      var sp = el('span', 'row');
+      sp.style.gap = 'var(--px)';
+      sp.appendChild(document.createElement('i'));
+      sp.lastChild.setAttribute('data-sprite', p[0]);
+      sp.lastChild.setAttribute('data-scale', 'u');
+      sp.appendChild(document.createTextNode(p[1]));
+      legend.appendChild(sp);
+    });
+
+    // 今天吃得多样吗：克数、格数、评价字都是脚本算好的
+    var 多样性 = 面板 ? 面板.多样性 : null;
+    var vpanel = $('variety-panel');
+    var vbox = $('variety');
+    if (!多样性) { vpanel.hidden = true; vbox.textContent = ''; }
+    else {
+      vpanel.hidden = false;
+      vbox.textContent = '';
+      [['leaf', '绿叶蔬菜', '绿叶'], ['fruit', '水果', '水果'], ['tofu', '豆制品', '豆制品']].forEach(function (r) {
+        var d = 多样性[r[2]] || { 格: 0, 克: 0, 评价: null };
+        var row = el('div', 'vrow');
+        var rule = (base.多样性每格 || {})[r[2]] || '';
+        row.appendChild(el('span', null, r[1])).appendChild(el('br'));
+        row.lastChild.appendChild(el('span', 'mute', rule));
+        var icons = el('span', 'icons');
+        var full = Math.floor(d.格);
+        var half = d.格 - full >= 0.5;
+        if (d.格 <= 0) icons.appendChild(el('span', 'mute', '今天还没有'));
+        else {
+          for (var i = 0; i < full; i++) icons.appendChild(toCanvas(r[0], Math.max(1, Math.round(PixelUI.unit()))));
+          if (half) {
+            var wrap = el('span', 'half-wrap');
+            wrap.appendChild(toCanvas(r[0], Math.max(1, Math.round(PixelUI.unit()))));
+            icons.appendChild(wrap);
+          }
+        }
+        row.appendChild(icons);
+        var g = d.评价;
+        row.appendChild(el('span', g ? g.色 : 'mute', g ? g.字 : ''));
+        vbox.appendChild(row);
+      });
+    }
+
+    // 知识卡片：条目库还没导入，这块先不显示（§10.2）
+    var cards = D.知识卡片 || [];
+    var cpanel = $('cards-panel');
+    if (cards.length) {
+      cpanel.hidden = false;
+      var cb = $('cards-body');
+      cb.textContent = '';
+      cards.forEach(function (c) {
+        cb.appendChild(el('p', null, c.文字 !== undefined && c.文字 !== null ? c.文字 : JSON.stringify(c)));
+        if (c.来源) cb.appendChild(el('p', 'mute', '摘自' + c.来源));
+      });
+    } else cpanel.hidden = true;
+
+    // 记录成就：连续记录 N 天 · 今天记了 M 条（脚本算好）
+    var achv = $('achv');
+    achv.textContent = '';
+    achv.appendChild(el('span', 'dim', '连续记录'));
+    achv.appendChild(el('span', null, (base.连续记录天数 || 0) + ' 天'));
+    achv.appendChild(el('span', 'dim', '今天记了'));
+    achv.appendChild(el('span', null, ((面板 && 面板.记录条数) || 0) + ' 条'));
+    mountIcons($('tab-today'));
+  }
+
+  // ---------- 体重（体重卡定义 v1.0 第 6 节 + 修订单 §3.8） ----------
+  var PIXEL = { k: '#a9cbe8', steel: '#2f6ba8', herb: '#3e9e78', slate: '#56697f', ink: '#1f2933' };
+  var SVG_NS = 'http:' + '//' + 'www.w3.org/2000/svg';
+  var wtRange = 30;
+  function fmt1(v) { return v === null || v === undefined ? '' : Number(v).toFixed(1); }
+
+  function renderWeightTab() {
+    var box = $('weight');
+    box.textContent = '';
+    var wt = (D.体重 || {}).派生 || null;
+    var daily = wt && wt.每日值 ? wt.每日值.filter(function (d) { return d.体重 !== null && d.体重 !== undefined; }) : [];
+    // 只有建档体重（还没用体重卡称过）时也说「还没有体重记录」：建档的数是档案里的，不是称出来的，
+    // 不把它当读数画大数字；等第一条体重记录进来，建档点照常作曲线的第一个点（定义第 4 节）。
+    // 判据用派生里的「记录天数」：它数的是真用体重卡记过的日子（不含建档点）
+    var sub2 = wt && wt.开始日期 ? fmtMD(wt.开始日期) + ' 开始记录' + (base.第N天 !== null && base.第N天 !== undefined ? ' · 第 ' + base.第N天 + ' 天' : '') : '';
+    $('wt-sub2').textContent = sub2;
+    if (!(wt && wt.记录天数 > 0)) {
+      box.appendChild(el('p', 'mute', '还没有体重记录。拍体重卡报个数，这里就有曲线了。'));
+      $('wt-goal').textContent = '';
+      $('wt-goal-sub').textContent = '';
+      var achvEmpty = $('wt-achv');
+      achvEmpty.textContent = '';
+      achvEmpty.appendChild(el('span', 'dim', '记过体重'));
+      achvEmpty.appendChild(el('span', null, (wt && wt.记录天数 ? wt.记录天数 : 0) + ' 天'));
+      mountIcons($('tab-weight'));
+      return;
+    }
+    var current = daily[daily.length - 1];
+    var big = el('div', 'big');
+    big.appendChild(el('span', 'px-t3', fmt1(current.体重)));
+    big.appendChild(el('span', 'dim', 'kg'));
+    box.appendChild(big);
+    var sub = fmtMD(current.日期);
+    if (wt.上次变化 && wt.上次变化.差 !== null && wt.上次变化.差 !== undefined) {
+      var diff = Number(wt.上次变化.差);
+      // 修订单 §3.8：减重方向、体重在降，差值才用 HERB 青绿；其余中性，不用红
+      var cls = wt.方向 === '减重' && diff < 0 ? 'hb' : 'dim';
+      var span = el('span', cls, ' ' + (diff >= 0 ? '+' : '−') + fmt1(Math.abs(diff)));
+      sub += ' · 比上次';
+    }
+    var subLine = el('div', 'mute', sub);
+    if (span) subLine.appendChild(span);
+    box.appendChild(subLine);
+
+    // 曲线：默认 30 天，可切 90 天；x 按日期比例，缺的日子不补点
+    var rangeBox = el('div', 'wt-range sec');
+    [30, 90].forEach(function (n) {
+      var b = el('button', 'px-btn px-t1', n + ' 天');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', wtRange === n ? 'true' : 'false');
+      b.addEventListener('click', function () { wtRange = n; renderWeightTab(); });
+      rangeBox.appendChild(b);
+    });
+    box.appendChild(rangeBox);
+    var shown = daily.filter(function (d) {
+      var t = new Date(d.日期 + 'T00:00:00').getTime();
+      var end = new Date(current.日期 + 'T00:00:00').getTime();
+      return end - t <= (wtRange - 1) * 24 * 3600 * 1000;
+    });
+    var target = wt.目标;
+    var ys = shown.map(function (d) { return Number(d.体重); });
+    if (target !== null && target !== undefined) ys.push(Number(target));
+    var yMin = Math.min.apply(null, ys);
+    var yMax = Math.max.apply(null, ys);
+    var pad = Math.max((yMax - yMin) * 0.1, 0.5);
+    yMin -= pad; yMax += pad;
+    var W = 640; var H = 180; var M = { l: 44, r: 12, t: 10, b: 22 };
+    var t0 = new Date(shown[0].日期 + 'T00:00:00').getTime();
+    var t1 = new Date(current.日期 + 'T00:00:00').getTime() || t0 + 1;
+    var xOf = function (d) { return M.l + (new Date(d.日期 + 'T00:00:00').getTime() - t0) / (t1 - t0 || 1) * (W - M.l - M.r); };
+    var yOf = function (v) { return M.t + (yMax - v) / (yMax - yMin || 1) * (H - M.t - M.b); };
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('class', 'wt-svg');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', '体重曲线，最近 ' + shown.length + ' 个记录日');
+    // 目标线：Steel 点线（修订单 §3.8：dasharray 2 2）
+    if (target !== null && target !== undefined) {
+      var yT = yOf(Number(target));
+      var dash = document.createElementNS(SVG_NS, 'line');
+      dash.setAttribute('x1', M.l); dash.setAttribute('x2', W - M.r);
+      dash.setAttribute('y1', yT); dash.setAttribute('y2', yT);
+      dash.setAttribute('stroke', PIXEL.steel);
+      dash.setAttribute('stroke-width', '1.5');
+      dash.setAttribute('stroke-dasharray', '2 2');
+      svg.appendChild(dash);
+      var tl = document.createElementNS(SVG_NS, 'text');
+      tl.setAttribute('x', M.l); tl.setAttribute('y', yT - 4);
+      tl.setAttribute('font-size', '11'); tl.setAttribute('fill', PIXEL.steel);
+      tl.textContent = '目标 ' + fmt1(target);
+      svg.appendChild(tl);
+    }
+    var pts = shown.map(function (d) { return xOf(d) + ',' + yOf(Number(d.体重)); }).join(' ');
+    var line = document.createElementNS(SVG_NS, 'polyline');
+    line.setAttribute('points', pts);
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', PIXEL.k);
+    line.setAttribute('stroke-width', '2');
+    svg.appendChild(line);
+    shown.forEach(function (d, i) {
+      var c = document.createElementNS(SVG_NS, 'circle');
+      var last = i === shown.length - 1;
+      c.setAttribute('cx', xOf(d)); c.setAttribute('cy', yOf(Number(d.体重)));
+      c.setAttribute('r', last ? 4 : 2.5);
+      c.setAttribute('fill', last ? PIXEL.steel : '#fff');
+      c.setAttribute('stroke', last ? PIXEL.steel : PIXEL.ink);
+      c.setAttribute('stroke-width', '1');
+      var title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = d.日期 + ' ' + fmt1(d.体重) + ' kg';
+      c.appendChild(title);
+      svg.appendChild(c);
+    });
+    var x0 = document.createElementNS(SVG_NS, 'text');
+    x0.setAttribute('x', M.l); x0.setAttribute('y', H - 6);
+    x0.setAttribute('font-size', '11'); x0.setAttribute('fill', '#7F93AB');
+    x0.textContent = shown[0].日期.slice(5);
+    svg.appendChild(x0);
+    var x1 = document.createElementNS(SVG_NS, 'text');
+    x1.setAttribute('x', W - M.r); x1.setAttribute('y', H - 6);
+    x1.setAttribute('text-anchor', 'end');
+    x1.setAttribute('font-size', '11'); x1.setAttribute('fill', '#7F93AB');
+    x1.textContent = current.日期.slice(5);
+    svg.appendChild(x1);
+    box.appendChild(svg);
+    var legend = el('div', 'chart-legend mute');
+    var sw1 = el('span');
+    sw1.appendChild(el('span', 'sw'));
+    sw1.lastChild.style.background = PIXEL.k;
+    sw1.appendChild(document.createTextNode('体重（称了才有点，缺的日子不补）'));
+    legend.appendChild(sw1);
+    if (target !== null && target !== undefined) {
+      var sw2 = el('span');
+      sw2.appendChild(el('span', 'sw'));
+      sw2.lastChild.style.background = 'repeating-linear-gradient(to right,' + PIXEL.steel + ' 0 2px,transparent 2px 4px)';
+      sw2.appendChild(document.createTextNode('目标体重 ' + fmt1(target) + ' kg'));
+      legend.appendChild(sw2);
+    }
+    box.appendChild(legend);
+
+    // 体脂率辅助曲线：Slate，2 个点以上才画；不配目标线、不配评价
+    var fatPts = (wt.每日值 || []).filter(function (d) { return d.体脂率 !== null && d.体脂率 !== undefined; });
+    if (fatPts.length >= 2) {
+      var fys = fatPts.map(function (d) { return Number(d.体脂率); });
+      var fMin = Math.min.apply(null, fys); var fMax = Math.max.apply(null, fys);
+      var fpad = Math.max((fMax - fMin) * 0.15, 0.3);
+      fMin -= fpad; fMax += fpad;
+      var fH = 64;
+      var fx0 = new Date(fatPts[0].日期 + 'T00:00:00').getTime();
+      var fx1 = new Date(fatPts[fatPts.length - 1].日期 + 'T00:00:00').getTime() || fx0 + 1;
+      var fsvg = document.createElementNS(SVG_NS, 'svg');
+      fsvg.setAttribute('viewBox', '0 0 ' + W + ' ' + fH);
+      fsvg.setAttribute('class', 'wt-svg');
+      fsvg.setAttribute('role', 'img');
+      fsvg.setAttribute('aria-label', '体脂率辅助曲线');
+      var fline = document.createElementNS(SVG_NS, 'polyline');
+      fline.setAttribute('points', fatPts.map(function (d) {
+        var x = M.l + (new Date(d.日期 + 'T00:00:00').getTime() - fx0) / (fx1 - fx0 || 1) * (W - M.l - M.r);
+        var y = 8 + (fMax - Number(d.体脂率)) / (fMax - fMin || 1) * (fH - 16);
+        return x + ',' + y;
+      }).join(' '));
+      fline.setAttribute('fill', 'none');
+      fline.setAttribute('stroke', PIXEL.slate);
+      fline.setAttribute('stroke-width', '1.5');
+      fsvg.appendChild(fline);
+      box.appendChild(el('p', 'mute sec', '体脂率（辅助，2 个点以上才画）'));
+      box.appendChild(fsvg);
+    }
+
+    // 距离目标体重：起点 / 现在 / 目标 一组数（起点 = 当前目标第一次生效那天，脚本算好）；维持目标不画进度条
+    var goalBox = $('wt-goal');
+    goalBox.textContent = '';
+    $('wt-goal-sub').textContent = wt.开始日期 ? '从 ' + fmtMD(wt.开始日期) + ' 起' : '';
+    var kv = el('div', 'kv');
+    kv.appendChild(el('span', 'dim', '起点'));
+    kv.appendChild(el('span', null, wt.起点 ? fmt1(wt.起点.体重) + ' kg · ' + fmtMD(wt.起点.日期) : '—'));
+    kv.appendChild(el('span', 'dim', '现在'));
+    kv.appendChild(el('span', null, fmt1(current.体重) + ' kg'));
+    kv.appendChild(el('span', 'dim', '目标'));
+    kv.appendChild(el('span', null, wt.方向 === '维持' ? '维持现在' : (target !== null && target !== undefined ? fmt1(target) + ' kg' : '—')));
+    goalBox.appendChild(kv);
+    if (wt.方向 !== '维持' && wt.距目标 !== null && wt.距目标 !== undefined) {
+      goalBox.appendChild(el('p', 'dim sec', '还差约 ' + fmt1(wt.距目标) + ' kg'));
+      if (wt.进度 !== null && wt.进度 !== undefined) {
+        var track = el('div', 'wt-bar' + (wt.方向 === '减重' && wt.进度 > 0 ? ' herbfill' : ''));
+        var fill = document.createElement('i');
+        fill.style.width = Math.min(wt.进度, 100) + '%';
+        track.appendChild(fill);
+        goalBox.appendChild(track);
+      }
+    }
+
+    // 称重记录成就（脚本算好：记录天数、连续周数）
+    var achv = $('wt-achv');
+    achv.textContent = '';
+    achv.appendChild(el('span', 'dim', '记过体重'));
+    achv.appendChild(el('span', null, (wt.记录天数 || 0) + ' 天'));
+    achv.appendChild(el('span', 'dim', '连续有记录'));
+    achv.appendChild(el('span', null, (wt.连续记录周数 || 0) + ' 周'));
+    mountIcons($('tab-weight'));
+  }
+
+  // ---------- 近 7 天（开关打开才显示这一页；格子类由脚本的状态映射来，页面不自己判断） ----------
+  function renderWeekTab() {
+    var wk = D.近7天 || { 各日: [], 周小结: {} };
+    var rows = wk.各日 || [];
+    $('week-range').textContent = rows.length ? rows[0].日期.slice(5).replace('-', '.') + ' – ' + rows[rows.length - 1].日期.slice(5).replace('-', '.') : '';
+    var table = $('week');
+    table.textContent = '';
+    if (!rows.length) { table.appendChild(el('p', 'mute', '还没有数据')); return; }
+    var head = el('tr');
+    head.appendChild(el('th', 'rh', ''));
+    rows.forEach(function (d) {
+      var th = el('th', d.是今天 ? 'today-col' : null, d.日期.slice(5).replace('-', '.'));
+      th.appendChild(el('br'));
+      th.appendChild(document.createTextNode(d.是今天 ? '今天' : weekdayOf(d.日期)));
+      if (d.确认 === false && !d.是今天) { th.appendChild(el('br')); th.appendChild(el('span', 'mute', '未确认')); }
+      head.appendChild(th);
+    });
+    table.appendChild(head);
+    function cellCls(kind, v, d) {
+      if (d.是今天) return 'c-tbd';
+      if (d.确认 === false) return 'c-unconf';
+      if (v === null || v === undefined) return 'c-tbd';
+      if (kind === 'e') return 'c-e-' + v;
+      if (v === 'met') return 'c-' + kind + '-met';
+      if (v === 'floor') return 'c-' + kind + '-floor';
+      return 'c-no';
+    }
+    function statusRow(name, key, kind) {
+      var tr = el('tr');
+      tr.appendChild(el('th', 'rh', name));
+      rows.forEach(function (d) {
+        var td = el('td');
+        td.appendChild(el('span', 'cell ' + cellCls(kind, d[key], d)));
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    }
+    function countRow(name, key) {
+      var tr = el('tr');
+      tr.appendChild(el('th', 'rh', name));
+      rows.forEach(function (d) {
+        tr.appendChild(el('td', null, d[key] ? String(d[key]) : '·'));
+      });
+      table.appendChild(tr);
+    }
+    statusRow('能量', '能量', 'e');
+    statusRow('蛋白', '蛋白', 'p');
+    statusRow('膳食纤维', '纤维', 'f');
+    countRow('深蓝', '深蓝');
+    countRow('浅蓝', '浅蓝');
+    var div = el('tr');
+    var divTd = el('th', 'rh', '吃得多样吗');
+    divTd.setAttribute('colspan', String(rows.length + 1));
+    divTd.style.paddingTop = 'calc(var(--px) * 4)';
+    div.appendChild(divTd);
+    table.appendChild(div);
+    countRow('绿叶蔬菜', '绿叶格');
+    countRow('水果', '水果格');
+    countRow('豆制品', '豆制品格');
+
+    // 这一周：小结的数全由脚本算好，这里只排版
+    var s = wk.周小结 || {};
+    var sum = $('week-sum');
+    sum.textContent = '';
+    function kvPair(k, v) { sum.appendChild(el('span', 'dim', k)); sum.appendChild(el('span', null, v)); }
+    kvPair('完整天数', (s.完整天数 || 0) + ' 天');
+    var e = s.能量 || {};
+    var eText = '在范围内 ' + (e.在范围内 || 0) + ' 天 · 还没吃够 ' + (e.还没吃够 || 0) + ' 天 · 吃多了 ' + (e.吃多了 || 0) + ' 天';
+    if (e.到目标) eText += ' · 到目标 ' + e.到目标 + ' 天';
+    kvPair('能量', eText);
+    kvPair('蛋白', '过底线 ' + ((s.蛋白 || {}).过底线 || 0) + ' 天 · 到目标 ' + ((s.蛋白 || {}).到目标 || 0) + ' 天');
+    kvPair('膳食纤维', '过底线 ' + ((s.纤维 || {}).过底线 || 0) + ' 天 · 到目标 ' + ((s.纤维 || {}).到目标 || 0) + ' 天');
+    var lv = s.绿叶 || {};
+    kvPair('绿叶蔬菜', '吃到的有 ' + (lv.天数 || 0) + ' 天，一共 ' + (lv.格数 || 0) + ' 格 · 合格 ' + (lv.合格天数 || 0) + ' 天 · 推荐 ' + (lv.推荐天数 || 0) + ' 天');
+    var fr = s.水果 || {};
+    kvPair('水果', '吃到的有 ' + (fr.天数 || 0) + ' 天，一共 ' + (fr.格数 || 0) + ' 格 · 合格 ' + (fr.合格天数 || 0) + ' 天 · 优秀 ' + (fr.优秀天数 || 0) + ' 天');
+    kvPair('水果够了', (s.水果够了 || 0) + ' 天（3 格及以上）');
+    var bn = s.豆制品 || {};
+    kvPair('豆制品', '吃到的有 ' + (bn.天数 || 0) + ' 天，一共 ' + (bn.格数 || 0) + ' 格 · 合格 ' + (bn.合格天数 || 0) + ' 天 · 优秀 ' + (bn.优秀天数 || 0) + ' 天');
+    kvPair('打卡', '深蓝 ' + ((s.打卡 || {}).深蓝 || 0) + ' 份 · 浅蓝 ' + ((s.打卡 || {}).浅蓝 || 0) + ' 份');
+  }
+
+  // ---------- 记录（按日期看明细；数字照列 —— 核对表 Q2：明细页给数，面板不给数） ----------
   var dates = D.日期列表 || [];
   var current = null;
-
   function renderNav(keyword) {
     var box = $('days');
     box.textContent = '';
     var shown = 0;
     dates.slice().reverse().forEach(function (date) {
-      var text = JSON.stringify([(D.账本 || {})[date] || {}, (D.建议 || {})[date] || [], (D.已更正 || {})[date] || [], (D.已撤销 || {})[date] || []]);
+      var text = JSON.stringify([(D.账本 || {})[date] || {}, (D.建议 || {})[date] || [], (D.已更正 || {})[date] || [], (D.已撤销 || {})[date] || [], (D.饮食建议 || {})[date] || []]);
       if (keyword && text.indexOf(keyword) < 0) return;
       shown += 1;
       var b = el('button', null, date);
@@ -171,7 +1255,6 @@
     meals.forEach(function (m) {
       var tr = el('tr');
       tr.appendChild(el('td', null, clock(m.发生时间)));
-      // 餐次：记成「加餐」的显示上午加餐 / 下午加餐（脚本按发生时间的钟点算好，存在「餐次说法」里；没有就显示原餐次）
       var mealName = m.餐次说法 || m.餐次;
       tr.appendChild(el('td', null, mealName));
       var food = el('td');
@@ -204,8 +1287,6 @@
     return row;
   }
 
-  // 「今天的三条」：数和上面的当日账本是同一组（含已拍卡的产品）。
-  // 目标还定不下来时不列内部参数名，只说一句（负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条）。
   function renderBars(ledger) {
     var slot = ledger.能量槽 || {};
     var box = el('div');
@@ -232,164 +1313,6 @@
     return box;
   }
 
-  // ---------- 体重模块（体重卡定义 v1.0 第 6 节） ----------
-  // 大数字不带「约」（体重是用户报的数）；差值和「还差约」带「约」/一位小数。缺的日子不补点、不插值。
-  // 目标线 Steel 虚线；进度条中性色，减重且在前进时填 HERB；反向不画填充、不用红。体脂率 2 个点以上才画（Slate）。
-  var PIXEL = { k: '#a9cbe8', steel: '#2f6ba8', herb: '#3e9e78', slate: '#56697f', ink: '#1f2933' };
-  // SVG 的命名空间。拆开写是给离线检查让路：页面上不许出现外链写法（测试盯着），这不是外链
-  var SVG_NS = 'http:' + '//' + 'www.w3.org/2000/svg';
-  var wtRange = 30;
-  function fmt1(v) { return v === null || v === undefined ? '' : Number(v).toFixed(1); }
-
-  function renderWeight() {
-    var box = $('weight');
-    box.textContent = '';
-    var wt = (D.体重 || {}).派生 || null;
-    var daily = wt && wt.每日值 ? wt.每日值.filter(function (d) { return d.体重 !== null && d.体重 !== undefined; }) : [];
-    if (!daily.length) {
-      box.appendChild(el('p', 'muted', '还没有体重记录。拍体重卡报个数，这里就有曲线了。'));
-      return;
-    }
-    var current = daily[daily.length - 1];
-    // 大数字：当前体重（当天最早一条），下面一行日期和比上次的差
-    var big = el('div', 'wt-big', fmt1(current.体重));
-    big.appendChild(el('small', null, 'kg'));
-    box.appendChild(big);
-    var sub = current.日期.replace(/^-/, '').slice(5).replace('-', ' 月 ') + ' 日';
-    if (wt.上次变化 && wt.上次变化.差 !== null && wt.上次变化.差 !== undefined) {
-      var diff = Number(wt.上次变化.差);
-      sub += ' · 比上次 ' + (diff >= 0 ? '+' : '−') + fmt1(Math.abs(diff));
-    }
-    box.appendChild(el('div', 'wt-sub', sub));
-
-    // 曲线：默认 30 天，可切 90 天；x 按日期比例，缺的日子不补点
-    var rangeBox = el('div', 'wt-range');
-    [30, 90].forEach(function (n) {
-      var b = el('button', null, n + ' 天');
-      b.type = 'button';
-      b.setAttribute('aria-pressed', wtRange === n ? 'true' : 'false');
-      b.addEventListener('click', function () { wtRange = n; renderWeight(); });
-      rangeBox.appendChild(b);
-    });
-    box.appendChild(rangeBox);
-    var shown = daily.filter(function (d) {
-      var t = new Date(d.日期 + 'T00:00:00').getTime();
-      var end = new Date(current.日期 + 'T00:00:00').getTime();
-      return end - t <= (wtRange - 1) * 24 * 3600 * 1000;
-    });
-    var target = wt.目标;
-    var ys = shown.map(function (d) { return Number(d.体重); });
-    if (target !== null && target !== undefined) ys.push(Number(target));
-    var yMin = Math.min.apply(null, ys);
-    var yMax = Math.max.apply(null, ys);
-    var pad = Math.max((yMax - yMin) * 0.1, 0.5);
-    yMin -= pad; yMax += pad;
-    var W = 640; var H = 180; var M = { l: 44, r: 12, t: 10, b: 22 };
-    var t0 = new Date(shown[0].日期 + 'T00:00:00').getTime();
-    var t1 = new Date(current.日期 + 'T00:00:00').getTime() || t0 + 1;
-    var xOf = function (d) { return M.l + (new Date(d.日期 + 'T00:00:00').getTime() - t0) / (t1 - t0 || 1) * (W - M.l - M.r); };
-    var yOf = function (v) { return M.t + (yMax - v) / (yMax - yMin || 1) * (H - M.t - M.b); };
-    var svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    svg.setAttribute('class', 'wt-svg');
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', '体重曲线，最近 ' + shown.length + ' 个记录日');
-    // 目标线：Steel 虚线（像素虚线，隔段画）
-    if (target !== null && target !== undefined) {
-      var yT = yOf(Number(target));
-      var dash = document.createElementNS(SVG_NS, 'line');
-      dash.setAttribute('x1', M.l); dash.setAttribute('x2', W - M.r);
-      dash.setAttribute('y1', yT); dash.setAttribute('y2', yT);
-      dash.setAttribute('stroke', PIXEL.steel);
-      dash.setAttribute('stroke-width', '1.5');
-      dash.setAttribute('stroke-dasharray', '6 4');
-      svg.appendChild(dash);
-      var tl = document.createElementNS(SVG_NS, 'text');
-      tl.setAttribute('x', M.l); tl.setAttribute('y', yT - 4);
-      tl.setAttribute('font-size', '11'); tl.setAttribute('fill', PIXEL.steel);
-      tl.textContent = '目标 ' + fmt1(target);
-      svg.appendChild(tl);
-    }
-    // 折线：K 色；数据点白点描边，最新点高亮
-    var pts = shown.map(function (d) { return xOf(d) + ',' + yOf(Number(d.体重)); }).join(' ');
-    var line = document.createElementNS(SVG_NS, 'polyline');
-    line.setAttribute('points', pts);
-    line.setAttribute('fill', 'none');
-    line.setAttribute('stroke', PIXEL.k);
-    line.setAttribute('stroke-width', '2');
-    svg.appendChild(line);
-    shown.forEach(function (d, i) {
-      var c = document.createElementNS(SVG_NS, 'circle');
-      var last = i === shown.length - 1;
-      c.setAttribute('cx', xOf(d)); c.setAttribute('cy', yOf(Number(d.体重)));
-      c.setAttribute('r', last ? 4 : 2.5);
-      c.setAttribute('fill', last ? PIXEL.steel : '#fff');
-      c.setAttribute('stroke', last ? PIXEL.steel : PIXEL.ink);
-      c.setAttribute('stroke-width', '1');
-      var title = document.createElementNS(SVG_NS, 'title');
-      title.textContent = d.日期 + ' ' + fmt1(d.体重) + ' kg';
-      c.appendChild(title);
-      svg.appendChild(c);
-    });
-    // 两头的日期刻度
-    var x0 = document.createElementNS(SVG_NS, 'text');
-    x0.setAttribute('x', M.l); x0.setAttribute('y', H - 6);
-    x0.setAttribute('font-size', '11'); x0.setAttribute('fill', '#5b6773');
-    x0.textContent = shown[0].日期.slice(5);
-    svg.appendChild(x0);
-    var x1 = document.createElementNS(SVG_NS, 'text');
-    x1.setAttribute('x', W - M.r); x1.setAttribute('y', H - 6);
-    x1.setAttribute('text-anchor', 'end');
-    x1.setAttribute('font-size', '11'); x1.setAttribute('fill', '#5b6773');
-    x1.textContent = current.日期.slice(5);
-    svg.appendChild(x1);
-    box.appendChild(svg);
-
-    // 「距离目标体重」进度条：维持目标不画；减重且在前进时填 HERB，其余中性；反向填充为 0、不用红
-    if (wt.方向 !== '维持' && wt.距目标 !== null && wt.距目标 !== undefined) {
-      var p = el('p', null, '距离目标体重还差约 ' + fmt1(wt.距目标) + ' kg' + (wt.进度 !== null && wt.进度 !== undefined ? '，从起点算已走了 ' + wt.进度 + '%' : ''));
-      box.appendChild(p);
-      if (wt.进度 !== null && wt.进度 !== undefined) {
-        var track = el('div', 'bar wt-bar' + (wt.方向 === '减重' && wt.进度 > 0 ? ' herbfill' : ''));
-        var fill = document.createElement('i');
-        fill.style.width = Math.min(wt.进度, 100) + '%';
-        track.appendChild(fill);
-        box.appendChild(track);
-      }
-    }
-
-    // 体脂率辅助曲线：Slate，2 个点以上才画；不配目标线、不配评价
-    var fatPts = (wt.每日值 || []).filter(function (d) { return d.体脂率 !== null && d.体脂率 !== undefined; });
-    if (fatPts.length >= 2) {
-      var fys = fatPts.map(function (d) { return Number(d.体脂率); });
-      var fMin = Math.min.apply(null, fys); var fMax = Math.max.apply(null, fys);
-      var fpad = Math.max((fMax - fMin) * 0.15, 0.3);
-      fMin -= fpad; fMax += fpad;
-      var fH = 64;
-      var fx0 = new Date(fatPts[0].日期 + 'T00:00:00').getTime();
-      var fx1 = new Date(fatPts[fatPts.length - 1].日期 + 'T00:00:00').getTime() || fx0 + 1;
-      var fsvg = document.createElementNS(SVG_NS, 'svg');
-      fsvg.setAttribute('viewBox', '0 0 ' + W + ' ' + fH);
-      fsvg.setAttribute('class', 'wt-svg');
-      fsvg.setAttribute('role', 'img');
-      fsvg.setAttribute('aria-label', '体脂率辅助曲线');
-      var fline = document.createElementNS(SVG_NS, 'polyline');
-      fline.setAttribute('points', fatPts.map(function (d) {
-        var x = M.l + (new Date(d.日期 + 'T00:00:00').getTime() - fx0) / (fx1 - fx0 || 1) * (W - M.l - M.r);
-        var y = 8 + (fMax - Number(d.体脂率)) / (fMax - fMin || 1) * (fH - 16);
-        return x + ',' + y;
-      }).join(' '));
-      fline.setAttribute('fill', 'none');
-      fline.setAttribute('stroke', PIXEL.slate);
-      fline.setAttribute('stroke-width', '1.5');
-      fsvg.appendChild(fline);
-      var fcap = el('p', 'wt-sub', '体脂率（辅助，2 个点以上才画）');
-      box.appendChild(fcap);
-      box.appendChild(fsvg);
-    }
-    box.appendChild(el('p', 'note', '单日体重会有起伏，看几周的趋势更有意义。本内容为健康科普，不构成诊疗建议。'));
-  }
-
   function renderDay(date) {
     current = date;
     renderNav($('search').value.trim());
@@ -403,7 +1326,6 @@
     box.appendChild(el('h3', null, '各餐（估算）'));
     if (meals.length) box.appendChild(tableWrap(mealTable(meals))); else box.appendChild(el('p', 'empty', '这一天没有饮食记录'));
 
-    // 当天的体重记录（腰围只在这里显示，面板曲线不画它）
     var weights = ((D.体重 || {}).记录 || {})[date] || [];
     box.appendChild(el('h3', null, '体重'));
     if (weights.length) {
@@ -427,7 +1349,6 @@
       box.appendChild(tableWrap(wtTable));
     } else box.appendChild(el('p', 'empty', '这一天没有称重记录'));
 
-    // 当日账本和「今天的三条」用同一组数：都含已拍卡的产品，都带「约」（负责人 2026-12-06《第 6 步收尾修复指令》修第 4 条）。
     var served = ((ledger.产品 || {}).已服用) || {};
     var withProducts = (Number(served.深蓝) || 0) + (Number(served.浅蓝) || 0) > 0;
     var total = ((ledger.含产品摄入 || {}).全天) || {};
@@ -442,9 +1363,7 @@
     });
     box.appendChild(tableWrap(sum));
     box.appendChild(renderBars(ledger));
-    // 内部标记（完整确认、产品已建议 / 计划的份数、还没定的参数名）不显示：对用户没有意义（同上指令修第 4 条）。
 
-    // 产品打卡：每一份算在哪一餐（和回复里说的是同一个），落在加餐时段的写明只计入全天。带照片的也显示出来
     var servings = (D.产品服用 || {})[date] || [];
     box.appendChild(el('h3', null, '产品打卡'));
     if (servings.length) {
@@ -463,7 +1382,6 @@
       box.appendChild(tableWrap(st));
     } else box.appendChild(el('p', 'empty', '这一天没有产品打卡'));
 
-    // 建议表不列状态（已建议 / 计划 / 被替代这些是内部说法）；已经不起作用的建议（取消、被新的建议取代）在行里用一句话说明
     var suggestions = (D.建议 || {})[date] || [];
     box.appendChild(el('h3', null, '建议'));
     if (suggestions.length) {
@@ -482,6 +1400,17 @@
       });
       box.appendChild(tableWrap(sg));
     } else box.appendChild(el('p', 'empty', '这一天没有建议'));
+
+    // 「接下来怎么吃」的落盘记录（批次 09）：行是脚本算好的逐字话，照抄
+    var diet = (D.饮食建议 || {})[date] || null;
+    if (diet) {
+      box.appendChild(el('h3', null, '接下来怎么吃（当时记下的）'));
+      var dr = el('div', 'reply');
+      dr.appendChild(el('p', 'muted', clock(diet.建议时间) + (diet.今天还剩 && diet.今天还剩.length ? ' · 当时的时段之后还剩：' + diet.今天还剩.join('、') : '')));
+      if (diet.行 && diet.行.length) diet.行.forEach(function (line) { dr.appendChild(el('p', null, line)); });
+      else dr.appendChild(el('p', 'muted', '（这一条没有要建议的行）'));
+      box.appendChild(dr);
+    }
 
     var corrected = (D.已更正 || {})[date] || [];
     var undone = (D.已撤销 || {})[date] || [];
@@ -509,14 +1438,31 @@
     }
   }
 
+  // ---------- 标签页 ----------
+  function showTab(tab) {
+    document.querySelectorAll('[data-tab]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'); });
+    document.querySelectorAll('.screen').forEach(function (s) { s.hidden = s.id !== 'tab-' + tab; });
+  }
+  document.querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { showTab(b.dataset.tab); }); });
+
+  // 启动：先按 PIXEL-SPEC §11 的检查单过一遍精灵图（有问题 console.warn，不影响记录），
+  // 再画图标、把四页一次画好（数据都在本地，「记录」页先画着、藏在后面），最后挂上标签页切换。
+  // 近 7 天开关没开就把这一页的按钮藏起来（数据总是算好的，开关只管显不显示）。
+  spriteValidate();
+  $('tab-week-btn').hidden = !base.近7天启用;
+  mountIcons(document);
+  renderToday();
+  renderWeightTab();
+  renderWeekTab();
   $('search').addEventListener('input', function () { renderNav($('search').value.trim()); });
-  var profile = D.档案 || null;
-  $('meta').textContent = (profile && profile.昵称 ? profile.昵称 + ' · ' : '') + (dates.length ? '共 ' + dates.length + ' 天有记录' : '还没有记录') + (D.计算基准时间 ? ' · 数据截止 ' + stamp(D.计算基准时间) : '') + ' · 本页离线可用，数据只存在这台电脑上';
   /*BWH_WEEK_CALL_START*/
   renderWeeks();
   /*BWH_WEEK_CALL_END*/
-  renderWeight();
   renderDay(dates.length ? dates[dates.length - 1] : null);
+  var startTab = ((window.location && window.location.hash) || '').slice(1);
+  showTab(['today', 'weight', 'week', 'records'].indexOf(startTab) >= 0 && (startTab !== 'week' || base.近7天启用) ? startTab : 'today');
+  var t;
+  window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(function () { renderToday(); renderWeightTab(); renderWeekTab(); }, 150); });
 })();
 </script>
 </body>

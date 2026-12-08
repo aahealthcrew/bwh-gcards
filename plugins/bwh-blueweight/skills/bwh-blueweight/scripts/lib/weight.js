@@ -231,6 +231,9 @@ function buildDerived(all) {
   return {
     每日值: daily.map((d) => ({ 日期: d.日期, 体重: d.体重, 体脂率: d.体脂率, 时间来源: d.时间来源 })),
     起点: start ? { 体重: start.体重, 日期: start.日期 } : null,
+    // 开始日期（批次 09，修订单 §3.6）：当前目标第一次生效的日期 = 起点（最后一次目标变化）的归属日期。
+    // 基准体重自动更新不换目标、不改目标字段，所以不重置它；面板「第 N 天」用它算（lib/panel.js 的 dayNumber）
+    开始日期: start ? start.日期 : null,
     参考体重: link.参考体重,
     基准体重: base ? { 体重: base.体重, 来源: base.来源, 生效日期: base.生效日期 } : null,
     待更新: { 满足: Boolean(link.满足 && !link.被撤回压住), 条件满足: Boolean(link.满足), 触发: link.满足 ? link.触发 : null, 被撤回压住: Boolean(link.被撤回压住), 可判: link.可判, 原因: link.原因 },
