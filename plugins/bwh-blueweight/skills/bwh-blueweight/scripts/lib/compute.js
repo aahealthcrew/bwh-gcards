@@ -1,5 +1,5 @@
 'use strict';
-// 只读、计算、派生和校验命令：where / rules add / init / photo time / meal precheck / profile get / list / get / ledger / check-ul / week / month / view / validate。
+// 只读、计算、派生和校验命令：where / rules add / init / photo time / meal precheck / profile get / list / get / ledger / check-ul / plan / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
 // rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
 // view 重建派生文件和查看页（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
@@ -19,6 +19,7 @@ const ledger = require('./ledger');
 const ulLib = require('./ul');
 const rebuild = require('./rebuild');
 const write = require('./write');
+const analysis = require('./analysis');
 const { today, weekRange, monthRange } = require('./time');
 const a = require('./args');
 
@@ -580,6 +581,21 @@ function checkUlCmd(ctx, opts) {
   return res;
 }
 
+// bw plan（批次 09d）：前 6 天（不含今天）的逐日材料，给助手按固定框架（references/近7天分析框架.md）写
+// 「明天怎么调整」用。只给材料，不下结论（09d 指令 §3.3）；只算不写。指令 §3.3 的示例名是 bw week，
+// 但 week 已经是第二期周报的命令（bw.js：子命令一经发布不再改名），所以这组命令叫 plan / plan add。
+// 「今天」按数据截止时间的归属日期算，同一个数据目录每次得到的材料完全一样。
+function planCmd(ctx, opts) {
+  a.checkAllowed(opts, []);
+  const state = readAll(ctx.dataDir);
+  const params = loadParams(ctx.skillDir);
+  const timeline = q.profileTimeline(state.all);
+  const res = analysis.materialFor(state.all, params, q.asOf(state.all), timeline);
+  if (state.problems.length) res.数据问题 = state.problems;
+  if (state.提示) res.提示 = state.提示;
+  return res;
+}
+
 function weekCmd(ctx, opts) {
   a.checkAllowed(opts, ['日期', '起', '止']);
   let start;
@@ -704,6 +720,30 @@ function validateCmd(ctx, opts) {
     });
   }
 
+  // data/分析.jsonl（批次 09d）：不在 DATA_FILES 里（老数据目录没有它不算问题），文件在就照 schema 校验一遍。
+  // 编号查重共用上面的 byId；分析不能被更正、不能被撤销，更正自 / 撤销记录指向它会在上面的跨记录检查里报
+  const analyses = analysis.loadAnalyses(ctx.dataDir);
+  for (const p of analyses.problems) problems.push(p);
+  counts[analysis.ANALYSIS_FILE] = analyses.records.length;
+  total += analyses.records.length;
+  analyses.records.forEach((rec, idx) => {
+    const loc = { 文件: analysis.ANALYSIS_FILE, 序号: idx + 1, id: rec.id === undefined ? null : rec.id };
+    if (rec.类型 !== '分析') {
+      problems.push(Object.assign({}, loc, { 问题: '类型不是「分析」' }));
+    } else {
+      for (const e of validateRecord(ctx.schema, '分析', rec)) {
+        problems.push(Object.assign({}, loc, { 字段: e.字段, 问题: e.问题 }));
+      }
+    }
+    if (typeof rec.id === 'string') {
+      if (byId.has(rec.id)) {
+        problems.push(Object.assign({}, loc, { 问题: 'id 重复：' + rec.id }));
+      } else {
+        byId.set(rec.id, { file: analysis.ANALYSIS_FILE, rec });
+      }
+    }
+  });
+
   // 跨记录引用检查
   for (const { file, rec } of byId.values()) {
     const loc = { 文件: file, id: rec.id };
@@ -810,4 +850,4 @@ function validateCmd(ctx, opts) {
   return summary;
 }
 
-module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, weekCmd, monthCmd, viewCmd, validateCmd };
+module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, planCmd, weekCmd, monthCmd, viewCmd, validateCmd };

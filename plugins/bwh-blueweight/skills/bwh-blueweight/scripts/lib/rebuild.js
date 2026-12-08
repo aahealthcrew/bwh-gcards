@@ -13,6 +13,7 @@ const { loadParams } = require('./params');
 const ledger = require('./ledger');
 const weight = require('./weight');
 const view = require('./view');
+const analysis = require('./analysis');
 const { DataError, DATA_FILES } = require('./datadir');
 
 // 查看页外壳的名字；数据文件的位置在 view.DATA_FILE_REL（派生/查看页数据.js）。都是数据目录下的相对路径。
@@ -118,10 +119,11 @@ function dataFilePath(dir) {
   return path.join(dir, ...view.DATA_FILE_REL.split('/'));
 }
 
-// data/ 五个文件的大小和修改时间。重建期间它变了，说明别的进程刚写了一条记录，这一轮算的是旧数据。
+// data/ 五个固定文件加上 分析.jsonl（09d，不在 DATA_FILES 里）的大小和修改时间。重建期间它变了，
+// 说明别的进程刚写了一条记录，这一轮算的是旧数据。分析.jsonl 不在就记 '-'。
 function dataStamp(dir) {
   const parts = [];
-  for (const f of DATA_FILES) {
+  for (const f of [...DATA_FILES, analysis.ANALYSIS_FILE]) {
     try {
       const st = fs.statSync(path.join(dir, 'data', f));
       parts.push(f + ':' + st.size + ':' + st.mtimeMs);
@@ -145,27 +147,32 @@ function rebuild(skillDir, dir) {
   cleanTempFiles(派生, null);
   for (const d of Object.values(dirs)) cleanTempFiles(d, null);
   const template = fs.readFileSync(path.join(skillDir, TEMPLATE), 'utf8');
-  const showWeek = view.showWeekCompare();
   let res = null;
   for (let round = 1; ; round++) {
     const stamp = dataStamp(dir);
-    res = rebuildOnce(skillDir, dir, 派生, dirs, template, showWeek);
+    res = rebuildOnce(skillDir, dir, 派生, dirs, template);
     if (dataStamp(dir) === stamp || round >= MAX_ROUNDS) break;
   }
   return res;
 }
 
-// 一轮：读 data/，在内存里算好全部内容，再落盘
-function rebuildOnce(skillDir, dir, 派生, dirs, template, showWeek) {
+// 一轮：读 data/（和 data/分析.jsonl），在内存里算好全部内容，再落盘
+function rebuildOnce(skillDir, dir, 派生, dirs, template) {
   const loaded = q.loadData(dir);
   const all = q.withStatus(loaded.records);
   const params = loadParams(skillDir);
   const asOf = q.asOf(all);
+  // 分析记录（09d「明天怎么调整」）不在 DATA_FILES 里，单独读；坏行的问题和 data/ 的问题一起给页面
+  const analyses = analysis.loadAnalyses(dir);
+  const problems = loaded.problems.concat(analyses.problems);
 
   // 先在内存里算好全部内容，再落盘
-  const page = view.pageData(all, params, asOf, loaded.problems);
+  const page = view.pageData(all, params, asOf, problems, analyses.records);
   const embedded = Object.assign({}, page);
-  if (!showWeek) delete embedded.周对比;
+  // 不嵌进查看页数据的两块（09d 记录页改版）：「周对比」（记录页删了页首周对比；派生/周报照旧生成）和
+  // 「建议」（记录页删了「建议」区块；派生/摘要还在用，page.建议 保留）。周对比的旧开关 BWH_SHOW_WEEK 一并取消。
+  delete embedded.周对比;
+  delete embedded.建议;
   const plan = [{ file: path.join(派生, '目标.json'), text: jsonText(ledger.buildGoal(all, params)), label: '派生/目标.json' }];
   // 派生/体重.json（体重卡定义 v1.0 第 4 节，第 8 步并进 07a 的写入后自动重建；可删可重建）
   plan.push({ file: path.join(派生, '体重.json'), text: jsonText(weight.buildDerived(all)), label: '派生/体重.json' });
@@ -191,7 +198,7 @@ function rebuildOnce(skillDir, dir, 派生, dirs, template, showWeek) {
   // 外壳放在最后一个写：前面的文件没写成都不算「查看页更新了」。旧的查看页（包括数据嵌在页面里的老写法）留到这时才换，
   // 重建失败时用户打开的还是上一次的完整页面，不会读到写了一半的文件。
   // 外壳基本不变：内容一样就不重写
-  const shellText = view.renderShell(template, showWeek);
+  const shellText = view.renderShell(template);
 
   const written = [];
   for (const item of plan) {

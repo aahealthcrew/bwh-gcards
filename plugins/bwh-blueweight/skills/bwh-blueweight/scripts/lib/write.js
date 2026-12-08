@@ -17,6 +17,7 @@ const targets = require('./targets');
 const ledger = require('./ledger');
 const weightLib = require('./weight');
 const panel = require('./panel');
+const analysis = require('./analysis');
 const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
@@ -997,6 +998,64 @@ function dayComplete(ctx, opts) {
   assertValid(ctx.schema, '日确认', rec);
   store.append(fileOf(info.dir, ctx.schema, '日确认'), [rec]);
   return { 记录: rec, 日期: date, 文件: 'data/' + ctx.schema.记录.日确认.文件 };
+}
+
+// ---------- 3b. plan add：「明天怎么调整」的分析落盘（批次 09d） ----------
+// 助手先跑 bw plan（只读）拿前 6 天的材料，按 references/近7天分析框架.md 写好六块，再用本命令落盘：
+// 一行一个 --参数（--能量 --蛋白 --膳食纤维 --明天的深蓝浅蓝 --吃得多样吗 --打卡），可重复传，先写的在上。
+// 依据日期由脚本算（前 6 天，不含今天，和 bw plan 同一份材料、同一个「今天」口径），不接受手工传。
+// 「写于」和发生时间、记录时间取同一个当前时刻。写入前两道检查，都不过就不写：
+//   ① 单位词（analysis.unitWordHits）：六块逐行查「克 / 千卡 / kcal / 大卡 / 卡路里」——框架要求不写克数、千卡，
+//     天数、日期、份数可以写；
+//   ② 完整日口径（analysis.materialFor 的「够两餐」）：前 6 天一个完整日都没有时只收「打卡」一块（其余五块
+//     传了就拒）；有完整日时六块每块都要至少一行。
+// 时间来源为空的一类（schema「时间来源为空的类型」），状态固定「有效」；不能更正、不能撤销。
+const PLAN_BLOCKS = ['能量', '蛋白', '膳食纤维', '明天的深蓝浅蓝', '吃得多样吗', '打卡'];
+
+function planAdd(ctx, opts) {
+  a.checkAllowed(opts, PLAN_BLOCKS);
+  const info = ensureDataDir(ctx.dataDir);
+  const blocks = {};
+  PLAN_BLOCKS.forEach((k) => { blocks[k] = a.has(opts, k) ? a.many(opts, k) : []; });
+  if (!blocks['打卡'].length) {
+    throw new DataError('missing_arg', '「打卡」一块不能少：传 --打卡 一行一句（可以重复传几行）', { 参数: '打卡' });
+  }
+  const hits = analysis.unitWordHits(blocks);
+  if (hits.length) {
+    throw new DataError('unit_word_found', '分析文字里出现了数值单位词（克 / 千卡 / kcal / 大卡 / 卡路里）。按框架只写天数、日期、份数，不写克数和千卡', { 命中的行: hits });
+  }
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+  const params = loadParams(ctx.skillDir);
+  const asOf = q.asOf(all);
+  const timeline = q.profileTimeline(all);
+  const material = analysis.materialFor(all, params, asOf, timeline);
+  const 正文五块 = PLAN_BLOCKS.filter((k) => k !== '打卡');
+  const anyComplete = material.各日.some((d) => d.够两餐);
+  if (!anyComplete) {
+    const filled = 正文五块.filter((k) => blocks[k].length);
+    if (filled.length) {
+      throw new DataError('no_complete_day', '前 6 天里没有完整日（至少两餐打卡的日子一天都没有），按框架只写「打卡」一块，其余五块不要传', { 依据日期: material.依据日期, 多传的块: filled });
+    }
+  } else {
+    const empty = 正文五块.filter((k) => !blocks[k].length);
+    if (empty.length) {
+      throw new DataError('missing_arg', '前 6 天里有完整日，六块每块都要至少一行；缺了：' + empty.join('、'), { 依据日期: material.依据日期, 缺的块: empty });
+    }
+  }
+  const now = nowIso();
+  const rec = Object.assign(
+    makeCommon(ctx.schema, '分析', { 发生时间: now, 状态: '有效' }),
+    { 写于: now, 依据日期: material.依据日期, 块: blocks }
+  );
+  assertValid(ctx.schema, '分析', rec);
+  store.append(fileOf(info.dir, ctx.schema, '分析'), [rec]);
+  return {
+    记录: rec,
+    依据日期: material.依据日期,
+    完整日: material.各日.filter((d) => d.够两餐).map((d) => d.日期),
+    文件: 'data/' + ctx.schema.记录.分析.文件
+  };
 }
 
 // ---------- 4. product add ----------
@@ -2052,4 +2111,4 @@ function correctRecord(ctx, opts) {
 }
 
 // mealPrecheckData 给只读命令 meal precheck 用（compute.js 的 mealPrecheckCmd 调这里）；其余都是写入命令
-module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, SUGGEST_MEAL_BASIS_RE };
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE };

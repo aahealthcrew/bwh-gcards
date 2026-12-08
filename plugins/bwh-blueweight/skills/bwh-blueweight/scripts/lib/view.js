@@ -5,8 +5,9 @@
 //   查看记录.html       外壳，基本不变，用 <script src> 载入数据文件；
 //   派生/查看页数据.js  数据文件，每次重建都换新的。不用 fetch 读 JSON（file:// 下浏览器一般不允许）。
 // 分期：首期的查看页是「按日期浏览照片、记录、产品打卡」和「当日账本」「今天的三条」。负责人 2026-12-06《打卡后自动更新执行指令》
-// 以后每次写入都重建 派生/（目标.json、账本/、摘要/、周报/）和查看页；周报和页面里的「周对比」是第二期的内容，代码留着，不删。
-// 查看页默认不嵌入周对比。环境变量 BWH_SHOW_WEEK=1 才写进数据并保留外壳里那一块。派生/周报仍照旧生成。
+// 以后每次写入都重建 派生/（目标.json、账本/、摘要/、周报/）和查看页。周报（派生/周报）是第二期的内容，照旧生成；
+// 查看页里的「周对比」区块随 09d 记录页改版从外壳删掉，数据也不再嵌入（page.周对比 只用来生成派生/周报）。
+// 「建议」同理：记录页不再显示，不嵌入查看页数据；摘要（派生/摘要）还在用，page.建议 保留。
 
 const path = require('path');
 const q = require('./query');
@@ -16,6 +17,7 @@ const weight = require('./weight');
 const { weekRange, belongDate, addDays } = require('./time');
 const { DataError } = require('./datadir');
 const panel = require('./panel');
+const analysis = require('./analysis');
 
 // 数据文件在数据目录下的位置（相对路径，正斜杠，直接写进外壳的 <script src>）；文件里把数据赋给 window.BWH_VIEW_DATA
 const DATA_FILE_REL = '派生/查看页数据.js';
@@ -158,10 +160,11 @@ function fiberCell(条) {
   return null;
 }
 
-// 近 7 天一页的数据 + 周小结（修订单 §3.7，核对表 Q8；09c §2.2 换段名、G4 多样性「—」）。
-// 只有「完整」的日子进小结；能量、蛋白、纤维按分段槽规则 v1.1 §4 的段名各算几天；
-// 多样性「吃到的有几天」数格数大于 0 的完整日（汇总 §5.1、演示面板同款），合格 / 推荐（优秀）按当天评价字分档各算各的；
-// 多样性字段上线以前的老记录（面板.多样性.有数据 === false）不进任何一档，格子显示「—」（09c 指令 §2.5 G4）。
+// 近 7 天一页的数据（修订单 §3.7；09c §2.2 按分段槽规则 v1.1 §4 的段名；09d §3 起格子口径改「够两餐」）。
+// 完整日 = 那天至少两次正餐打卡（早餐、午餐、晚餐；「早午餐」这类正餐说法在数据里落在这三值之一，
+// 加餐、深蓝浅蓝不算）——和「今天就这些了」的完整确认是两个概念，代码里分开叫：这里叫「够两餐」，
+// 账本的「完整」照旧走 dayComplete 流程，近 7 天不再拿确认与否判断完整日（09d 指令 §3.1）。
+// 旧版的「周小结」统计随「这一周」面板一起删了（09d §3.2），只剩逐日数据。
 function recent7(all, params, asOf, timeline, today) {
   const dates = [];
   for (let i = 6; i >= 0; i--) dates.push(addDays(today, -i));
@@ -174,11 +177,13 @@ function recent7(all, params, asOf, timeline, today) {
       if (!多样性) return null;
       return 多样性.有数据 === false ? '—' : 多样性[kind].格;
     };
+    const 正餐数 = (((day.已摄入 || {}).各餐) || []).filter((m) => analysis.MAIN_MEALS.includes(m.餐次)).length;
     return {
       日期: d,
       是今天: d === today,
       有记录: (面板.记录条数 || 0) > 0,
-      确认: day.完整 === true,
+      正餐数,
+      够两餐: 正餐数 >= 2,
       能量: energyCell(面板.三条, 面板.目标类型),
       蛋白: proteinCell(面板.三条 && 面板.三条.蛋白),
       纤维: fiberCell(面板.三条 && 面板.三条.纤维),
@@ -186,72 +191,20 @@ function recent7(all, params, asOf, timeline, today) {
       浅蓝: (day.产品.已服用.浅蓝 || 0),
       绿叶格: cellOf('绿叶'),
       水果格: cellOf('水果'),
-      豆制品格: cellOf('豆制品'),
-      _day: day
+      豆制品格: cellOf('豆制品')
     };
   });
-  const comp = rows.filter((r) => r.确认);
-  // 能量各段几天（段名随目标类型不同，键固定全列，页面挑非零的念）；蛋白「到目标 X 天（其中超过上限 Y 天）」；纤维「够了 X 天」
-  const 能量 = { 低: 0, 减重: 0, 过减重线: 0, 维持: 0, 达标: 0, 超出: 0 };
-  const 蛋白 = { 到目标: 0, 超过上限: 0 };
-  const 纤维 = { 够了: 0 };
-  const kinds = {
-    绿叶: { 天数: 0, 格数: 0, 合格天数: 0, 推荐天数: 0 },
-    水果: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 },
-    豆制品: { 天数: 0, 格数: 0, 合格天数: 0, 优秀天数: 0 }
+  return {
+    说明: '近 7 天视图（修订单 §3.7；09d 起：完整日 = 至少两餐打卡，格子口径看「够两餐」；分析在「分析」字段，页面只显示）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。',
+    启用: false,
+    今天日期: today,
+    各日: rows
   };
-  let 水果够了 = 0;
-  const 打卡 = { 深蓝: 0, 浅蓝: 0 };
-  for (const r of comp) {
-    const 面板 = r._day.面板 || {};
-    const e = 面板.三条 && 面板.三条.能量;
-    if (e && e.段) 能量[e.段] = (能量[e.段] || 0) + 1;
-    const p = 面板.三条 && 面板.三条.蛋白;
-    if (p && p.段) {
-      if (p.段 !== '低') 蛋白.到目标 += 1;
-      if (p.段 === '超出') 蛋白.超过上限 += 1;
-    }
-    const f = 面板.三条 && 面板.三条.纤维;
-    if (f && f.段 === '达标') 纤维.够了 += 1;
-    const 多样性 = 面板.多样性;
-    // 有数据 === false 的老日子（多样性字段上线以前）不进任何一档（G4）；旧数据没有这个字段，照原口径算
-    if (多样性 && 多样性.有数据 !== false) {
-      for (const kind of Object.keys(kinds)) {
-        const cells = 多样性[kind] ? 多样性[kind].格 : null;
-        // 「吃到的有几天」数格数大于 0 的日子；没吃的那天（0 格）不进天数、不进任何一档
-        if (typeof cells !== 'number' || cells <= 0) continue;
-        const k = kinds[kind];
-        k.天数 += 1;
-        k.格数 += cells;
-        const g = panel.grade(kind, cells);
-        // 合格 / 推荐（优秀）各算各的：评了「推荐」的那天不再重复算「合格」（演示面板照这个口径）
-        if (g && g.字 === '合格') k.合格天数 += 1;
-        if (g && g.字 === '推荐') k.推荐天数 += 1;
-        if (g && g.字 === '优秀') k.优秀天数 += 1;
-        if (kind === '水果' && cells >= 3) 水果够了 += 1;
-      }
-    }
-    打卡.深蓝 += r.深蓝;
-    打卡.浅蓝 += r.浅蓝;
-  }
-  const 小结 = {
-    说明: '只统计这 7 天里确认「记全了」的日子（修订单 §3.7）。能量各段几天；蛋白「到目标 X 天（其中超过上限 Y 天）」；纤维「够了 X 天」（分段槽规则 v1.1 §4）。多样性的「吃到的有几天」数格数大于 0 的日子，合格 / 推荐（优秀）按当天评价字分档各算各的。',
-    完整天数: comp.length,
-    能量,
-    蛋白,
-    纤维,
-    绿叶: kinds.绿叶,
-    水果: kinds.水果,
-    豆制品: kinds.豆制品,
-    水果够了,
-    打卡
-  };
-  for (const r of rows) delete r._day;
-  return { 说明: '近 7 天视图（修订单 §3.7）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。', 启用: false, 今天日期: today, 各日: rows, 周小结: 小结 };
 }
 
-// 查看页的全部数据
-function pageData(all, params, asOf, problems) {
+// 查看页的全部数据。analyses（批次 09d）是 data/分析.jsonl 里的记录（调用方用 analysis.loadAnalyses 读好传进来；
+// 文件不在传 null / 空数组都行）：页面「明天怎么调整」显示其中记录时间最新的一条。
+function pageData(all, params, asOf, problems, analyses) {
   const replacementByOld = new Map();
   for (const r of all) {
     if (r && typeof r.更正自 === 'string' && typeof r.id === 'string') {
@@ -274,12 +227,32 @@ function pageData(all, params, asOf, problems) {
     bucket[d].push(pickCorrected(r, replacementByOld));
   }
   const days = [...daySet].sort();
-  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {} }, 已更正: {}, 已撤销: {}, 周对比: [], 面板基础: null, 知识卡片: [], 近7天: null };
+  const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {}, 最近: null }, 已更正: {}, 已撤销: {}, 周对比: [], 面板基础: null, 知识卡片: [], 近7天: null, 分析: null };
   // 体重模块（体重卡定义 v1.0 第 6 节，第 8 步起并入查看页）：大数字、折线、目标线、进度条的数据都从派生来；
   // 每天的体重记录单列（腰围只在记录里显示）。体重不进账本，但记了体重的那天在页面上有这一天
   page.体重.派生 = weight.buildDerived(all);
   // 有报「斤」时的换算说明（09b §2.10）；只给查看页，派生/体重.json 保持 weight.buildDerived 的原样
   if (page.体重.派生) page.体重.派生.换算说明 = jinNote(all);
+  // 「最近记录」（09d 指令 §2.2、§2.3）：体重、体脂率各自取各自的最近 6 次，新的在上（脚本排好，页面只画）。
+  // 按每一条称重记录取，不按每日值：一天称两次就两条；只说了体脂率、没称体重的那条进右栏。
+  // 排序和 jinNote 同一个键：归属日期 + 发生时间（日界线凌晨 4 点那条线）。
+  (function () {
+    const sortKey = (r) => q.belongDay(r) + ' ' + (r.发生时间 || '');
+    const desc = (x, y) => (sortKey(x) < sortKey(y) ? 1 : sortKey(x) > sortKey(y) ? -1 : 0);
+    const rows = q.effective(all, '体重');
+    page.体重.最近 = {
+      体重: rows
+        .filter((r) => r.体重 !== null && r.体重 !== undefined)
+        .sort(desc)
+        .slice(0, 6)
+        .map((r) => ({ 时间: r.发生时间, 值: r.体重, 报数单位: r.报数单位 === undefined ? null : r.报数单位 })),
+      体脂率: rows
+        .filter((r) => r.体脂率 !== null && r.体脂率 !== undefined)
+        .sort(desc)
+        .slice(0, 6)
+        .map((r) => ({ 时间: r.发生时间, 值: r.体脂率 }))
+    };
+  })();
   // 单餐建议挂到餐记录（09c §2.4，取代 09b §2.8 的按餐次归位），形状见 mealAdviceMap
   page.单餐建议 = mealAdviceMap(all);
   // 档案的先后只排一次：页头上的昵称用最后一条（当前档案）；各天账本里的目标按那一天有效的档案算（ledger.buildDay）
@@ -331,9 +304,7 @@ function pageData(all, params, asOf, problems) {
       : [];
     page.产品服用[d] = q.productsOn(all, d).map((p) => ({
       id: p.id, 发生时间: p.发生时间, 产品: p.产品, 份数: p.份数 === undefined ? null : p.份数, 服用方式: p.服用方式 === undefined ? null : p.服用方式,
-      照片: p.照片 === undefined ? [] : p.照片,
-      算在: calc ? targets.clockSlot(p.发生时间, calc) : null,
-      只计入全天: calc ? targets.snackOnly(targets.clockSlot(p.发生时间, calc)) : null
+      照片: p.照片 === undefined ? [] : p.照片
     }));
     page.已更正[d] = correctedByDay[d] || [];
     page.已撤销[d] = undoneByDay[d] || [];
@@ -354,6 +325,8 @@ function pageData(all, params, asOf, problems) {
   // 近 7 天（批次 09）：数据总是算好，页面按「面板基础.近7天启用」决定显不显示这一页
   page.近7天 = recent7(all, params, asOf, profileList, today);
   page.近7天.启用 = page.面板基础.近7天启用;
+  // 「明天怎么调整」（批次 09d）：显示最近一条分析；没有分析是 null，页面显示空状态那句话
+  page.分析 = analysis.latestAnalysis(analyses);
   return page;
 }
 
@@ -433,24 +406,11 @@ function summaryMarkdown(day, suggestions, servings, weightsArg) {
   return lines.join('\n');
 }
 
-// 首期默认关。只有显式设成 1 才在查看页显示周对比。别的值（包括空）都当关。
-function showWeekCompare() {
-  return process.env.BWH_SHOW_WEEK === '1';
-}
-
-// 关掉时从外壳里拿掉周对比那一块。模板源文件不动，代码留着。
-function stripWeekBlocks(html) {
-  return html
-    .replace(/\s*<!--BWH_WEEK_START-->[\s\S]*?<!--BWH_WEEK_END-->/g, '')
-    .replace(/\s*\/\*BWH_WEEK_JS_START\*\/[\s\S]*?\/\*BWH_WEEK_JS_END\*\//g, '')
-    .replace(/\s*\/\*BWH_WEEK_CALL_START\*\/[\s\S]*?\/\*BWH_WEEK_CALL_END\*\//g, '');
-}
-
-// 查看页外壳的内容：模板，关着周对比时去掉那一块。模板里必须有用 <script src> 载入数据文件的那一行。
-function renderShell(template, showWeek) {
-  const html = showWeek ? template : stripWeekBlocks(template);
-  if (!html.includes(DATA_SCRIPT_TAG)) throw new DataError('template_broken', 'templates/查看记录.html 里找不到载入数据文件的那一行（' + DATA_SCRIPT_TAG + '）', null);
-  return html;
+// 查看页外壳的内容：模板原样。周对比那一块已随记录页改版从外壳里删掉（09d 指令 §4「删掉页首周对比」；
+// 派生/周报照旧生成，第二期数据层不动）。模板里必须有用 <script src> 载入数据文件的那一行。
+function renderShell(template) {
+  if (!template.includes(DATA_SCRIPT_TAG)) throw new DataError('template_broken', 'templates/查看记录.html 里找不到载入数据文件的那一行（' + DATA_SCRIPT_TAG + '）', null);
+  return template;
 }
 
 // 数据文件（派生/查看页数据.js）的内容：一句注释 + 把数据赋给 window.BWH_VIEW_DATA。
@@ -462,4 +422,4 @@ function renderDataFile(data) {
   return '// BWH 查看页的数据。由记录工具生成，每次写入后自动重建，不要手改。\nwindow.' + DATA_GLOBAL + ' = ' + json + ';\n';
 }
 
-module.exports = { pageData, summaryMarkdown, renderShell, renderDataFile, stripWeekBlocks, pickSuggestion, showWeekCompare, DATA_FILE_REL, DATA_SCRIPT_TAG, DATA_GLOBAL };
+module.exports = { pageData, summaryMarkdown, renderShell, renderDataFile, pickSuggestion, DATA_FILE_REL, DATA_SCRIPT_TAG, DATA_GLOBAL };

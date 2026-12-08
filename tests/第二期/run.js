@@ -252,18 +252,20 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(mo.完整天数, 2);
   assert.strictEqual(mo.合计.能量, 10);
 
-  // 生成派生文件和查看页。上面每一步写入都已自动重建过（不带周对比）；这里用手动兜底 view 再生成一次，设 BWH_SHOW_WEEK=1 带上周对比
-  ok(['view', '--data-dir', dir], { BWH_SHOW_WEEK: '1' });
+  // 生成派生文件和查看页。上面每一步写入都已自动重建过；这里用手动兜底 view 再生成一次。
+  // 09d：周对比不再进查看页（BWH_SHOW_WEEK 环境变量已删，外壳里没有那一块，数据里也没有这个键）；派生/周报/ 仍照旧生成
+  ok(['view', '--data-dir', dir]);
   const first = h.viewFiles(dir);
   // 09b：外链按「真正的资源引用」查（pixel.css 注释里的 CDN 网址是纯文本，不算资源引用）
   assert.strictEqual(/((src|href)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|@import\s+["']?https?:)/i.test(first.html), false, '离线查看页不得包含外链资源引用');
   const embedded = first.data;
   assert.strictEqual(embedded.账本['2026-12-01'].已摄入.各餐[0].识别, '鸡肉</script>米饭');
-  assert.ok(first.html.includes('weeks-section'), '设了 BWH_SHOW_WEEK=1，外壳里留着周对比那一块');
+  assert.strictEqual(first.html.includes('weeks-section'), false, '09d：外壳里不再有周对比那一块');
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(embedded, '周对比'), false, '09d：数据里不再带周对比');
 
-  // 查看页里的周对比数字和 week 命令的输出完全一致
-  assert.strictEqual(embedded.周对比.length, 1);
-  assert.deepStrictEqual(embedded.周对比[0], wk);
+  // 派生/周报照旧生成，数字和 week 命令的输出完全一致
+  const weekFile = JSON.parse(fs.readFileSync(path.join(dir, '派生', '周报', wk.起 + '_' + wk.止 + '.json'), 'utf8'));
+  assert.deepStrictEqual(weekFile, wk);
 
   // 放一个多余旧文件，再删掉派生/和查看页，重新生成，完全一致
   const snapDerived1 = readTree(path.join(dir, '派生'));
@@ -277,7 +279,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
   fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
   // 换一个 BWH_NOW 再次运行 view，结果仍然应当一模一样（不依赖系统当前时钟）
-  ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:59:59+08:00', BWH_SHOW_WEEK: '1' });
+  ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:59:59+08:00' });
   const snapDerived2 = readTree(path.join(dir, '派生'));
   const snapHtml2 = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
   assert.deepStrictEqual(snapDerived2, snapDerived1, '重建后的派生/ 应当和删除前逐字一致');
