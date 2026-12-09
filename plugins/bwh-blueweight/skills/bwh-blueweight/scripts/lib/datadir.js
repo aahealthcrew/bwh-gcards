@@ -1,5 +1,5 @@
 'use strict';
-// 定位和建立数据目录。整个脚本只有这里知道数据目录在哪（待确认-14 的答复：做成一个独立模块，只有一个入口）。
+// 定位和建立数据目录。整个脚本只有这里知道数据目录在哪（做成一个独立模块，只有一个入口）。
 // 查找顺序：
 //   1. 命令行参数 --data-dir（只给测试用）
 //   2. 环境变量 BWH_DATA_DIR
@@ -110,7 +110,7 @@ function ensureDataDir(dir) {
     throw new DataError('data_version_newer', '数据目录的格式版本比插件新，请先更新插件；现在只能读，不能写', { 数据版本: version, 插件支持: DATA_VERSION });
   }
   if (cmp < 0) {
-    throw new DataError('migration_needed', '数据目录的格式版本比插件旧，要先整体备份再迁移；第 2 步还没有做迁移，暂不写入', { 数据版本: version, 插件支持: DATA_VERSION });
+    throw new DataError('migration_needed', '数据目录的格式版本比插件旧，要先整体备份再迁移，暂不写入', { 数据版本: version, 插件支持: DATA_VERSION });
   }
   for (const d of DIRS) fs.mkdirSync(path.join(dir, d), { recursive: true });
   for (const f of DATA_FILES) {

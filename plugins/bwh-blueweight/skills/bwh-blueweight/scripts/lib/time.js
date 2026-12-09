@@ -77,8 +77,8 @@ function addDays(date, n) {
   return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1, 2)}-${pad(t.getUTCDate(), 2)}`;
 }
 
-// 日界线：凌晨 4 点。0 点到 3 点 59 分发生的事算前一天的（负责人 2026-12-06《照片时间与归餐执行指令》第 3 节，
-// 结了开发说明 v1.3 §14 第 12 条）。它要和 config/calc.json「钟点分界」里早餐那一段的起点是同一个钟点，测试盯着。
+// 日界线：凌晨 4 点。0 点到 3 点 59 分发生的事算前一天的。
+// 它要和 config/calc.json「钟点分界」里早餐那一段的起点是同一个钟点，测试盯着。
 const DAY_START_HOUR = 4;
 
 // 某一时刻按日界线归属哪一天：凌晨 DAY_START_HOUR 点之前算前一天。发生时间字段照写真实时刻，只是这里换一天。

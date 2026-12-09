@@ -1,8 +1,8 @@
 'use strict';
-// 体重卡的计算（体重卡定义 v1.0，第 8 步 / 批次 08）：每日值、参考体重、基准体重、体重联动的判定，
+// 体重卡的计算：每日值、参考体重、基准体重、体重联动的判定，
 // 和派生文件 派生/体重.json 的内容。只从 data/ 算，不含系统时钟（「最近 7 天」的窗口终点取最后一个每日值的日期），
 // 所以自动重建和删掉 派生/ 重建得到的文件逐字节一样。
-// 健康数值不在这里：BMI 24、28 两条线和全部目标公式都在 config/calc.json 和 lib/targets.js（计算逻辑 v1.0），这里只做比较。
+// 健康数值不在这里：BMI 24、28 两条线和全部目标公式都在 config/calc.json 和 lib/targets.js，这里只做比较。
 
 const q = require('./query');
 const targets = require('./targets');
@@ -24,8 +24,8 @@ function round2(v) {
   return Math.round(Number(v) * 100) / 100;
 }
 
-// 每日值（定义第 4 节）：每个归属日期取当天最早的一条（按发生时间；日界线凌晨 4 点，见 query.js）。
-// 建档体重作第一个点（定义第 4 节）：那一天没有体重记录时才补，有了就用记录的（时间来源标「建档」以示区别）。
+// 每日值：每个归属日期取当天最早的一条（按发生时间；日界线凌晨 4 点，见 query.js）。
+// 建档体重作第一个点：那一天没有体重记录时才补，有了就用记录的（时间来源标「建档」以示区别）。
 // 返回按日期升序的 [{日期, 体重, 体脂率, 时间来源, 来源}]；来源是「建档」或「体重卡」。
 // 只记了体脂率、腰围没有体重的记录也占一天（体重是 null）——曲线跳过它，参考体重的平均也不用它。
 function dailyValues(all) {
@@ -59,7 +59,7 @@ function dailyValues(all) {
   return out;
 }
 
-// 参考体重（定义 3.6.3）：最近 7 天每日值的平均（窗口终点 = 最后一个每日值的日期）；少于 2 条用最近一条。
+// 参考体重：最近 7 天每日值的平均（窗口终点 = 最后一个每日值的日期）；少于 2 条用最近一条。
 // 只数有体重的每日值。返回 null 表示算不出来（一个值都没有）。
 function referenceWeight(daily) {
   const withWeight = daily.filter((d) => typeof d.体重 === 'number');
@@ -72,7 +72,7 @@ function referenceWeight(daily) {
   return { 参考体重: round2(sum / pool.length), 天数: pool.length, 窗口起: pool[0].日期, 窗口止: pool[pool.length - 1].日期 };
 }
 
-// 起点体重（定义第 4 节）：设定（或最近一次改）目标体重时档案里的体重和日期。
+// 起点体重：设定（或最近一次改）目标体重时档案里的体重和日期。
 // 沿档案时间线找目标体重（或目标方向）最后一次变化的快照；一次都没改过就是建档那一条。
 function startPoint(all) {
   const timeline = q.profileTimeline(all);
@@ -86,7 +86,7 @@ function startPoint(all) {
   return { 体重: typeof pick.r.当前体重 === 'number' ? pick.r.当前体重 : null, 日期: pick.day, 档案记录: pick.r.id };
 }
 
-// 当前基准体重：当前档案的「当前体重」，带来源和生效日期（定义 3.6.2）。
+// 当前基准体重：当前档案的「当前体重」，带来源和生效日期。
 function baselineOf(all) {
   const timeline = q.profileTimeline(all);
   if (!timeline.length) return null;
@@ -105,7 +105,7 @@ function baselineOf(all) {
   };
 }
 
-// 撤回的压制（定义 3.6.4「用户说目标先不变……直到再次满足条件前不再自动更新」）：
+// 撤回的压制（用户说「目标先不变」后，直到再次满足条件前不再自动更新）：
 // 最新一条档案快照是「撤回」时，看它变更说明里记的当时参考体重；参考体重还是那个数（四舍五入到 0.1 kg 一样）
 // 就继续压住；参考体重变了（条件是「再次」满足的新情况）就放行，重新判。
 // timeline 是 q.profileTimeline(all) 的结果（baselineOf 已经排过一次，不重排）。
@@ -120,7 +120,7 @@ function undoSuppression(timeline, ref) {
   return { 压住: false, 撤回时参考体重: then };
 }
 
-// 体重联动的判定（定义 3.6.3）。extra 是还没写入的一条体重记录（weight add 判这一条要不要联动时传），
+// 体重联动的判定。extra 是还没写入的一条体重记录（weight add 判这一条要不要联动时传），
 // 判定把它当最新数据用。返回：
 //   可判 false：档案缺身高或基准体重，BMI 算不出来（联动不判，原因写在「原因」）
 //   满足：{ 触发: '阈值'|'BMI 跨线'（两条同时满足只算一次，优先报「BMI 跨线」——它对用户的解释更直接）, 参考体重, 基准体重 }
@@ -177,7 +177,7 @@ function judge(base, dailyForRef, dailyAll) {
     return out;
   }
   out.可判 = true;
-  // BMI 差（定义 3.6.3 条件 1）的比较精度到 6 位：0.996… 这种「差一点不到 1」不能被两位四舍五入抬成 1，
+  // BMI 差（联动条件 1）的比较精度到 6 位：0.996… 这种「差一点不到 1」不能被两位四舍五入抬成 1，
   // 恰好 1 也不能被浮点尾巴压成 0.9999996（bmiOf 本身已取整到 6 位，这里对齐）
   const diff = Math.round(Math.abs(refBMI - baseBMI) * 1e6) / 1e6;
   const crossed = [24, 28].find((line) => (baseBMI < line && refBMI >= line) || (baseBMI >= line && refBMI < line));
@@ -196,7 +196,7 @@ function judge(base, dailyForRef, dailyAll) {
   return out;
 }
 
-// 派生/体重.json（定义第 4 节）。可删可重建：只从 data/ 算。
+// 派生/体重.json。可删可重建：只从 data/ 算。
 function buildDerived(all) {
   const daily = dailyValues(all);
   const base = baselineOf(all);
@@ -231,7 +231,7 @@ function buildDerived(all) {
   return {
     每日值: daily.map((d) => ({ 日期: d.日期, 体重: d.体重, 体脂率: d.体脂率, 时间来源: d.时间来源 })),
     起点: start ? { 体重: start.体重, 日期: start.日期 } : null,
-    // 开始日期（批次 09，修订单 §3.6）：当前目标第一次生效的日期 = 起点（最后一次目标变化）的归属日期。
+    // 开始日期：当前目标第一次生效的日期 = 起点（最后一次目标变化）的归属日期。
     // 基准体重自动更新不换目标、不改目标字段，所以不重置它；面板「第 N 天」用它算（lib/panel.js 的 dayNumber）
     开始日期: start ? start.日期 : null,
     参考体重: link.参考体重,

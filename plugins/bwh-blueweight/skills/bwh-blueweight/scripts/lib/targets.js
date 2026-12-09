@@ -1,6 +1,6 @@
 'use strict';
 // 营养卡能量槽。只读 config/calc.json，不在这里写健康数字。
-// 公式：work/营养卡/营养卡计算逻辑_v1.0.md 第 3 节。保护规则按该节顺序。
+// 公式与保护规则的顺序按既定设计实现。
 
 const fs = require('fs');
 const path = require('path');
@@ -9,7 +9,7 @@ const { stripBom } = require('./datadir');
 const LOSS = ['正常减重', '加速减重', '极速减重'];
 const MEALS = ['早餐', '午餐', '晚餐'];
 const NODE_NAMES = ['早餐', '午餐', '晚餐', '睡前'];
-// 钟点表的六段，深蓝、浅蓝共用（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节）。区间在 config/calc.json 的「钟点分界」里。
+// 钟点表的六段，深蓝、浅蓝共用。区间在 config/calc.json 的「钟点分界」里。
 const SLOTS = ['早餐', '上午加餐', '午餐', '下午加餐', '晚餐', '睡前'];
 // 两段加餐只计入全天，不进任何节点。它们不是节点，不写进 MEALS 和 NODE_NAMES。
 const SNACK_SLOTS = ['上午加餐', '下午加餐'];
@@ -71,7 +71,7 @@ function snackOnly(slot) {
   return SNACK_SLOTS.includes(slot);
 }
 
-// 钟点表的某一段记进记录时写成哪个餐次。餐次枚举不新增：两段加餐都存「加餐」（负责人 2026-12-06）。
+// 钟点表的某一段记进记录时写成哪个餐次。餐次枚举不新增：两段加餐都存「加餐」。
 function mealOfSlot(slot) {
   return snackOnly(slot) ? '加餐' : slot;
 }
@@ -166,7 +166,7 @@ function mergeNarrow(bands, minWidth) {
   return { notes, into: resolveInto(into) };
 }
 
-// BMI < 24 的减重档。两档怎么切，计算逻辑只写了「正常、加速」，没写切点。这里用二等分，记在批次报告里。
+// BMI < 24 的减重档。两档怎么切没有定死的切点，这里用二等分。
 function thirds(top, lo, cuts) {
   const bands = {};
   const span = top - lo;
@@ -202,7 +202,7 @@ function computeTargets(profile, calc) {
   const goal = p.目标方向;
   if (goal !== '减重' && goal !== '维持' && goal !== '增重') missing.push('目标方向');
   if (missing.length) {
-    // 「暂未覆盖」后面跟一句人话（负责人 2026-12-07 定，07e）：说清缺哪一项、怎么补、别的功能不受影响。
+    // 「暂未覆盖」后面跟一句人话：说清缺哪一项、怎么补、别的功能不受影响。
     // 缺的几项叫「活动档」「目标方向」这些，是建档时问过的说法，不是内部参数名；数不在这里写
     return {
       可用: false,
@@ -281,9 +281,9 @@ function computeTargets(profile, calc) {
   }
   let actual = selectedName;
   if (merged.into[actual]) actual = merged.into[actual];
-  // 默认档不在时的回退（负责人 2026-12-07 对 07c 报告的答复，07e）：按计算逻辑 v1.0 第 3.3 节第 5 条的合并方向，
+  // 默认档不在时的回退：按既定的合并方向，
   // 取上方较温和的相邻档当默认——减重档的上方就是「体重维持」；一个减重档都没有，默认也是「体重维持」。
-  // 回复里照「默认档说明」说明一次。档位的公式没有改（A11 三处边界里，边界 2、3 的档形照旧），不新增任何数值。
+  // 回复里照「默认档说明」说明一次。档位的公式没有改（已知的三处边界里，边界 2、3 的档形照旧），不新增任何数值。
   let 默认档说明 = null;
   if (goal === '减重' && selectedFrom === '默认' && (!actual || !bands[actual]) && bands['体重维持']) {
     actual = '体重维持';
@@ -297,11 +297,11 @@ function computeTargets(profile, calc) {
   // 纤维下限分两档，数在 config/calc.json 的「纤维」里，这里不写健康数字。
   // 用哪一档：旧档案的「便秘」标了 true，或者建档时问的「排便规律」答了不规律，用「有便秘下限」那一档；
   // 答规律、跳过、没问过，用「无便秘下限」那一档。
-  // 「排便规律」是负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条加的：建档时问一句、可以跳过，只用于膳食纤维提醒，
-  // 不和任何产品挂钩。答「不规律」时按哪一档算是仓库 AI 定的，列在 06c 批次报告里，等负责人确认。
+  // 「排便规律」：建档时问一句、可以跳过，只用于膳食纤维提醒，
+  // 不和任何产品挂钩。答「不规律」时按哪一档算是本地实现选定的做法。
   const fiberHigh = p.便秘 === true || p.排便规律 === false;
   const fiberLo = fiberHigh ? calc.纤维.有便秘下限 : calc.纤维.无便秘下限;
-  // 纤维区间上端（批次 09，修订单 §3.1）：面板的纤维条满格按它画（规律 25 / 30，不规律 30 / 35）。
+  // 纤维区间上端：面板的纤维条满格按它画（规律 25 / 30，不规律 30 / 35）。
   // 状态判断仍只看下限：纤维多吃不算溢出，上端只是「到目标了」的那条线
   const fiberHi = fiberHigh ? calc.纤维.有便秘提示上端 : calc.纤维.无便秘提示上端;
   const nodes = {};
@@ -384,11 +384,11 @@ function slotStatus(value, lo, hi, kind) {
 }
 
 // 把一天里吃过的、喝过的加成全天合计和四个节点的已摄入。
-//   饭：全天加全部；归到哪一餐就进哪个节点，全部营养数都加；记成「加餐」的只进全天（开发说明 v1.4 §6.5「加餐只进全天」）；
-//       归到睡前的，节点里只加蛋白（§6.5「睡前只计蛋白」，睡前能量不单列）。
-//   产品：深蓝、浅蓝按同一张钟点表（负责人 2026-12-06《照片时间与归餐执行指令》第 4 节）。全天加每份的全部；
+//   饭：全天加全部；归到哪一餐就进哪个节点，全部营养数都加；记成「加餐」的只进全天；
+//       归到睡前的，节点里只加蛋白（睡前能量不单列）。
+//   产品：深蓝、浅蓝按同一张钟点表。全天加每份的全部；
 //       三餐时段进那一餐的节点，每份的全部营养数都加；睡前时段只把蛋白加进睡前节点；两段加餐只计入全天。
-//   产品落在三餐节点时加的是每份的全部营养数，不只是蛋白：这是照浅蓝原来的做法推到深蓝上的，记在 06e 批次报告里。
+//   产品落在三餐节点时加的是每份的全部营养数，不只是蛋白：这是照浅蓝原来的做法推到深蓝上的。
 function accumulateIntake(meals, products, calc, contentByProduct) {
   const day = zeroNut();
   const nodes = emptyNodes();
@@ -440,7 +440,7 @@ function maxAddedEnergy(taken, calc) {
 
 function dayVerdict(slot, intake, confirmed, calc, takenCounts) {
   if (!slot || !slot.可用 || !slot.所选) {
-    // 「暂未覆盖」后面跟一句人话（负责人 2026-12-07 定，07e）：说清哪一项没覆盖、现在还能做什么，不出现内部参数名。
+    // 「暂未覆盖」后面跟一句人话：说清哪一项没覆盖、现在还能做什么，不出现内部参数名。
     // 档案缺信息用「提示」那句；默认档已按「体重维持」兜底，走到这里的只剩用户自己选的档放不下
     let why;
     if (slot && slot.可用 && !slot.所选 && slot.所选档) {

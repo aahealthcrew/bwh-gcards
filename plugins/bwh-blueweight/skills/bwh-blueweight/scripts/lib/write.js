@@ -2,7 +2,7 @@
 // 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正、撤销。
 // 规则：所有写入先校验 schema.json，通过再复制照片和追加 JSONL；旧行从不改写。
 // 分期（以 `bw.js` 每个命令的「期」为准）：只有 supplementAdd 是第二期命令（第二期，首期不调用），代码已经写好、测试能过，留着不删。
-// suggestAdd、suggestStatus 从第 6 步（营养卡）起是首期命令，和其余的写入命令一样。
+// suggestAdd、suggestStatus（营养卡）是首期命令，和其余的写入命令一样。
 
 const fs = require('fs');
 const path = require('path');
@@ -23,23 +23,22 @@ const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
-// 识别自检的参数：前五个是负责人 2026-12-06 确认的《餐食蛋白与纤维估算校准 v0.4》第 3 节；
-// 「第二次仍没对上」「原因」是负责人 2026-12-07 对 07b 报告的答复第 3、4 条。
+// 识别自检的参数。
 // 自检是助手在识别时自己做的：按产能营养素折算一次能量、和估的能量比，对不上就看第二遍照片、重新评估一次。
-// 脚本只把它报上来的结果照存：不折算、不比较、不改「估算」（执行指令的前提：脚本不算能量、不改营养数）。
+// 脚本只把它报上来的结果照存：不折算、不比较、不改「估算」（脚本不算能量、不改营养数）。
 const SELF_CHECK_FLAGS = ['自检-触发第二次', '自检-第一次能量', '自检-第一次蛋白', '自检-第二次能量', '自检-第二次蛋白', '自检-第二次仍没对上', '自检-原因'];
 
 const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明', '体重来源', '头像'];
-// 「头像」是枚举值（schema「头像id」，批次 10）：按普通字符串收，枚举合法性由 assertValid 的 schema 校验管。
+// 「头像」是枚举值（schema「头像id」）：按普通字符串收，枚举合法性由 assertValid 的 schema 校验管。
 const PROFILE_INT = ['出生年份', '平时一天几餐'];
 const PROFILE_NUM = ['身高', '当前体重', '腰围', '目标体重', '体脂率'];
-// 排便规律：负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条，建档时问一句、可以跳过。只用于膳食纤维提醒，不和任何产品挂钩。
+// 排便规律：建档时问一句、可以跳过。只用于膳食纤维提醒，不和任何产品挂钩。
 // 有没有体脂秤、有没有加餐、便秘：2026-12-06 起不再问（原来两轮生活习惯选填题删掉了）。字段留着，旧档案里有这些的照旧有效。
 const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐', '便秘', '排便规律'];
 const ALLERGY_BOOL = ['乳', '乳糖不耐受', '大豆'];
 
-// 头像默认分配（批次 10，规则 v1.0 §4.1）：按首条档案 id 做稳定散列，从 12 个里挑一个。
-// 算法与素材包 style_lib/bwh-avatar-v1/avatars.js 的 BWHAvatar.pickDefault 一致（h = h*31 + 码点，无符号 32 位，取模），
+// 头像默认分配：按首条档案 id 做稳定散列，从 12 个里挑一个。
+// 算法与页面头像包的 BWHAvatar.pickDefault 一致（h = h*31 + 码点，无符号 32 位，取模），
 // 两边对同一个 id 必须算出同一个头像（测试核对）。id 清单只从 schema 枚举「头像id」拿（单一出处）；
 // 枚举缺失时返回 undefined，调用方就不写这个字段（等同老行为，不报错）。
 function defaultAvatarId(schema, seed) {
@@ -77,7 +76,7 @@ function assertValid(schema, type, rec) {
   }
 }
 
-// 饮食和产品服用记录的发生时间。按顺序取，取到就停（负责人 2026-12-06《照片时间与归餐执行指令》第 1 节，改开发说明 §6.4）：
+// 饮食和产品服用记录的发生时间。按顺序取，取到就停：
 //   ① 用户说明：传了 --发生时间，必须同时传 --时间来源。--发生时间 可以写 now，由脚本换成当前时间（「刚喝的」「记不清、你估一个」）。
 //      助手不自己运行取时间的命令；上传时间、发图的时间不当作发生时间。
 //   ② 照片的拍摄时间（没传 --发生时间、带了 --照片 时）：要先过合理性检查。
@@ -86,14 +85,14 @@ function assertValid(schema, type, rec) {
 //      今天、昨天、前天的直接用。
 //      一次传多张照片取第一张的（产品卡一张一记，各取各的）。
 //   ③ 都没有就拒绝写入（time_required）：让智能体去问用户一句（每条最多一次）。
-//   ④ 用户说记不清、让估一个：产品用 --发生时间 now --时间来源 推定。记一餐不这样（负责人 2026-12-07 对 07d 报告的答复第 1 条：
-//      饭菜照片常是事后补发的，不改成 now）：用户说了是哪一餐、又说不清几点的，按那一餐常见的钟点记，时间来源「按餐次推定」；
-//      哪一餐都没说、照片也读不到时间：照 06e 规则问一句（每条最多一次），问了出来也说不出的不推定，这一餐先不记。
-// forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份（07d，负责人 2026-12-07《记一餐提速执行指令》第 2.2 节）：
+//   ④ 用户说记不清、让估一个：产品用 --发生时间 now --时间来源 推定。记一餐不这样：
+//      饭菜照片常是事后补发的，不改成 now：用户说了是哪一餐、又说不清几点的，按那一餐常见的钟点记，时间来源「按餐次推定」；
+//      哪一餐都没说、照片也读不到时间：问一句（每条最多一次），问了出来也说不出的不推定，这一餐先不记。
+// forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份：
 //   话里写明这一餐没有记、需要问时间；「详情」里带「读到的情况」（读的是哪张照片、什么格式、有没有读到拍摄时间）和「怎么接着记」。
 //   助手照着改、照着问，不用另外运行 photo time 再看一遍照片。产品服用那一份报错一字不改。
-// 发生时间的「决定」：只判断，不抛 time_required / photo_date_confirm。07f 起 meal precheck（只读预检，负责人
-// 2026-12-07《记一餐提速执行指令》第 3.1 节：识别以前先拿照片拍摄时间和归餐结果，缺时间好并进那一轮追问）
+// 发生时间的「决定」：只判断，不抛 time_required / photo_date_confirm。meal precheck（只读预检：
+// 识别以前先拿照片拍摄时间和归餐结果，缺时间好并进那一轮追问）
 // 和写入路径共用这一份判断，规则一字不差：
 //   { kind: 'ok', 发生时间, 时间来源 } —— 时间定下来了
 //   { kind: 'confirm', 拍摄时间, 拍摄日期, 归属日期, 回复原话 } —— 早于前天，写入前要先问用户是不是记在那天
@@ -141,7 +140,7 @@ function resolveEventTimeDecision(opts, photoFiles) {
 }
 
 // 写入路径：把上面的「决定」翻成报错（time_required / photo_date_confirm），话和「详情」一字不改。
-// forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份（07d，负责人 2026-12-07《记一餐提速执行指令》第 2.2 节）：
+// forMeal 为 true（记一餐）时，第 ③ 步的报错换成记一餐专用的一份：
 //   话里写明这一餐没有记、需要问时间；「详情」里带「读到的情况」（读的是哪张照片、什么格式、有没有读到拍摄时间）和「怎么接着记」。
 //   助手照着改、照着问，不用另外运行 photo time 再看一遍照片。产品服用那一份报错一字不改。
 function resolveEventTime(opts, photoFiles, forMeal) {
@@ -171,14 +170,14 @@ function resolveEventTime(opts, photoFiles, forMeal) {
     怎么接着记: {
       用户的话里有时间或餐次: '原样再调一次，加上 --发生时间 <时间> --时间来源 用户说明；只有餐次（如「中午的」）、或说的是「刚吃完」，写 --发生时间 now --时间来源 用户说明',
       用户没说: '问一句几点吃的，并入份量追问那一轮，每条最多一次；问到以后照上面传',
-      '用户说了是哪一餐、说不清几点': '按这一餐常见的钟点估一个，原样再调一次，加上 --发生时间 <默认记在这一天>T<钟点> --时间来源 按餐次推定。不改成 now：饭菜照片常是事后补发的（负责人 2026-12-07 定）',
-      '哪一餐也没说、问了也说不出': '不推定：这一餐先不记，跟用户说一声想起来了随时发来，我再记（负责人 2026-12-07 定）'
+      '用户说了是哪一餐、说不清几点': '按这一餐常见的钟点估一个，原样再调一次，加上 --发生时间 <默认记在这一天>T<钟点> --时间来源 按餐次推定。不改成 now：饭菜照片常是事后补发的',
+      '哪一餐也没说、问了也说不出': '不推定：这一餐先不记，跟用户说一声想起来了随时发来，我再记'
     },
     时间的写法: 'YYYY-MM-DDTHH:mm:ss（本机当地时间，不用写时区），或写 now'
   }));
 }
 
-// 07f meal precheck 的返回（只读预检，bw.js 注册为「meal precheck」，compute.js 的 mealPrecheckCmd 调这里）。
+// meal precheck 的返回（只读预检，bw.js 注册为「meal precheck」，compute.js 的 mealPrecheckCmd 调这里）。
 // 和 meal add 的写入用同一份判断（resolveEventTimeDecision），结果只有三种，速查「时间和餐次」照这三种写：
 //   有时间：带发生时间、时间来源和归餐结果（记在、归属日期、归到），写入时不用传时间参数，让脚本再读一遍照片；
 //   需要确认日期：照片早于前天，「回复原话」并进那一轮追问；
@@ -222,7 +221,7 @@ function assertNotFuture(dt) {
 }
 
 // 一张照片是什么格式：看文件开头的几个字节，不看扩展名（贴进对话的图、改过名的图，扩展名常对不上）。
-// 只给「读到的情况」用（07d），不改变脚本怎么读照片；看不出来时照实说看不出来。
+// 只给「读到的情况」用，不改变脚本怎么读照片；看不出来时照实说看不出来。
 function imageKind(file) {
   const head = Buffer.alloc(12);
   try {
@@ -244,7 +243,7 @@ function imageKind(file) {
 }
 
 // 准备复制照片。byDayBoundary 为 true（饮食、产品服用）时目录按归属日期：0 点到 3 点 59 分的放在前一天的目录里。
-// 档案、补剂按发生时间的日期。已经存下的照片不搬（负责人 2026-12-06《照片时间与归餐执行指令》第 3 节）。
+// 档案、补剂按发生时间的日期。已经存下的照片不搬。
 function planPhotos(dataDir, files, dt, 类别, byDayBoundary) {
   const date = byDayBoundary ? belongDate(dt) : dt.slice(0, 10);
   const hhmm = dt.slice(11, 16).replace(':', '');
@@ -332,7 +331,7 @@ function profileSet(ctx, opts) {
   const body = {};
   if (prev) {
     for (const k of Object.keys(ctx.schema.记录.档案.专有字段)) {
-      // 「触发」不继承：它是体重联动写快照时的标记，人工改档案没有触发（体重卡定义 v1.0 第 4 节）
+      // 「触发」不继承：它是体重联动写快照时的标记，人工改档案没有触发
       if (prev[k] !== undefined && k !== '变更说明' && k !== '触发') {
         body[k] = k === '过敏' ? Object.assign({}, prev[k]) : prev[k];
       }
@@ -340,7 +339,7 @@ function profileSet(ctx, opts) {
   }
   const changed = applyProfileFlags(body, opts);
   if (!a.has(opts, '体重来源')) {
-    // 体重来源（定义第 7 节）：脚本自动填，不用调用方传——第一次建档「建档」，以后改档案「身份卡对话」。
+    // 体重来源：脚本自动填，不用调用方传——第一次建档「建档」，以后改档案「身份卡对话」。
     // 体重联动写的快照由 weightAdd 自己写「体重卡」，不走这里
     body.体重来源 = prev ? '身份卡对话' : '建档';
   }
@@ -352,7 +351,7 @@ function profileSet(ctx, opts) {
   const photoFiles = a.many(opts, '照片');
   const plans = planPhotos(info.dir, photoFiles, dt, a.one(opts, '照片类别') || '其他卡');
   const rec = Object.assign(makeCommon(ctx.schema, '档案', { 发生时间: dt, 记录时间: now, 时间来源: null, 状态: '有效', 照片: plans.map((p) => p.相对路径) }), body);
-  // 头像默认分配（批次 10，规则 v1.0 §4.1、§4.3-4）：档案还没有「头像」时按首条档案 id 稳定散列补一个，跟着这份快照一起写入。
+  // 头像默认分配：档案还没有「头像」时按首条档案 id 稳定散列补一个，跟着这份快照一起写入。
   // 种子是「首条档案 id」：目录里已有档案就用首条的（--不继承 从头重建也如此——旧记录还在，同一首条 id 永远同一个头像）；
   // 真正的第一次建档还没有首条档案，用这条快照自己的 id 当种子。建档收尾助手只说一句「给你配了个〈名称〉头像」，不单独问。
   // 调用方显式传了 --头像 时不覆盖。补头像不算一次「改动」（不参与上面 nothing_changed 的判断）：老档案要等有真实修改时才跟着写入。
@@ -380,8 +379,8 @@ function productSlotName(iso, skillDir) {
   try { return targets.clockSlot(iso, targets.loadCalc(skillDir)); } catch (e) { return null; }
 }
 
-// --自检-… ：meal add 里 --自检-触发第二次 每次必传（负责人 2026-12-07 定：速查要求自检结果每次都传，
-// 模型测试组 2 的单餐2 漏传过一次，改为脚本强制，检查在 mealAdd 开头、取时间以前）；其余几个传了才存。
+// --自检-… ：meal add 里 --自检-触发第二次 每次必传（速查要求自检结果每次都传，
+// 改为脚本强制，检查在 mealAdd 开头、取时间以前）；其余几个传了才存。
 // 「自检」字段在 schema 里仍是选填：这条规则生效以前的记录没有它，照常能读、能校验。
 // 没触发第二次评估时只传 --自检-触发第二次 false；触发了把第一次、第二次评估的能量和蛋白都传上。
 // 「第二次仍没对上」（第二次评估以后仍对不上的标记）和「原因」（回看后分项没问题、能量按折算结果写的原因）
@@ -407,9 +406,9 @@ function parseSelfCheck(opts) {
   return out;
 }
 
-// ---------- 07d：记一餐的报错和返回（负责人 2026-12-07《记一餐提速执行指令》第 2.2 节） ----------
+// ---------- 记一餐的报错和返回 ----------
 // 一条命令记完一餐：助手照 project/营养卡速查.md 拼命令；报错能照着改；写入成功的返回里带回复要用的内容，回复以前不再单独查账本、不读 scripts/。
-// 识别规则（识别细则 v1.1 第 0～8 节、自检原文、约 15% 的触发线、最多两次）这里不碰；记录的格式（数据格式 1.0，一餐一行）也不变。
+// 识别规则（自检原文、约 15% 的触发线、最多两次）这里不碰；记录的格式（数据格式 1.0，一餐一行）也不变。
 const MEAL_RETRY_RULE = '按报错改一次重试；第二次仍失败，告诉用户并停，不读代码。';
 // 回复里要说「缺」的三类（project/营养卡.md「怎么回复」的单餐那一条）：蛋白类、主食、蔬菜里份数是 0 的
 const MEAL_STRUCTURE_CATEGORIES = ['蛋白类', '主食', '蔬菜'];
@@ -463,7 +462,7 @@ function mealSchemaError(errors) {
   });
 }
 
-// 写入成功以后，回复要用的内容（07d）：
+// 写入成功以后，回复要用的内容：
 //   这一餐：能量、蛋白的合计；类别份数；缺的类别（蛋白类、主食、蔬菜里份数是 0 的）；这一餐的槽的状态（能量、蛋白、纤维，照账本里的字）。
 //   当日：这一餐归在哪一天，和那一天的「全天判断」（和 `bw ledger` 返回的是同一个对象：全天和各槽的状态）。
 // 槽的状态只从账本取，这里不另算一遍，所以和 `bw ledger --日期 <归属日期>` 说的一定一样。
@@ -482,7 +481,7 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
     当日: null,
     体重更新提示: null
   };
-  // 体重联动（体重卡定义 v1.0 第 3.6.4 节）：基准体重恰好在今天更新过、而这一餐是今天第一条记下的餐食时，
+  // 体重联动：基准体重恰好在今天更新过、而这一餐是今天第一条记下的餐食时，
   // 回复开头加一句「今天起每日目标已按最新体重更新」。判的是写入时刻的数据，读的是档案时间线
   try {
     const allNow = q.withStatus(q.loadData(dataDir).records);
@@ -499,7 +498,7 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
     const day = ledger.buildDay(q.withStatus(q.loadData(dataDir).records), date, loadParams(ctx.skillDir));
     const verdict = day.全天判断 || {};
     out.当日 = { 日期: date, 全天判断: verdict };
-    // 默认档放不下、按「体重维持」兜底时的那一句说明（负责人 2026-12-07 定，07e）：不空就带进回复，说一次
+    // 默认档放不下、按「体重维持」兜底时的那一句说明：不空就带进回复，说一次
     out.默认档说明 = (day.能量槽 && day.能量槽.默认档说明) || null;
     const mine = rec.餐次 === '加餐' || !rec.蛋白节点 || !verdict.节点 ? null : verdict.节点[rec.蛋白节点];
     if (mine) {
@@ -518,25 +517,24 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
   return out;
 }
 
-// ---------- 07g：单餐产品建议触发（负责人 2026-12-07《单餐产品建议触发 · 规则补丁 v0.1》；
-//   07h 按《单餐产品建议修订指令》＋《单餐产品建议触发 · 规则补丁 v0.2》改：只对早餐、午餐判） ----------
+// ---------- 单餐产品建议触发 ----------
 // meal add 写入这一餐以后，用这一餐的最终估算值判两条线，判断全在这条命令里做：不新增工具调用，不让助手自己算。
 //   蛋白线：这一餐估算蛋白 < 蛋白节点系数.下限 × 计算体重（config/calc.json；就是四个蛋白节点下限的那个数，不另起口径）
 //           → 深蓝一份。
-//   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝一份。便秘用户的单餐纤维线也按同一个数（负责人原话「低于 8g 就需要给建议」）。
-// 07h 起只对早餐、午餐判（补丁 v0.2 第 1 节）：加餐、睡前不判；晚餐不判单餐线——晚餐记完按全天算，走 writeDinnerAdvice 的「全天建议」。
-// v0.2 去掉了「看今天有没有喝过」：这一餐不够就建议一份，名额仍由单日上限等核对管（每餐可叠加、到上限为止）。
-// 时间指向也去掉了（v0.2 第 2 节）：条件句不指向睡前；返回里的「时间节点」写「不限」（07h 自定：字段保留、回复不念时间）。
-// 档案算不出计算体重：蛋白这一条不判，纤维照判。不是当天的餐（补发）：不给建议（重过 v0.3 H2）。
+//   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝一份。便秘用户的单餐纤维线也按同一个数。
+// 只对早餐、午餐判：加餐、睡前不判；晚餐不判单餐线——晚餐记完按全天算，走 writeDinnerAdvice 的「全天建议」。
+// 这一餐不够就建议一份（不看今天有没有喝过），名额仍由单日上限等核对管（每餐可叠加、到上限为止）。
+// 条件句不指向睡前；返回里的「时间节点」写「不限」（字段保留、回复不念时间）。
+// 档案算不出计算体重：蛋白这一条不判，纤维照判。不是当天的餐（补发）：不给建议。
 // 触发之后照 suggest add 同一套核对（assertSuggestionLimits）：单日上限（已服用 + 当天有效建议）、
 //   所选档上沿、UL（含补剂）、乳过敏不建议深蓝。被挡的不报错、更不让命令失败——这一餐已经记上了，
 //   返回的「建议」块里写明被什么挡住（给助手看，不给用户念）。
 // 过了的直接在本命令里把建议写进当日账本（建议记录，结构和 suggest add 的一样；单餐建议不自动替代别的建议，叠加到上限为止）。
-//   晚餐的全天建议写入时，当天还没兑付的单餐建议标「已被替换」（07h §3，见 writeDinnerAdvice）。
+//   晚餐的全天建议写入时，当天还没兑付的单餐建议标「已被替换」（见 writeDinnerAdvice）。
 // 更正（correct）改了蛋白、纤维、餐次或时间时重判这一餐：这一餐带来的建议按新结果撤回或保留，见 rejudgeMealAdvice。
 const MEAL_TRIGGER_MEALS = ['早餐', '午餐'];
-// 条件句（补丁 v0.2 第 2 节的原话，逐字）：回复里照这句原话说、不改写（速查「怎么回复」）。
-// 09b 起定义在 panel.js（查看页悬停要用同一句话，单一出处），这里从那里取。
+// 条件句（逐字原话）：回复里照这句原话说、不改写（速查「怎么回复」）。
+// 定义在 panel.js（查看页悬停要用同一句话，单一出处），这里从那里取。
 const MEAL_ADVICE_SENTENCES = panel.MEAL_ADVICE_SENTENCES;
 
 // 判两条线。返回 { 触发, 未判, 系数, 计算体重 }：触发是 [{产品, 线, 线值, 摄入, 缺口}]，未判是 [{线, 原因}]。
@@ -589,7 +587,7 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
   const out = { 结果: '无', 单子: [], 挡下的: [], 未判: [], 原因: null };
   if (!MEAL_TRIGGER_MEALS.includes(rec.餐次)) {
     out.原因 = rec.餐次 === '晚餐'
-      ? '单餐建议只对早餐、午餐判（07h）；晚餐记完按全天算（见「全天建议」），这一餐不判单餐线'
+      ? '单餐建议只对早餐、午餐判；晚餐记完按全天算（见「全天建议」），这一餐不判单餐线'
       : '单餐建议只对早餐、午餐判，' + rec.餐次 + '不判';
     return out;
   }
@@ -619,7 +617,7 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
         ? '蛋白 ' + t.摄入 + ' 低于线 ' + t.线值 + '（' + judge.系数 + ' × 计算体重 ' + judge.计算体重 + '）'
         : '膳食纤维 ' + t.摄入 + ' 低于线 ' + t.线值);
     } catch (e) {
-      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类（09e）
+      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类
       out.挡下的.push({ 产品: t.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
@@ -630,7 +628,7 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
   const now = nowIso();
   const sugRec = Object.assign(
     makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
-    // 关联记录（09c §2.4，缺口 G2）：这条建议挂在哪一餐（饮食记录的 id），查看页按它放进那一餐的悬停；
+    // 关联记录：这条建议挂在哪一餐（饮食记录的 id），查看页按它放进那一餐的悬停；
     // 更正 / 撤销重判照旧走「依据」前缀（rejudgeMealAdvice），这个字段只给查看页归位用
     { 归属日期: date, 范围: '单餐', 缺口, 食物建议: null, 产品建议: advice, 依据: suggestMealBasis(rec.id, basisLines), 关联记录: rec.id }
   );
@@ -647,11 +645,11 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
   return out;
 }
 
-// 更正饮食记录后的重判（执行指令第 2.4 节）：这一餐带来的单餐建议（依据指回这一餐的），按更正后的估算值撤回或保留。
-//   撤回：更正后这一餐的线都不再触发、餐次改成了加餐、睡前、晚餐（07h 起单餐线不判）、或这一餐改成不是当天的了
+// 更正饮食记录后的重判：这一餐带来的单餐建议（依据指回这一餐的），按更正后的估算值撤回或保留。
+//   撤回：更正后这一餐的线都不再触发、餐次改成了加餐、睡前、晚餐（单餐线不判）、或这一餐改成不是当天的了
 //     → 追加一条「已取消」的「建议状态变更」；
 //   保留：还有线在触发（或状态已经不是「已建议」——已服用、计划、被替代、已被替换的不动，只在返回里说明）。
-//   不新加建议：更正只做撤回或保留，不做新增（指令原文「按新结果更新（撤回或保留）」）。
+//   不新加建议：更正只做撤回或保留，不做新增（按新结果更新）。
 // 返回里写明做了什么。这一块出错也不影响已经写下的更正：函数自己兜住，返回里说明。
 function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
   try {
@@ -685,11 +683,11 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
       const why = notToday
         ? '更正后这一餐不是当天的了，单餐建议撤回（补发不给单餐建议）'
         : notMeal
-          ? '更正后这一餐的餐次是「' + rec.餐次 + '」，单餐建议只对早餐、午餐判（07h），单餐建议撤回'
+          ? '更正后这一餐的餐次是「' + rec.餐次 + '」，单餐建议只对早餐、午餐判，单餐建议撤回'
           : '更正后这一餐的蛋白、纤维都不在单餐线下了，单餐建议撤回';
       const ch = Object.assign(
         makeCommon(ctx.schema, '建议状态变更', { 发生时间: nowIso(), 记录时间: nowIso(), 时间来源: null, 状态: '有效', 照片: [] }),
-        { 建议编号: sug.id, 新状态: '已取消', 替代它的建议编号: null, 原因: why + '（07g 更正重判）' }
+        { 建议编号: sug.id, 新状态: '已取消', 替代它的建议编号: null, 原因: why + '（更正重判）' }
       );
       assertValid(ctx.schema, '建议状态变更', ch);
       changes.push(ch);
@@ -707,22 +705,22 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
   }
 }
 
-// ---------- 批次 09：「接下来怎么吃」的全天建议（修订单 §2、§10.6；行文负责人 2026-12-07 在展示面板线里逐字定） ----------
+// ---------- 「接下来怎么吃」的全天建议 ----------
 // 晚餐后窗口（钟点表的晚餐、睡前两段）的写入命令（meal add、product add、correct 改饮食/产品服用、undo 撤产品服用）
 // 在写入成功以后按全天重算一次，自动追加两条记录（都只追加，不改旧行）：
 //   建议（范围「全天」，依据以「全天建议：<归属日期>」开头）——有产品建议才写；
 //   饮食建议（新类型，id 前缀 DIET）——每次触发都写一条，同一天取记录时间最新的一条；行可能为空数组（没有要建议的）。
-// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字；09c §2.3 改叫法）：全天蛋白还没到目标 → 睡前一小时喝一份深蓝；
+// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字）：全天蛋白还没到目标 → 睡前一小时喝一份深蓝；
 //   全天膳食纤维还没到推荐量 → 晚餐后喝一份浅蓝；都到位（能量在减重/维持/达标段 + 蛋白达标或超出 + 纤维达标）
 //   → 只有一句「今天都到位了。」。
-//   顺序先蛋白、再纤维（P6）；行里不出现千卡和克数（P10、Q2）。只说今天，不给明天的建议（§10.3）。
-// 和 suggest add 的两条不同（都记批次报告）：
-//   ① 不要求「当天已确认完整」——§10.6 是晚餐后窗口的自动重算，修订单没有把「确认后」这条搬过来；
-//   ② 没有开放的 bw 命令：全天建议由脚本算、脚本写，助手不手写（避免同一口径两处真相；修订单 §2.4 的「建议 add」按此不实现）。
+//   顺序先蛋白、再纤维；行里不出现千卡和克数。只说今天，不给明天的建议。
+// 和 suggest add 的两条不同：
+//   ① 不要求「当天已确认完整」——这是晚餐后窗口的自动重算，「确认后」这条不适用于它；
+//   ② 没有开放的 bw 命令：全天建议由脚本算、脚本写，助手不手写（避免同一口径两处真相）。
 // 产品建议照过 suggest add 同一套核对（assertSuggestionLimits：单日上限、所选档上沿、UL、乳过敏）；
 //   被挡的那一行不出现（建议给不出就不能再念那句话），原因记在返回的「挡下的」里给助手看，不给用户念。
 // 旧的「全天建议」记录按重算结果替代或取消（用户标了「计划」的不动）；可叠加、先到先停，口径和单餐建议一致。
-// 07h（补丁 v0.2 §2；§2.6 由负责人 2026-12-08 定口径）：
+// 触发口径：
 //   ① 触发收紧——当天要有一条晚餐记录（餐次「晚餐」、归属今天）才做全天计算；只有睡前时段的记录
 //     （加餐、产品打卡、补记）不触发。触发命令自己刚写入的那条晚餐也算数（走到这里时已经落账）。
 //   ② 全天建议写入（建议记录落账）时，当天还没兑付的「单餐」建议（当前状态「已建议」）追加「已被替换」的
@@ -760,7 +758,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     return out;
   }
   const all = q.withStatus(q.loadData(dataDir).records);
-  // 07h §2.6（负责人 2026-12-08 定）：当天要有晚餐记录才做全天计算。只有睡前时段的记录（加餐、产品打卡、补记）
+  // 当天要有晚餐记录才做全天计算。只有睡前时段的记录（加餐、产品打卡、补记）
   // 不触发；触发命令自己刚写入的那条晚餐也算（走到这里时已经落账，重新读过就能看到）。
   if (!q.mealsOn(all, date).some((m) => m.餐次 === '晚餐')) {
     out.原因 = '当天还没有晚餐记录，不做全天计算（只有睡前、没有晚餐不触发）';
@@ -791,12 +789,12 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     蛋白: Boolean(slotNow.蛋白 && typeof got.蛋白 === 'number' && got.蛋白 < slotNow.蛋白.下限),
     纤维: Boolean(typeof slotNow.纤维下限 === 'number' && typeof got.膳食纤维 === 'number' && got.膳食纤维 < slotNow.纤维下限)
   };
-  // 能量「到位」的口径（09c §2.1，分段槽规则 v1.1 §2）：能量在「减重 / 维持 / 达标」段才算，
-  // 取代批次 09 的 slotStatus === '在槽里'——下端从所选档下沿放宽到不健康减重线（底线），上端不变；
+  // 能量「到位」的口径：能量在「减重 / 维持 / 达标」段才算，
+  // 下端从所选档下沿放宽到不健康减重线（底线），上端不变；
   // 「过减重线」「超出」都不算到位。触发数（蛋白目标线、纤维推荐量）不变。
   const 三条Now = panel.barStates(slotNow, intake);
   const energyOk = Boolean(三条Now.能量 && (三条Now.能量.段 === '减重' || 三条Now.能量.段 === '维持' || 三条Now.能量.段 === '达标'));
-  // 09e：回复稿要用（【今天到现在】三行、「深蓝 / 浅蓝」全天段、「够了」句），把三条状态和缺口一起带回
+  // 回复稿要用（【今天到现在】三行、「深蓝 / 浅蓝」全天段、「够了」句），把三条状态和缺口一起带回
   out.三条 = 三条Now;
   out.缺口 = gaps;
   // 逐条过 suggest add 同一套核对；先到的先占名额，被挡的不报错、行里不出现
@@ -809,7 +807,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   const oursOld = q.activeSuggestionsOn(all, date).filter((s) => (ALLDAY_BASIS_RE.exec(s.依据 || '') || [])[1] === date);
   const replacedMap = new Map();
   for (const s of oursOld) if (s.当前状态 === '已建议') replacedMap.set(s.id, s);
-  // 07h §3：这次写入若成，当天还没兑付的单餐建议都会标「已被替换」——核对时先把它们的名额让出来
+  // 这次写入若成，当天还没兑付的单餐建议都会标「已被替换」——核对时先把它们的名额让出来
   //（和旧全天建议同一个「先到先停」口径）。最后没有写成（没有建议落账）就什么都不标，账面不变。
   for (const s of q.activeSuggestionsOn(all, date)) {
     if (s.范围 === '单餐' && s.当前状态 === '已建议' && !replacedMap.has(s.id)) replacedMap.set(s.id, s);
@@ -819,7 +817,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
       assertSuggestionLimits(ctx, all, date, [...accepted, item], replacedMap);
       accepted.push(item);
     } catch (e) {
-      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类（09e）
+      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类
       blocked.push({ 产品: item.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
@@ -832,7 +830,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     if (gaps.蛋白 && accepted.some((x) => x.产品 === '深蓝')) {
       缺口.蛋白 = Math.round((slotNow.蛋白.下限 - got.蛋白) * 100) / 100;
       // 依据里的数四舍五入到两位：几餐和产品加起来会带出一长串小数尾巴，这条要写到查看页上。
-      // 叫法（09c §2.3，分段槽规则 v1.1 §6）：蛋白说「目标」、纤维说「推荐量」，不再说「底线」
+      // 叫法：蛋白说「目标」、纤维说「推荐量」，不再说「底线」
       basisLines.push('全天蛋白 ' + (Math.round(got.蛋白 * 100) / 100) + ' 低于目标 ' + (Math.round(slotNow.蛋白.下限 * 100) / 100));
     }
     if (gaps.纤维 && accepted.some((x) => x.产品 === '浅蓝')) {
@@ -841,7 +839,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     }
     sugRec = Object.assign(
       makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
-      // 全天建议不挂哪一餐：关联记录是 null（09c §2.4；单餐建议才带餐记录的 id）
+      // 全天建议不挂哪一餐：关联记录是 null（单餐建议才带餐记录的 id）
       { 归属日期: date, 范围: '全天', 缺口, 食物建议: null, 产品建议: accepted, 依据: '全天建议：' + date + '；' + basisLines.join('；') + (blocked.length ? '；另一条建议被核对挡下' : ''), 关联记录: null }
     );
     assertValid(ctx.schema, '建议', sugRec);
@@ -868,7 +866,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     assertValid(ctx.schema, '建议状态变更', ch);
     changes.push(ch);
   }
-  // 07h §3（补丁 v0.2 §3）：全天建议写入时，当天还没兑付的单餐建议标「已被替换」。只动当前状态「已建议」的
+  // 全天建议写入时，当天还没兑付的单餐建议标「已被替换」。只动当前状态「已建议」的
   // 「单餐」建议：已兑付（已服用）、用户标了「计划」的不动；这次的全天建议记录自己（范围「全天」）不在其中。
   // 标了以后名额自动让出来：单日上限的「当天有效建议」只认已建议 / 计划两种状态。
   const replacedSingle = [];
@@ -877,7 +875,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
       if (s.范围 !== '单餐' || s.当前状态 !== '已建议') continue;
       const ch = Object.assign(
         makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
-        { 建议编号: s.id, 新状态: '已被替换', 替代它的建议编号: sugRec.id, 原因: '晚餐记完按全天重算：这一条单餐建议由全天建议接手（07h）' }
+        { 建议编号: s.id, 新状态: '已被替换', 替代它的建议编号: sugRec.id, 原因: '晚餐记完按全天重算：这一条单餐建议由全天建议接手' }
       );
       assertValid(ctx.schema, '建议状态变更', ch);
       changes.push(ch);
@@ -905,15 +903,15 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   return out;
 }
 
-// ---------- 1b. 09e：单餐回复稿 ----------
-// 负责人 2026-12-09《单餐回复补齐执行指令》第 1、1a、1b 节（规划 v0.1 §3、§6；示例 v0.1 §2）。三块新增，只读数据、不改账本口径：
+// ---------- 单餐回复稿 ----------
+// 三块新增，只读数据、不改账本口径：
 //   dayBars：一天的全天三条状态（panel.barStates 的词），给【今天的能量】【今天到现在】和「接下来怎么吃」用。
 //   writeDietAdvice：同一天、晚餐后窗口以外的餐食打卡，把「接下来怎么吃」的食物行写进 data/饮食建议.jsonl
 //     （类型「饮食建议」，字段和 writeDinnerAdvice 写的同一套；同一天取记录时间最新的一条，页面照旧只显示最新一条）。
-//     行合计 ≤ 2：先蛋白、再纤维、再能量、多样性放最后（指令 §1a 收窄）；只说食物类别和份数，不说千卡和克数；
+//     行合计 ≤ 2：先蛋白、再纤维、再能量、多样性放最后；只说食物类别和份数，不说千卡和克数；
 //     晚餐后窗口里、补发、只剩睡前时段的不写。
 //   buildMealReply / buildProductReply：把【这一餐】【今天的能量 / 今天到现在】【深蓝 / 浅蓝】【接下来怎么吃】拼成
-//     逐行的「回复稿」，字句的单一出处是 lib/reply.js（模型照抄，速查「怎么回复」§2 改后的规则）。
+//     逐行的「回复稿」，字句的单一出处是 lib/reply.js（模型照抄，速查「怎么回复」的规则）。
 //     拼不出整段（数据缺、算错）不挡记录：回复稿为 null，说明放返回的「回复稿说明」里给助手看。
 // 不新增工具调用：这些都随 meal add / product add / correct 自己那一条命令跑完。
 function dayBars(ctx, dataDir, date) {
@@ -1010,7 +1008,7 @@ function writeDietAdvice(ctx, dataDir, date) {
   }
 }
 
-// 晚餐后窗口重算结果 →「深蓝 / 浅蓝」全天段每条产品的状态（09e）。
+// 晚餐后窗口重算结果 →「深蓝 / 浅蓝」全天段每条产品的状态。
 // 返回 { 蛋白, 纤维, 能量段, 上限句_蛋白?, 上限句_纤维? }：'过'=核对通过给了行；'挡:上限'=单日上限（回复上限句）；
 // '挡:静默'=过敏、档位上沿、UL（不出句，原因在助手字段）；'够'=缺口不在；null=结果拿不到（不出句）。
 function allDayAdviceParts(全天建议, calc) {
@@ -1038,7 +1036,7 @@ function allDayAdviceParts(全天建议, calc) {
   return parts;
 }
 
-// product add 的回复稿（示例 2.5：重算后的状态两三行，不出段标题、不出能量、不出「这一餐」）。
+// product add 的回复稿（重算后的状态两三行，不出段标题、不出能量、不出「这一餐」）。
 // 只在全天建议写入时给；返回行数组或 null。
 function buildProductReply(全天建议, calc) {
   const parts = allDayAdviceParts(全天建议, calc);
@@ -1046,7 +1044,7 @@ function buildProductReply(全天建议, calc) {
   return sec && sec.length ? sec.map((l) => '· ' + l) : null;
 }
 
-// meal add / correct（饮食）的回复稿：逐行文字，段落顺序固定（写法 2）。返回 { 回复稿, 说明 }。
+// meal add / correct（饮食）的回复稿：逐行文字，段落顺序固定。返回 { 回复稿, 说明 }。
 // 参数：rec 是（更正后的）饮食记录；date 归属日期；replyBlock 是 mealReplyBlock 的结果（这一餐的槽、当日）；
 // advice 是单餐建议块（更正路径传按「还挂着的已建议」拼的等价块）；全天建议是 writeDinnerAdvice 的结果；
 // 饮食建议是 writeDietAdvice 的结果（可 null）。
@@ -1095,7 +1093,7 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
     //【深蓝 / 浅蓝】
     const sec = [];
     if (!isToday) {
-      // 补发：日期行已经说了「只做分析」，产品段不再出（示例 2.6）
+      // 补发：日期行已经说了「只做分析」，产品段不再出
     } else if (MEAL_TRIGGER_MEALS.includes(rec.餐次)) {
       // 早餐、午餐：单餐口径。「过」的行只认 advice.单子（写进账本才说）；判不出只不出句、也不说「够」
       let calc = null;
@@ -1125,8 +1123,8 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
       const secLines = reply.singleMealProductLines(parts, panel.MEAL_ADVICE_SENTENCES);
       if (secLines && secLines.length) sec.push(...secLines);
     } else if (全天建议 && 全天建议.结果 === '已写入') {
-      // 晚餐本餐，或晚餐后窗口里的加餐 / 睡前：全天口径（07h / 09c 原句）。
-      // 指令 §1：睡前（和有晚餐后的加餐）重算的结果和刚才一样时，不出产品段；晚餐本餐照出。
+      // 晚餐本餐，或晚餐后窗口里的加餐 / 睡前：全天口径。
+      // 睡前（和有晚餐后的加餐）重算的结果和刚才一样时，不出产品段；晚餐本餐照出。
       let showSec = true;
       if (rec.餐次 !== '晚餐' && 全天建议.建议 && 全天建议.建议.记录编号) {
         showSec = !alldaySameAsPrevious(ctx, dataDir, date, 全天建议.建议.记录编号);
@@ -1156,7 +1154,7 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
   return out;
 }
 
-// 这一次的全天重算和上一次的结果是否一样（09e：睡前、加餐在窗口里的重算，没变化就不出产品段）。
+// 这一次的全天重算和上一次的结果是否一样（睡前、加餐在窗口里的重算，没变化就不出产品段）。
 // 「没变化」比的是这条新建议和它前面一条全天建议的产品名单（同一批产品就是同一批句子，缺口数值的微小变化不重复念）；
 // 全天建议不满两条（第一次写）、或这次没有新建议落账，都算有变化（要说「够了 / 到位」这类新状态）。
 function alldaySameAsPrevious(ctx, dataDir, date, newSugId) {
@@ -1181,10 +1179,10 @@ function mealAdd(ctx, opts) {
   const 餐次Arg = a.reqStr(opts, '餐次');
   const 识别 = a.reqStr(opts, '识别');
   const 来源 = a.reqStr(opts, '来源');
-  // 取时间以前先卡住的两类漏传，命令拼错了先改命令，不用先去问用户时间（和 07d 餐次的做法一样）：
+  // 取时间以前先卡住的两类漏传，命令拼错了先改命令，不用先去问用户时间（和餐次的做法一样）：
   // ① 餐次不在枚举里（也不是「按钟点」），话里带允许的值；
-  // ② --自检-触发第二次 没传（负责人 2026-12-07 定：自检的结果每次必传，速查本来就这么要求，
-  //    模型测试组 2 的单餐2 漏传过一次，改为脚本强制——缺了报 schema_invalid，照「怎么改」补上再调）
+  // ② --自检-触发第二次 没传（自检的结果每次必传，速查本来就这么要求，
+  //    改为脚本强制——缺了报 schema_invalid，照「怎么改」补上再调）
   const earlyErrors = [];
   if (餐次Arg !== targets.CLOCK_MEAL && !ctx.schema.枚举.餐次.includes(餐次Arg)) {
     earlyErrors.push({ 字段: '餐次', 问题: '只能是：' + ctx.schema.枚举.餐次.join(' / ') });
@@ -1204,7 +1202,7 @@ function mealAdd(ctx, opts) {
   assertNotFuture(timeInfo.发生时间);
 
   // --餐次 按钟点：用户没说餐次、食物类型也定不了的时候用，脚本按发生时间的钟点定餐次
-  // （负责人 2026-12-06《照片时间与归餐执行指令》第 5 节：用户说明 → 食物类型 → 钟点表 → 拿不准就问）。
+  // （顺序：用户说明 → 食物类型 → 钟点表 → 拿不准就问）。
   // 存进记录的还是枚举里的值：两段加餐时段都存「加餐」，0 点到 3 点 59 分存「睡前」。配置读不出来就直接报错，不猜。
   let 餐次 = 餐次Arg;
   if (餐次Arg === targets.CLOCK_MEAL) {
@@ -1221,10 +1219,10 @@ function mealAdd(ctx, opts) {
     { 餐次, 识别, 分类, 估算, 估算标注: '估算', 来源, 提交方式, 照片摘要: plans.map((p) => p.sha256) }
   );
   if (a.has(opts, '点评')) rec.点评 = a.one(opts, '点评');
-  // 07g 多人同桌按人数平分：比例和份量依据跟着记录走（选填；「分类」「估算」传的已经是按比例折过的数，脚本不再折）
+  // 多人同桌按人数平分：比例和份量依据跟着记录走（选填；「分类」「估算」传的已经是按比例折过的数，脚本不再折）
   if (a.has(opts, '进食比例')) rec.进食比例 = a.parseNum(a.one(opts, '进食比例'), '--进食比例');
   if (a.has(opts, '份量依据')) rec.份量依据 = a.one(opts, '份量依据');
-  // 批次 09 多样性格子的原料（修订单 §3.4、§4.4）：克数照传的存（折干豆克数和折算来源不互相校验口径，见批次报告），
+  // 多样性格子的原料：克数照传的存（折干豆克数和折算来源不互相校验口径），
   // 格数由 lib/panel.js 统一算（克数 ÷ config/calc.json「面板」的每格克数，保留到半格）
   if (a.has(opts, '多样性-绿叶克数') || a.has(opts, '多样性-水果克数')) {
     rec.多样性 = {
@@ -1244,14 +1242,14 @@ function mealAdd(ctx, opts) {
     rec.蛋白节点 = node;
   }
 
-  // 没通过 schema：不复制照片、不写入。话里写明怎么改（07d）
+  // 没通过 schema：不复制照片、不写入。话里写明怎么改
   const errors = validateRecord(ctx.schema, '饮食', rec);
   if (errors.length) throw mealSchemaError(errors);
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, '饮食'), [rec]);
   // 记在哪一天哪一餐（「记在今天午餐」）：是不是今天按归属日期算，由脚本给，助手照着说。
   const words = whereWords(rec.发生时间, slotName);
-  // 07g 单餐产品建议：写入这一餐以后判两条线，过了核对的直接写进当日账本。
+  // 单餐产品建议：写入这一餐以后判两条线，过了核对的直接写进当日账本。
   // 整块兜住：这一块出任何错都不影响已经记上的这一餐，返回里说明、这次不说产品。
   let advice;
   try {
@@ -1259,14 +1257,14 @@ function mealAdd(ctx, opts) {
   } catch (e) {
     advice = { 结果: '无', 单子: [], 挡下的: [], 未判: [], 原因: '单餐建议这一步出错（' + (e && e.message ? e.message : String(e)) + '），这一餐已经记上；这次回复先不提产品，不重试。' };
   }
-  // 批次 09：晚餐后窗口的「接下来怎么吃」全天建议（修订单 §2、§10.6）。同样兜住：出错不影响已经记上的这一餐
+  // 晚餐后窗口的「接下来怎么吃」全天建议。同样兜住：出错不影响已经记上的这一餐
   let 全天建议;
   try {
     全天建议 = writeDinnerAdvice(ctx, info.dir, words.归属日期);
   } catch (e) {
     全天建议 = dinnerAdviceError(e);
   }
-  // 09e：「接下来怎么吃」的食物行（晚餐后窗口以外、同一天的餐），随本命令一起写进 data/饮食建议.jsonl
+  // 「接下来怎么吃」的食物行（晚餐后窗口以外、同一天的餐），随本命令一起写进 data/饮食建议.jsonl
   let 饮食建议 = { 结果: '没有写入', 行: [], 今天还剩: [], 原因: '晚餐后窗口里由全天建议负责' };
   if (全天建议.结果 !== '已写入') {
     try {
@@ -1275,9 +1273,9 @@ function mealAdd(ctx, opts) {
       饮食建议 = { 结果: '没有写入', 行: [], 今天还剩: [], 原因: '「接下来怎么吃」这一步出错（' + (e && e.message ? e.message : String(e)) + '）；这一餐已经记上，不受影响。不重试。' };
     }
   }
-  // 回复要用的内容随成功的返回一起给（07d）：助手不用在回复以前再查一次账本
+  // 回复要用的内容随成功的返回一起给：助手不用在回复以前再查一次账本
   const block = mealReplyBlock(ctx, info.dir, rec, words.归属日期);
-  // 09e：回复稿（这一餐 / 今天的能量 / 深蓝浅蓝 / 接下来怎么吃），字句在 lib/reply.js，模型照抄。兜住：出错不挡记录
+  // 回复稿（这一餐 / 今天的能量 / 深蓝浅蓝 / 接下来怎么吃），字句在 lib/reply.js，模型照抄。兜住：出错不挡记录
   const 回复块 = buildMealReply(ctx, info.dir, rec, words.归属日期, block, advice, 全天建议, 饮食建议);
   return Object.assign(
     { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
@@ -1308,7 +1306,7 @@ function dayComplete(ctx, opts) {
   return { 记录: rec, 日期: date, 文件: 'data/' + ctx.schema.记录.日确认.文件 };
 }
 
-// ---------- 3b. plan add：「明天怎么调整」的分析落盘（批次 09d） ----------
+// ---------- 3b. plan add：「明天怎么调整」的分析落盘 ----------
 // 助手先跑 bw plan（只读）拿前 6 天的材料，按 references/近7天分析框架.md 写好六块，再用本命令落盘：
 // 一行一个 --参数（--能量 --蛋白 --膳食纤维 --明天的深蓝浅蓝 --吃得多样吗 --打卡），可重复传，先写的在上。
 // 依据日期由脚本算（前 6 天，不含今天，和 bw plan 同一份材料、同一个「今天」口径），不接受手工传。
@@ -1392,7 +1390,7 @@ function whereWords(dt, slot) {
   return { 归属日期: date, 归到: slot, 算在: day === '今天' ? slot : day + slot, 记在: day === '今天' ? '今天' + slot : day + slot };
 }
 
-// 单日上限那句话（拍卡记份数和更正被拒时用）。负责人 2026-12-06（第二条指令第 2 点）：拒绝话改成用户听得懂的，
+// 单日上限那句话（拍卡记份数和更正被拒时用）。拒绝话用用户听得懂的说法，
 // 「深蓝今天已经记满 3 份，这一份没有记。」浅蓝同理。
 // 拍卡记份数、更正都用这一句，改口径只改这里。尾巴按场景传：拍卡记份数是「这一份没有记」，更正是「这一条没有更正」。
 // 给建议（suggest add）不用这一句：它数的是已记加已建议，有自己的句子，见 suggestCapSentence。
@@ -1400,17 +1398,16 @@ function capSentence(产品, cap, date, 尾巴) {
   return 产品 + dayWord(date) + '已经记满 ' + cap + ' 份，' + 尾巴;
 }
 
-// 给建议时单日上限的那句话。负责人 2026-12-06（第三条指令）：给建议数的是「已记 + 已建议」，
-// 改成「深蓝今天已记 X 份、已建议 Y 份，已到 3 份上限，不再建议」这类说清楚的话，不再和拍卡的拒绝话共用一句。
-// 已经到上限：后半句是负责人的原话。还没到、只是这一次建议的份数会超：后半句是仓库 AI 定的，说清最多还能建议几份
-// （06c 报告「自己定的细节」）。记的不是今天时，日期的说法和拍卡记份数一样。
+// 给建议时单日上限的那句话：给建议数的是「已记 + 已建议」，
+// 话是「深蓝今天已记 X 份、已建议 Y 份，已到 3 份上限，不再建议」这类说清楚的话，不再和拍卡的拒绝话共用一句。
+// 还没到、只是这一次建议的份数会超：说清最多还能建议几份。记的不是今天时，日期的说法和拍卡记份数一样。
 function suggestCapSentence(产品, cap, date, recorded, suggested, thisTime) {
   const head = 产品 + dayWord(date) + '已记 ' + recorded + ' 份、已建议 ' + suggested + ' 份，';
   if (recorded + suggested >= cap) return head + '已到 ' + cap + ' 份上限，不再建议';
   return head + '最多还能建议 ' + (cap - recorded - suggested) + ' 份，这次要建议 ' + thisTime + ' 份，超过了上限，这条建议没有记下';
 }
 
-// 记产品之前的两道检查（负责人 2026-12-06 走查修复指令，以及同日第二条指令第 3、4 点、第三条指令）。
+// 记产品之前的两道检查。
 // 这两道检查挡在写入这一层，不只靠建议接口。拍卡记份数每次都查；更正产品服用的记录每次都查，只改时间也查。
 // 拒绝时不写记录、不复制照片。config/calc.json 读不出来时直接报错、不写入：这两道检查不能悄悄跳过
 // （给建议那边读不到就不查，这里不一样，是有意的）。
@@ -1436,7 +1433,7 @@ function assertNoProductAllergy(ctx, all, 产品, 尾巴) {
 
 // 第二道：单日上限。这一天这款产品已记的份数到了上限，不再记。数在 config/calc.json 的「单日上限」。
 // 只数已记的份数（拍过卡、还没被更正或撤销的），和当日账本的「已服用」是同一个数；
-// 已建议还没打卡的份数不在这里扣（负责人 2026-12-06 第二条指令第 1 点：保持）。
+// 已建议还没打卡的份数不在这里扣。
 // excludeId：正在被更正的那一条的编号，只有更正时传。数份数时不数它自己，因为更正写下去以后它就被新的那一条替代了。
 // 所以同一天里只改钟点，不会被它自己占着的那个份数拦住；挪到另一天，则按那一天已记的份数算。
 // 「那一天」按归属日期算（日界线凌晨 4 点）：凌晨 1 点喝的那一份占的是前一天的名额。
@@ -1463,7 +1460,7 @@ function productAdd(ctx, opts) {
   const all = q.withStatus(loaded.records);
 
   const 产品 = a.reqStr(opts, '产品');
-  // 第一道：乳过敏。和几点喝的无关，在问时间之前就查（负责人 2026-12-06 第二条指令第 4 点：过敏直接拒，不问时间）。
+  // 第一道：乳过敏。和几点喝的无关，在问时间之前就查：过敏直接拒，不问时间。
   assertNoProductAllergy(ctx, all, 产品, '这一份没有记');
   const photoFiles = a.many(opts, '照片');
   const timeInfo = resolveEventTime(opts, photoFiles);
@@ -1528,7 +1525,7 @@ function productAdd(ctx, opts) {
   store.append(fileOf(info.dir, ctx.schema, '产品服用'), [rec]);
   if (statusChange) store.append(fileOf(info.dir, ctx.schema, '建议状态变更'), [statusChange]);
 
-  // 批次 09：晚餐后窗口的产品打卡会改变全天蛋白 / 纤维，按写入后的数据重写全天建议（「接下来怎么吃」）。兜住：出错不影响这条打卡
+  // 晚餐后窗口的产品打卡会改变全天蛋白 / 纤维，按写入后的数据重写全天建议（「接下来怎么吃」）。兜住：出错不影响这条打卡
   let 全天建议;
   try {
     全天建议 = writeDinnerAdvice(ctx, info.dir, belongDate(timeInfo.发生时间));
@@ -1543,7 +1540,7 @@ function productAdd(ctx, opts) {
     全天建议,
     文件: 'data/' + ctx.schema.记录.产品服用.文件
   };
-  // 09e：晚餐后重算写入了 → 回复稿给重算后的状态（示例 2.5 的两三行，不出段标题、不出能量）
+  // 晚餐后重算写入了 → 回复稿给重算后的状态（两三行，不出段标题、不出能量）
   if (全天建议.结果 === '已写入') {
     try {
       res.回复稿 = buildProductReply(全天建议, targets.loadCalc(ctx.skillDir));
@@ -1551,7 +1548,7 @@ function productAdd(ctx, opts) {
       res.回复稿 = null;
     }
   }
-  // 算在哪一餐：深蓝、浅蓝按同一张钟点表（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节），回复里都要说出来。
+  // 算在哪一餐：深蓝、浅蓝按同一张钟点表，回复里都要说出来。
   //   早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前。上午加餐、下午加餐那两段只计入全天（只计入全天 = true），睡前那一段不加这句。
   // 和当日账本用同一段配置（calc.json 的「钟点分界」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
   // 单日上限、乳过敏和归哪一餐无关，照查。
@@ -1559,14 +1556,14 @@ function productAdd(ctx, opts) {
   return Object.assign(res, whereWords(timeInfo.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
 }
 
-// ---------- 4a. weight add（体重卡，第 8 步 / 批次 08，体重卡定义 v1.0） ----------
+// ---------- 4a. weight add（体重卡） ----------
 // 体重、体脂率、腰围三选一必填；体脂率、腰围只在用户主动说时写。存 kg：报「斤」的脚本按 ÷2 存，回复两个单位都说。
-// 时间照 06e，但两处不同（定义 3.3）：没有拍摄时间不问，取脚本给的当前时间、标「推定」；不进账本、不进节点。
-// 写入后判体重联动（3.6.3）：满足条件就追加档案快照（自动更新、不先问，说清楚、可撤回），
+// 时间照饮食、产品那一套判断（resolveEventTimeDecision），但两处不同：没有拍摄时间不问，取脚本给的当前时间、标「推定」；不进账本、不进节点。
+// 写入后判体重联动：满足条件就追加档案快照（自动更新、不先问，说清楚、可撤回），
 // 用户带 --目标不变 true 是「目标先不变」：追加一条恢复原基准的快照，下次满足条件前不再自动更新（压制见 lib/weight.js）。
-// 参考体重到达目标体重时问一次要不要换目标（3.6.5）：14 天以内问过就不重复问（记录上的「问换目标」标记，自定细节，见批次报告）。
+// 参考体重到达目标体重时问一次要不要换目标：14 天以内问过就不重复问（记录上的「问换目标」标记）。
 
-// 数和单位（定义 3.2）。合理范围是防手误的技术边界，由仓库 AI 定、不是健康判断，数写在这里：
+// 数和单位。合理范围是防手误的技术边界，不是健康判断，数写在这里：
 //   kg 的合理范围 25～300（成年人能出现的数）；没传 --报数单位 时按 kg 理解，
 //   数字超出这个范围、除以 2 又落回范围里（明显像「斤」）→ 不写入，返回 unit_confirm 让助手问一句「是公斤还是斤？」；
 //   传了 --报数单位 就照传的换算（斤 ÷ 2），换算后超出 schema 的 10～400 拒绝写入。
@@ -1609,9 +1606,9 @@ function resolveWeightValue(opts) {
   return { 体重: raw, 报数单位: 'kg' };
 }
 
-// 时间照 06e（用户说明 → 拍摄时间 → ……），但「都没有」那一步不同（定义 3.3 第 3 条）：不问，取当前时间、标「推定」，
-// 回复里说「记在今天」。拍摄时间晚于现在当作没有（同 06e）；早于前天先确认一句（同 06e，photo_date_confirm）。
-// 「刚称的」= --发生时间 now --时间来源 用户说明（定义 3.3 第 4 条）。
+// 时间照饮食、产品那一套判断（用户说明 → 拍摄时间 → ……），但「都没有」那一步不同：不问，取当前时间、标「推定」，
+// 回复里说「记在今天」。拍摄时间晚于现在当作没有；早于前天先确认一句（photo_date_confirm）。
+// 「刚称的」= --发生时间 now --时间来源 用户说明。
 function resolveWeightTime(opts, photoFiles) {
   const d = resolveEventTimeDecision(opts, photoFiles);
   if (d.kind === 'ok') return { 发生时间: d.发生时间, 时间来源: d.时间来源 };
@@ -1640,7 +1637,7 @@ function appendWeightSnapshot(ctx, info, all, overrides, now) {
     }
   }
   Object.assign(body, overrides);
-  // 头像默认分配（批次 10）：体重联动追加快照也是「档案有修改」，老档案还没有「头像」时跟着补一个（规则 v1.0 §4.3-4）。
+  // 头像默认分配：体重联动追加快照也是「档案有修改」，老档案还没有「头像」时跟着补一个。
   // 种子同样是首条档案 id；调用方给 overrides 里带了「头像」时不覆盖。没有旧档案（tl 为空）就不写。
   if (body.头像 === undefined) {
     const tl = q.profileTimeline(all);
@@ -1658,7 +1655,7 @@ function appendWeightSnapshot(ctx, info, all, overrides, now) {
   return rec;
 }
 
-// 联动更新后回复要用的「新旧对照」（定义 3.6.4）：能量档、蛋白区间各算一遍（旧基准、新基准），
+// 联动更新后回复要用的「新旧对照」：能量档、蛋白区间各算一遍（旧基准、新基准），
 // 只留变了的项目（四舍五入到两位以后一样的不列）。算不出来（档案缺项、配置读不到）时对应的一块是 null。
 function linkage新旧对照(ctx, all, newWeight) {
   let calc = null;
@@ -1690,7 +1687,7 @@ function linkage新旧对照(ctx, all, newWeight) {
         新: newBand ? { 下沿: round(newBand.下沿), 上沿: round(newBand.上沿) } : null
       };
     }
-    // 档名没变、档不存在了（没有减重空间）：说明一句。合并导致的档名变化也在这里说（计算逻辑 §3.3 的落档方向）
+    // 档名没变、档不存在了（没有减重空间）：说明一句。合并导致的档名变化也在这里说
     if (!newSlot.所选 && newSlot.所选档) {
       out.说明 = '「' + newSlot.所选档 + '」这一档在新体重下放不下，每日目标暂时算不出来；重新选一档就能算，跟我说一声就行。';
     } else if (out.能量档 && out.能量档.档名变了) {
@@ -1700,8 +1697,8 @@ function linkage新旧对照(ctx, all, newWeight) {
   return out;
 }
 
-// 「问换目标」的判断（定义 3.6.5，Q10）：参考体重到达（或越过）目标体重时问一次；
-// 之前问过、还不满两周的不重复问。问过没问过看体重记录上的「问换目标」标记（自定细节，见批次报告）。
+// 「问换目标」的判断：参考体重到达（或越过）目标体重时问一次；
+// 之前问过、还不满两周的不重复问。问过没问过看体重记录上的「问换目标」标记。
 function reachTargetAsk(ctx, all, link, now) {
   const base = weightLib.baselineOf(all);
   if (!base || base.方向 === '维持' || typeof base.目标体重 !== 'number' || link.参考体重 === null) return { 问: false, 原话: null, 到达: false };
@@ -1765,7 +1762,7 @@ function weightAdd(ctx, opts) {
     assertValid(ctx.schema, '体重', rec);
   }
 
-  // 联动判定（判的时候把这一条当最新数据，定义 3.6.3）
+  // 联动判定（判的时候把这一条当最新数据）
   const link = weightLib.evaluateLinkage(all, rec);
 
   // 到达目标要不要问（3.6.5）；问的话写进这条记录的「问换目标」标记
@@ -1781,7 +1778,7 @@ function weightAdd(ctx, opts) {
     const day = belongDate(rec.发生时间);
     res.记在 = dayWord(day).trim();
     res.归属日期 = day;
-    // 回复要用的数（定义第 5 节）：复述、和上次比、距目标。全部照算好的说，不做任何评价
+    // 回复要用的数：复述、和上次比、距目标。全部照算好的说，不做任何评价
     const withWeight = link.每日值.filter((d) => typeof d.体重 === 'number');
     const cur = withWeight[withWeight.length - 1];
     const prevDaily = withWeight.length >= 2 ? withWeight[withWeight.length - 2] : null;
@@ -1906,7 +1903,7 @@ function supplementAdd(ctx, opts) {
   return { 记录: rec, 文件: 'data/' + ctx.schema.记录.补剂.文件 };
 }
 
-// ---------- 6. suggest add（第 6 步营养卡起是首期命令） ----------
+// ---------- 6. suggest add（营养卡，首期命令） ----------
 function assertSuggestionLimits(ctx, all, date, advice, replaced) {
   if (!advice.length) return;
   let calc = null;
@@ -1925,7 +1922,7 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     const cap = calc.单日上限[item.产品];
     const next = (used[item.产品] || 0) + item.份数;
     if (typeof cap === 'number' && next > cap) {
-      // 给建议的拒绝话是单独一句（负责人 2026-12-06 第三条指令），说清这一天已记几份、已建议几份。
+      // 给建议的拒绝话是单独一句，说清这一天已记几份、已建议几份。
       // 已记 = 拍过卡的份数；已建议 = 这里数进去的建议份数（已经扣掉这次被替代的旧建议）。
       const recorded = counts.已服用[item.产品] || 0;
       const suggested = Math.max(0, (used[item.产品] || 0) - recorded);
@@ -1979,7 +1976,7 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     }
   }
 
-  // 所选档的上沿按「那一天有效的档案」算（负责人 2026-12-06《打卡后自动更新执行指令》已定 Q3，和当日账本用的同一条）；
+  // 所选档的上沿按「那一天有效的档案」算（和当日账本用的同一条）；
   // 过敏照旧按当前档案查（见 assertNoProductAllergy）。
   const slot = targets.computeTargets(q.profileOn(all, date), calc);
   if (slot.可用 && slot.所选 && contentKnown) {
@@ -2037,7 +2034,7 @@ function suggestAdd(ctx, opts) {
   const now = nowIso();
   const dt = a.has(opts, '发生时间') ? a.parseDtArg(a.one(opts, '发生时间'), '--发生时间') : now;
 
-  // 找同一天要被替代的旧建议，同时保护已经标为「计划」的建议不被自动替代（开发说明 v1.1 第 10.4 节）
+  // 找同一天要被替代的旧建议，同时保护已经标为「计划」的建议不被自动替代
   const toReplaceMap = new Map();
   for (const id of a.many(opts, '替代')) {
     const old = q.findById(all, id);
@@ -2091,7 +2088,7 @@ function suggestAdd(ctx, opts) {
   return { 记录: rec, 替代了: changes.map((c) => c.建议编号), 状态变更记录: changes, 文件: 'data/' + ctx.schema.记录.建议.文件 };
 }
 
-// ---------- 7. suggest status（第 6 步营养卡起是首期命令） ----------
+// ---------- 7. suggest status（营养卡，首期命令） ----------
 function suggestStatus(ctx, opts) {
   a.checkAllowed(opts, ['id', '新状态', '替代编号', '原因']);
   const info = ensureDataDir(ctx.dataDir);
@@ -2100,10 +2097,10 @@ function suggestStatus(ctx, opts) {
 
   const sugId = a.reqStr(opts, 'id');
   const 新状态 = a.reqStr(opts, '新状态');
-  // 「已被替换」只由写入命令在晚餐后的全天建议落账时自动追加（07h）；人工入口不收（批次 10，负责人指令）。
+  // 「已被替换」只由写入命令在晚餐后的全天建议落账时自动追加；人工入口不收。
   // 挡在最前面：传了直接报错，不产生任何写入。自动路径（writeDinnerAdvice）自己拼记录，不走这里，不受影响。
   if (新状态 === '已被替换') {
-    throw new DataError('invalid_arg', '「已被替换」不由人工写入：它是晚餐后全天建议落账时由命令自动追加的（07h）。人工改状态请用 已服用 / 已取消 / 被替代', { 新状态 });
+    throw new DataError('invalid_arg', '「已被替换」不由人工写入：它是晚餐后全天建议落账时由命令自动追加的。人工改状态请用 已服用 / 已取消 / 被替代', { 新状态 });
   }
   const sug = q.findById(all, sugId);
   if (!sug) throw new DataError('suggestion_not_found', '找不到这条建议：' + sugId, { id: sugId });
@@ -2139,7 +2136,6 @@ function suggestStatus(ctx, opts) {
 const UNDOABLE_TYPES = ['产品服用', '体重'];
 
 // 撤销一条记录：追加一条「撤销」记录，和被撤销的记录放在同一个文件里；被撤销的那一行不动，读取时不再计入。
-// 负责人 2026-12-05 对第 5 步报告待确认第 6 条的答复：追加一条撤销记录，旧记录不动，读取时不计入。
 function undoRecord(ctx, opts) {
   a.checkAllowed(opts, ['id', '撤销']);
   // 数据目录都不存在时直接报找不到，不为了撤销去建目录
@@ -2179,7 +2175,7 @@ function undoRecord(ctx, opts) {
     撤销的类型: old.类型,
     文件: 'data/' + ctx.schema.记录[old.类型].文件
   };
-  // 批次 09：撤销产品服用落在晚餐后窗口时，按撤销后的数据重写全天建议（「接下来怎么吃」）
+  // 撤销产品服用落在晚餐后窗口时，按撤销后的数据重写全天建议（「接下来怎么吃」）
   if (old.类型 === '产品服用') {
     try {
       res.全天建议 = writeDinnerAdvice(ctx, info.dir, belongDate(old.发生时间));
@@ -2258,10 +2254,10 @@ function correctRecord(ctx, opts) {
     for (const n of NUTRIENTS) {
       if (a.has(opts, n)) { rec.估算[n] = a.parseNum(a.one(opts, n), '--' + n); changed = true; }
     }
-    // 07g 聚餐字段：平分比例和份量依据也可以更正
+    // 聚餐字段：平分比例和份量依据也可以更正
     if (a.has(opts, '进食比例')) { rec.进食比例 = a.parseNum(a.one(opts, '进食比例'), '--进食比例'); changed = true; }
     if (a.has(opts, '份量依据')) { rec.份量依据 = a.one(opts, '份量依据'); changed = true; }
-    // 批次 09 多样性：克数可以更正；没传的原样保留（拷贝旧记录时已经带上）
+    // 多样性：克数可以更正；没传的原样保留（拷贝旧记录时已经带上）
     if (a.has(opts, '多样性-绿叶克数') || a.has(opts, '多样性-水果克数')) {
       const div = rec.多样性 && typeof rec.多样性 === 'object' ? Object.assign({}, rec.多样性) : { 绿叶克数: 0, 水果克数: 0 };
       if (a.has(opts, '多样性-绿叶克数')) div.绿叶克数 = a.parseNum(a.one(opts, '多样性-绿叶克数'), '--多样性-绿叶克数');
@@ -2381,10 +2377,10 @@ function correctRecord(ctx, opts) {
   rec.schema = ctx.schema.版本;
 
   assertValid(ctx.schema, type, rec);
-  // 更正产品服用的记录（负责人 2026-12-06 第二条指令第 3 点：改换产品也查；同日第三条指令：只改时间、把记录挪到已记满的那天也要拦）。
+  // 更正产品服用的记录（改换产品也查；只改时间、把记录挪到已记满的那天也要拦）。
   // - 单日上限：每一次更正都查，只改时间、只换照片也查。上限按更正后的时间算，被更正的这一条自己不数：
   //   同一天里只改钟点不会被拦（它本来就占着这一天的一个份数）。
-  // - 乳过敏：只拦「更正为深蓝」，也就是原来不是深蓝、更正以后是深蓝（同日第四条指令第 3 条）。
+  // - 乳过敏：只拦「更正为深蓝」，也就是原来不是深蓝、更正以后是深蓝。
   //   深蓝的记录只改时间、只换照片，或者 --产品 传的还是深蓝（产品没变），不查，放行。
   // 被拒时不写更正记录、不存照片。
   if (type === '产品服用') {
@@ -2408,11 +2404,11 @@ function correctRecord(ctx, opts) {
     const slot = productSlotName(rec.发生时间, ctx.skillDir);
     Object.assign(res, whereWords(rec.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
   }
-  // 07g：改了蛋白、膳食纤维、餐次、蛋白节点或时间的饮食记录，重判这一餐的单餐建议（撤回或保留）；只换照片、只改别的字段不用复查
+  // 改了蛋白、膳食纤维、餐次、蛋白节点或时间的饮食记录，重判这一餐的单餐建议（撤回或保留）；只换照片、只改别的字段不用复查
   if (type === '饮食' && ['蛋白', '膳食纤维', '餐次', '蛋白节点', '发生时间'].some((k) => a.has(opts, k))) {
     res.建议复查 = rejudgeMealAdvice(ctx, info.dir, all, old, rec);
   }
-  // 体重卡（第 8 步）：体重记录更正后带着新数复查联动——只在返回里报告状态，不自动更新基准（那是 weight add 的事）
+  // 体重卡：体重记录更正后带着新数复查联动——只在返回里报告状态，不自动更新基准（那是 weight add 的事）
   if (type === '体重' && ['体重', '体脂率', '腰围', '发生时间'].some((k) => a.has(opts, k))) {
     const judge = weightLib.evaluateLinkage(q.withStatus(q.loadData(info.dir).records), null);
     res.联动复查 = {
@@ -2429,7 +2425,7 @@ function correctRecord(ctx, opts) {
           : (judge.原因 || '更正后的参考体重没到更新条件，基准体重不变')
     };
   }
-  // 批次 09：饮食、产品服用的更正落在晚餐后窗口时，按更正后的数据重写全天建议（「接下来怎么吃」）
+  // 饮食、产品服用的更正落在晚餐后窗口时，按更正后的数据重写全天建议（「接下来怎么吃」）
   if (type === '饮食' || type === '产品服用') {
     try {
       res.全天建议 = writeDinnerAdvice(ctx, info.dir, belongDate(rec.发生时间));
@@ -2437,7 +2433,7 @@ function correctRecord(ctx, opts) {
       res.全天建议 = dinnerAdviceError(e);
     }
   }
-  // 09e：更正后的回复稿。饮食更正照记一餐的格式给（【这一餐】起的整份）；产品更正在晚餐后重算写入时给全天口径的两三行。
+  // 更正后的回复稿。饮食更正照记一餐的格式给（【这一餐】起的整份）；产品更正在晚餐后重算写入时给全天口径的两三行。
   // 兜住：出错不影响已经写下的更正。
   try {
     if (type === '饮食') {

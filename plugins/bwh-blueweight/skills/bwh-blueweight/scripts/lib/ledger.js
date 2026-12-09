@@ -1,7 +1,7 @@
 'use strict';
 // 当日账本、周报、月报。只从 data/ 算，不读派生文件。
 // 参数是占位时，用到它的那一行输出 null，参数名记进「暂未覆盖」，不报错。
-// 分期：当日账本（buildDay，`bw ledger`）从第 6 步（营养卡）起是首期用的；周报、月报（buildPeriod）仍是第二期的内容。
+// 分期：当日账本（buildDay，`bw ledger`）是首期用的；周报、月报（buildPeriod）仍是第二期的内容。
 // 代码已经写好、测试能过，留着不删。首期还会间接用到它：lib/view.js 生成查看页时调用 buildDay、buildPeriod 等，所以不能卸下这个模块。
 
 const path = require('path');
@@ -15,9 +15,9 @@ const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
 const PRODUCTS = ['深蓝', '浅蓝'];
 const CONTENT_PARAM = { 深蓝: '深蓝每份含量', 浅蓝: '浅蓝每份含量' };
-// 目标那一行用到的参数（开发说明 v1.1 第 6.2 节）
+// 目标那一行用到的参数
 const TARGET_PARAMS = ['每日能量下限', '每日能量目标下限', '每日能量目标上限', '能量每日上限', '每日蛋白目标下限', '每日蛋白目标上限', '蛋白每日上限', '碳水分配', '碳水每日上限', '脂肪分配', '膳食纤维目标'];
-// 剩余餐次预算要用的参数（开发说明 v1.1 第 6.3 节）。这一行第 2 步只列出缺什么，不算。
+// 剩余餐次预算要用的参数。这一行只列出缺什么，不算。
 const BUDGET_PARAMS = ['早餐能量比例', '午餐能量比例', '晚餐能量比例', '加餐能量比例', '剩余餐次预算计入方式'];
 
 function round(x) {
@@ -182,7 +182,7 @@ function buildDay(all, date, params, asOfValue, timeline) {
     productNutrients[n] = v === null ? null : round(v);
   }
 
-  // 目标按「这一天有效的档案」算（负责人 2026-12-06《打卡后自动更新执行指令》已定 Q3）：改档案只影响改的那天及以后，
+  // 目标按「这一天有效的档案」算：改档案只影响改的那天及以后，
   // 改之前的日子照旧。用的哪一条档案写在「档案记录」里，所以派生文件能从 data/ 原样重建。
   const profile = q.profileOn(all, date, timeline);
   const slot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: '目标配置没读到，这一项暂时算不了；重新安装或更新 BlueWeight 再试，已经记的饮食和打卡不受影响。' };
@@ -190,7 +190,7 @@ function buildDay(all, date, params, asOfValue, timeline) {
   const intake = targets.accumulateIntake(meals, dayProducts, calc || {}, content);
   const confirmed = q.dayConfirmation(all, date) === true;
   const verdict = targets.dayVerdict(slot, intake, confirmed, calc || {}, counts.已服用);
-  // 面板的「记录条数」（修订单 §3.5）：当天没撤销的餐食、产品、体重记录条数（按归属日期）。成就只看记录行为。
+  // 面板的「记录条数」：当天没撤销的餐食、产品、体重记录条数（按归属日期）。成就只看记录行为。
   let weightCount = 0;
   for (const w of q.effective(all, '体重')) if (q.belongDay(w) === date) weightCount += 1;
   const recordCount = meals.length + dayProducts.length + weightCount;
@@ -205,13 +205,13 @@ function buildDay(all, date, params, asOfValue, timeline) {
     计算基准时间: asOfValue === undefined ? q.asOf(all) : asOfValue,
     计算基准说明: '数据截止时间：所有记录里最晚的记录时间。派生文件只由 data/ 决定，所以重新生成得到的结果完全一样。',
     完整: q.dayConfirmation(all, date),
-    // 这一天的账本用的是哪一条档案（同上指令 Q3）；没有档案时是 null
+    // 这一天的账本用的是哪一条档案（见上）；没有档案时是 null
     档案记录: profile ? profile.id : null,
     目标: targetsRow,
     能量槽: slot,
     含产品摄入: intake,
     全天判断: verdict,
-    // 健康面板的显示层数据（批次 09，修订单 §3）：状态词、比例、格数由脚本算好，页面只画不算
+    // 健康面板的显示层数据：状态词、比例、格数由脚本算好，页面只画不算
     面板: panel.dayPanel(slot, intake, meals, calc, recordCount),
     目标版本: null,
     所用条目: usedEntries(params),
@@ -230,10 +230,10 @@ function buildDay(all, date, params, asOfValue, timeline) {
         识别: m.识别,
         来源: m.来源 === undefined ? null : m.来源,
         提交方式: m.提交方式 === undefined ? null : m.提交方式,
-        // 07g 多人同桌按人数平分：比例和份量依据跟着记录走，读的时候原样带出，没有就是 null
+        // 多人同桌按人数平分：比例和份量依据跟着记录走，读的时候原样带出，没有就是 null
         进食比例: m.进食比例 === undefined ? null : m.进食比例,
         份量依据: m.份量依据 === undefined ? null : m.份量依据,
-        // 批次 09 多样性格子的原料：克数在记录里，格数由 lib/panel.js 统一算
+        // 多样性格子的原料：克数在记录里，格数由 lib/panel.js 统一算
         多样性: m.多样性 === undefined ? null : m.多样性,
         折干豆克数: m.折干豆克数 === undefined ? null : m.折干豆克数,
         折算来源: m.折算来源 === undefined ? null : m.折算来源,
@@ -251,7 +251,7 @@ function buildDay(all, date, params, asOfValue, timeline) {
     当日缺口: nulls,
     距上限余量: nulls,
     暂未覆盖: [...missing].sort(),
-    待开发: ['剩余餐次预算（要先定「现在」之后还有哪些餐次、按哪个目标算；第 6 步做）']
+    待开发: ['剩余餐次预算（要先定「现在」之后还有哪些餐次、按哪个目标算）']
   };
 }
 

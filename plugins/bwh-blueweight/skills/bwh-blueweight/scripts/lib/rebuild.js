@@ -1,5 +1,5 @@
 'use strict';
-// 派生文件和查看页的重建（负责人 2026-12-06《打卡后自动更新执行指令》第 2、3、4 节）。
+// 派生文件和查看页的重建。
 //   写入命令成功以后，bw.js 在同一次调用里调用这里的 afterWrite：全量重建目标、所有日期的账本和摘要、周报、查看页数据。
 //   bw view 也走这里的 rebuild，作手动兜底。两条路是同一段代码，只从 data/ 算、不含系统时钟，所以得到的文件逐字节一样。
 //   每个文件都先写临时文件（同一个目录里），再改名替换，页面不会读到写了一半的文件。
@@ -19,7 +19,7 @@ const { DataError, DATA_FILES } = require('./datadir');
 // 查看页外壳的名字；数据文件的位置在 view.DATA_FILE_REL（派生/查看页数据.js）。都是数据目录下的相对路径。
 const SHELL_NAME = '查看记录.html';
 const TEMPLATE = path.join('templates', SHELL_NAME);
-// 「查看页这次没更新」时让助手加的那一句（同指令第 2 节的原话）。返回里的字段名是「回复时加一句」。
+// 「查看页这次没更新」时让助手加的那一句。返回里的字段名是「回复时加一句」。
 const NOT_UPDATED_SENTENCE = '查看页这次没更新，下次记录时会自动补上。';
 
 // 临时文件的名字里带这一段。目标被别的程序占着时（Windows 上改名会报 EPERM / EBUSY / EACCES）稍等再试几次。
@@ -119,7 +119,7 @@ function dataFilePath(dir) {
   return path.join(dir, ...view.DATA_FILE_REL.split('/'));
 }
 
-// data/ 五个固定文件加上 分析.jsonl（09d，不在 DATA_FILES 里）的大小和修改时间。重建期间它变了，
+// data/ 五个固定文件加上 分析.jsonl（不在 DATA_FILES 里）的大小和修改时间。重建期间它变了，
 // 说明别的进程刚写了一条记录，这一轮算的是旧数据。分析.jsonl 不在就记 '-'。
 function dataStamp(dir) {
   const parts = [];
@@ -162,19 +162,19 @@ function rebuildOnce(skillDir, dir, 派生, dirs, template) {
   const all = q.withStatus(loaded.records);
   const params = loadParams(skillDir);
   const asOf = q.asOf(all);
-  // 分析记录（09d「明天怎么调整」）不在 DATA_FILES 里，单独读；坏行的问题和 data/ 的问题一起给页面
+  // 分析记录（「明天怎么调整」）不在 DATA_FILES 里，单独读；坏行的问题和 data/ 的问题一起给页面
   const analyses = analysis.loadAnalyses(dir);
   const problems = loaded.problems.concat(analyses.problems);
 
   // 先在内存里算好全部内容，再落盘
   const page = view.pageData(all, params, asOf, problems, analyses.records);
   const embedded = Object.assign({}, page);
-  // 不嵌进查看页数据的两块（09d 记录页改版）：「周对比」（记录页删了页首周对比；派生/周报照旧生成）和
+  // 不嵌进查看页数据的两块：「周对比」（记录页删了页首周对比；派生/周报照旧生成）和
   // 「建议」（记录页删了「建议」区块；派生/摘要还在用，page.建议 保留）。周对比的旧开关 BWH_SHOW_WEEK 一并取消。
   delete embedded.周对比;
   delete embedded.建议;
   const plan = [{ file: path.join(派生, '目标.json'), text: jsonText(ledger.buildGoal(all, params)), label: '派生/目标.json' }];
-  // 派生/体重.json（体重卡定义 v1.0 第 4 节，第 8 步并进 07a 的写入后自动重建；可删可重建）
+  // 派生/体重.json（可删可重建）
   plan.push({ file: path.join(派生, '体重.json'), text: jsonText(weight.buildDerived(all)), label: '派生/体重.json' });
   const ledgerNames = [];
   const summaryNames = [];

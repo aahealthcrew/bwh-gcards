@@ -1,0 +1,82 @@
+BWHcards · bwh-gcards（BlueWeight 健康卡片插件）
+Copyright (c) 2026 BlueWellnessHub
+
+本仓库内容按以下三层许可分发：
+
+================================================================================
+
+一、代码：MIT License
+
+适用于：所有源代码与配置——plugins/ 与 tests/ 下的 .js、.json、.md（技能说明
+与文档）、.html（查看页模板的代码部分），以及根目录与插件目录的
+.claude-plugin/ 清单、.gitattributes、.gitignore。
+
+MIT License
+
+Copyright (c) 2026 BlueWellnessHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+
+二、卡面与美术素材：CC BY-NC 4.0
+
+适用于：plugins/**/assets/（卡面图片），以及以任何形式（独立文件、data: URI、
+脚本内嵌）随本仓分发的美术素材——像素精灵图、头像、卡面图形。
+
+除 BlueWellnessHub（权利人）外，这部分以「署名-非商业性使用 4.0 国际」
+（CC BY-NC 4.0）许可：
+
+- 允许：复制、分发、展示、改编，须署名（BWHcards 项目及本项目要求的署名形式）。
+- 禁止：将素材或改编素材用于商业目的。
+- 完整文本：https://creativecommons.org/licenses/by-nc-4.0/legalcode
+  （中文参考：https://creativecommons.org/licenses/by-nc-4.0/deed.zh）
+
+权利人自己的使用不受上述限制。
+
+================================================================================
+
+三、字体：按自身开源许可
+
+查看页模板内嵌 Fusion Pixel 12px Proportional SC（SIL OFL 1.1，© TakWolf）等
+开源字体。字体不因本文件改变许可，仍按其自身许可执行；许可全文（另含素材包内
+Ark Pixel、Cubic 11、M+ 点阵等的许可）见
+plugins/bwh-blueweight/assets/fonts/LICENSE，该文件必须随本仓及任何分发副本
+保留。
+
+================================================================================
+
+四、数据引用说明
+
+config/calc.json、config/ul.json 中的营养参考值引自公开标准 WS/T 578 系列
+（条款出处写在文件内），按事实数据处理，不属上述许可授予或保留的范围。
+
+================================================================================
+
+五、分界速查表
+
+| 内容                                              | 许可                              |
+|---------------------------------------------------|-----------------------------------|
+| plugins/**/*.js、.json、.md、.html（代码与文档）  | MIT                               |
+| tests/**                                          | MIT                               |
+| 根目录 .claude-plugin/、.gitattributes、.gitignore| MIT                               |
+| plugins/**/assets/**（卡面图片）                  | CC BY-NC 4.0                      |
+| 模板内嵌像素精灵图、头像、data: URI 内嵌图像      | CC BY-NC 4.0                      |
+| 模板内嵌字体（Fusion Pixel 等）                   | 各自开源字体许可（见 assets/fonts/LICENSE） |
+| WS/T 578 数值引用                                 | 事实数据，附条款出处              |

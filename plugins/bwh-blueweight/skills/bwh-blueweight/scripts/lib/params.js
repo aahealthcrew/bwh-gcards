@@ -35,7 +35,7 @@ function take(params, name, missing) {
   return v;
 }
 
-// 某个参数在等什么（待导入 / 负责人决策）和对应的条目名；没有这一项时返回 null
+// 某个参数在等什么（待导入 / 待决策）和对应的条目名；没有这一项时返回 null
 function paramMeta(params, name) {
   const entry = params[name];
   if (!entry) return null;

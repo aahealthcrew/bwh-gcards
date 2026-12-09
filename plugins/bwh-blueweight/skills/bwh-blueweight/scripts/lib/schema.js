@@ -167,7 +167,7 @@ function validateRecord(schema, type, rec) {
     errors.push({ 字段: '照片摘要', 问题: '「照片」和「照片摘要」的个数要一样' });
   }
   // 识别自检的「第二次仍没对上」「原因」说的是第二次评估里的事：只在做了第二次评估（触发第二次是 true）时才能写。
-  // 负责人 2026-12-07 对 07b 报告的答复第 3、4 条。写入和 validate 走的是同一条检查
+  // 写入和 validate 走的是同一条检查
   if (type === '饮食' && isPlainObject(rec.自检)) {
     for (const name of SELF_CHECK_SECOND_ONLY) {
       if (rec.自检[name] !== undefined && rec.自检.触发第二次 !== true) {
@@ -175,7 +175,7 @@ function validateRecord(schema, type, rec) {
       }
     }
   }
-  // 饮食、产品服用等记录的发生时间必须写明来源（开发说明 v1.1 第 10.1 节）；只有「时间来源为空的类型」里列的可以写 null
+  // 饮食、产品服用等记录的发生时间必须写明来源；只有「时间来源为空的类型」里列的可以写 null
   const nullSource = Boolean(schema.时间来源为空的类型 && Array.isArray(schema.时间来源为空的类型.类型) && schema.时间来源为空的类型.类型.includes(type));
   if (!nullSource && (rec.时间来源 === undefined || rec.时间来源 === null)) {
     errors.push({ 字段: '时间来源', 问题: type + ' 记录必须写明时间来源' });

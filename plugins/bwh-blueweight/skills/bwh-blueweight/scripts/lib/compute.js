@@ -3,7 +3,7 @@
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
 // rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
 // view 重建派生文件和查看页（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
-// 分期（以 `bw.js` 每个命令的「期」一栏为准）：ledgerCmd、checkUlCmd 从第 6 步（营养卡）起是首期命令；
+// 分期（以 `bw.js` 每个命令的「期」一栏为准）：ledgerCmd、checkUlCmd（营养卡）是首期命令；
 // weekCmd、monthCmd 是第二期命令（第二期，首期不调用），代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
 
 const fs = require('fs');
@@ -194,7 +194,7 @@ function whereCmd(ctx, opts) {
 }
 
 // ---------- rules add：往用户级设置文件的 permissions.allow 追加两条建议规则 ----------
-// 负责人 2026-12-05 对第 5 步报告待确认第 4 条的答复：规则改由脚本写入，只追加两条规则、写前备份、不把设置文件的内容输出给模型。
+// 规则改由脚本写入：只追加两条规则、写前备份、不把设置文件的内容输出给模型。
 // 做法：
 //   1. 读出用户级设置文件，按严格 JSON 解析；解析不了（带注释、多余逗号等）或结构不对，一律拒绝，文件不动。
 //   2. 只在原文本里插入缺的那几条规则，别的一个字符不动（缩进、换行、键的顺序、别的内容都原样保留）。
@@ -501,7 +501,7 @@ function photoTimeCmd(ctx, opts) {
   return { 文件: res.file, sha256: res.sha256, 字节: res.字节, 拍摄时间: res.拍摄时间, 说明: res.说明 };
 }
 
-// 07f 记一餐预检（只读，负责人 2026-12-07《记一餐提速执行指令》第 3.1 节）：识别以前先拿照片拍摄时间和归餐结果，
+// 记一餐预检（只读）：识别以前先拿照片拍摄时间和归餐结果，
 // 读不到时间好把「时间」作为一个问题并进那一轮追问，不单独多出一轮、也不让写入卡在缺时间上。
 // 不建目录、不写文件、不复制照片；判断和 meal add 写入是同一份（write.js 的 mealPrecheckData → resolveEventTimeDecision）。
 // 约 1 秒：只读一张照片的 EXIF，算一次钟点表。
@@ -556,7 +556,7 @@ function getCmd(ctx, opts) {
   return out;
 }
 
-// ---------- 以下四个是计算命令：ledger、check-ul 是首期命令（第 6 步起）；week、month 是第二期（第二期，首期不调用） ----------
+// ---------- 以下四个是计算命令：ledger、check-ul 是首期命令；week、month 是第二期（首期不调用） ----------
 
 function ledgerCmd(ctx, opts) {
   a.checkAllowed(opts, ['日期']);
@@ -581,9 +581,9 @@ function checkUlCmd(ctx, opts) {
   return res;
 }
 
-// bw plan（批次 09d）：前 6 天（不含今天）的逐日材料，给助手按固定框架（references/近7天分析框架.md）写
-// 「明天怎么调整」用。只给材料，不下结论（09d 指令 §3.3）；只算不写。指令 §3.3 的示例名是 bw week，
-// 但 week 已经是第二期周报的命令（bw.js：子命令一经发布不再改名），所以这组命令叫 plan / plan add。
+// bw plan：前 6 天（不含今天）的逐日材料，给助手按固定框架（references/近7天分析框架.md）写
+// 「明天怎么调整」用。只给材料，不下结论；只算不写。示例名 bw week 已被第二期周报的命令占用
+// （bw.js：子命令一经发布不再改名），所以这组命令叫 plan / plan add。
 // 「今天」按数据截止时间的归属日期算，同一个数据目录每次得到的材料完全一样。
 function planCmd(ctx, opts) {
   a.checkAllowed(opts, []);
@@ -632,7 +632,7 @@ function monthCmd(ctx, opts) {
 
 // ---------- 以上四个是计算命令（week、month 是第二期）；以下是首期命令 ----------
 
-// 手动兜底（负责人 2026-12-06《打卡后自动更新执行指令》第 4 节）：写入命令成功以后已经自动重建，平时不必运行；
+// 手动兜底：写入命令成功以后已经自动重建，平时不必运行；
 // 查看页打不开、数据文件丢了或内容不对时运行一次。和自动重建是同一段代码（lib/rebuild.js），得到的文件逐字节一样。
 function viewCmd(ctx, opts) {
   a.checkAllowed(opts, []);
@@ -720,7 +720,7 @@ function validateCmd(ctx, opts) {
     });
   }
 
-  // data/分析.jsonl（批次 09d）：不在 DATA_FILES 里（老数据目录没有它不算问题），文件在就照 schema 校验一遍。
+  // data/分析.jsonl：不在 DATA_FILES 里（老数据目录没有它不算问题），文件在就照 schema 校验一遍。
   // 编号查重共用上面的 byId；分析不能被更正、不能被撤销，更正自 / 撤销记录指向它会在上面的跨记录检查里报
   const analyses = analysis.loadAnalyses(ctx.dataDir);
   for (const p of analyses.problems) problems.push(p);

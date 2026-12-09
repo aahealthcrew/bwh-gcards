@@ -106,7 +106,7 @@ function parseIntStrict(raw, label) {
 }
 
 // --发生时间 可以写 now（不分大小写），由脚本换成当前时间。
-// 负责人 2026-12-06《照片时间与归餐执行指令》第 1 节：「当前时间」由脚本提供，助手不自己运行取时间的命令。
+// 「当前时间」由脚本提供，助手不自己运行取时间的命令。
 const NOW_WORDS = new Set(['now']);
 
 function parseDtArg(raw, label) {
@@ -118,7 +118,7 @@ function parseDtArg(raw, label) {
 }
 
 // 日期参数里可以写「今天」，由脚本换成「现在」归属的那一天（日界线是凌晨 4 点，凌晨 0 点到 4 点之间「今天」还是前一天）。
-// 负责人 2026-12-06《照片时间与归餐执行指令》第 1 节：当前时间由脚本提供，助手不自己运行取时间的命令。
+// 当前时间由脚本提供，助手不自己运行取时间的命令。
 const TODAY_WORDS = new Set(['今天', 'today', 'now']);
 
 function parseDateArg(raw, label) {

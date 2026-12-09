@@ -1,12 +1,12 @@
 'use strict';
 // 查看页的数据和外壳：只从 data/ 算，删掉或改坏了都能原样重建。落盘在 lib/rebuild.js（写入命令成功以后、bw view 都调用它）。
 // 每次全部重新算，所以同一个数据目录每次得到的文件完全一样。
-// 页面分两个文件（负责人 2026-12-06《打卡后自动更新执行指令》第 3 节）：
+// 页面分两个文件：
 //   查看记录.html       外壳，基本不变，用 <script src> 载入数据文件；
 //   派生/查看页数据.js  数据文件，每次重建都换新的。不用 fetch 读 JSON（file:// 下浏览器一般不允许）。
-// 分期：首期的查看页是「按日期浏览照片、记录、产品打卡」和「当日账本」「今天的三条」。负责人 2026-12-06《打卡后自动更新执行指令》
-// 以后每次写入都重建 派生/（目标.json、账本/、摘要/、周报/）和查看页。周报（派生/周报）是第二期的内容，照旧生成；
-// 查看页里的「周对比」区块随 09d 记录页改版从外壳删掉，数据也不再嵌入（page.周对比 只用来生成派生/周报）。
+// 分期：首期的查看页是「按日期浏览照片、记录、产品打卡」和「当日账本」「今天的三条」。
+// 每次写入都重建 派生/（目标.json、账本/、摘要/、周报/）和查看页。周报（派生/周报）是第二期的内容，照旧生成；
+// 查看页里的「周对比」区块已随记录页改版从外壳删掉，数据也不再嵌入（page.周对比 只用来生成派生/周报）。
 // 「建议」同理：记录页不再显示，不嵌入查看页数据；摘要（派生/摘要）还在用，page.建议 保留。
 
 const path = require('path');
@@ -32,8 +32,8 @@ function pickSuggestion(s) {
   return { id: s.id, 范围: s.范围, 缺口: s.缺口 === undefined ? null : s.缺口, 食物建议: s.食物建议 === undefined ? null : s.食物建议, 产品建议: s.产品建议 === undefined ? [] : s.产品建议, 依据: s.依据, 当前状态: s.当前状态 };
 }
 
-// 「接下来怎么吃」的行给页面的形状（修订单 09b §2.7）：认识的原句拆成 { 色, 状态, 后文 }（「状态」段上色，
-// 冒号或逗号留在「后文」开头）；认不出的旧字符串原样给，页面整行照字符串画、不上色；09b 以后落盘已是
+// 「接下来怎么吃」的行给页面的形状：认识的原句拆成 { 色, 状态, 后文 }（「状态」段上色，
+// 冒号或逗号留在「后文」开头）；认不出的旧字符串原样给，页面整行照字符串画、不上色；落盘已是
 // 对象的行直接放行。只拆 panel.js 里的原句（DINNER_ADVICE_LINES、MEAL_ADVICE_SENTENCES），不模糊匹配。
 function viewLineShapes(行) {
   return (行 === undefined || 行 === null ? [] : 行).map((line) => {
@@ -42,13 +42,13 @@ function viewLineShapes(行) {
   });
 }
 
-// 单餐建议挂到具体那一餐（09c 指令 §2.4，缺口 G2；取代 09b §2.8 按餐次归位的做法）：早、午餐的单餐建议
+// 单餐建议挂到具体那一餐（取代早期按餐次归位的做法）：早、午餐的单餐建议
 // 落盘时带上「关联记录」（那一餐饮食记录的 id，write.js 写入），这里直接按它归位到那一条餐记录下面。
-// 旧建议没有这个字段：不显示在悬停里，也不报错（09c §2.4）。「依据」开头的「单餐触发：餐记录 <编号>」
+// 旧建议没有这个字段：不显示在悬停里，也不报错。「依据」开头的「单餐触发：餐记录 <编号>」
 // 前缀保留，write.js 更正 / 撤销重判时还要用它对账（rejudgeMealAdvice），页面不再用它找餐。
 // 只收还作数的状态（已建议 / 计划 / 已服用 / 已被替换）；已取消、被替代的不出。句子用单餐的两句逐字话
 //（panel.MEAL_ADVICE_SENTENCES）按产品对号，同一条餐记录同一段话只出一条。
-// 形状：{ 归属日期: { 餐记录 id: [ {色, 状态, 后文} ] } }。09c 指令写的 {色, 句子} 落成 09b 已有的拆色形状
+// 形状：{ 归属日期: { 餐记录 id: [ {色, 状态, 后文} ] } }。{色, 句子} 落成已有的拆色形状
 //（「状态」段上色，句子其余留在「后文」），和「接下来怎么吃」的行同一个画法。
 function mealAdviceMap(all) {
   const map = {};
@@ -69,7 +69,7 @@ function mealAdviceMap(all) {
   return map;
 }
 
-// 体重页的换算说明（修订单 09b §2.10，句子照演示页逐字：你说的是「133.6 斤」，助手换算成 66.8 kg 记下）。
+// 体重页的换算说明（句子逐字：你说的是「133.6 斤」，助手换算成 66.8 kg 记下）。
 // 取最新一条报「斤」、带体重值的记录（按归属日期、发生时间排最后）；记录里存的是换算后的 kg，报的斤 = kg × 2
 //（×2 在浮点里是精确的；写入口径「按报数除以 2 存」见 schema 体重.体重）。
 function trim1(v) {
@@ -122,11 +122,11 @@ function pickCorrected(r, replacementByOld) {
   return item;
 }
 
-// 近 7 天格子（修订单 §3.7；09c §2.2 按分段槽规则 v1.1 §4 的段名）：账本「段」→ 页面的格子值（类名照演示页）。
-// 能量 4 种：减重→in、过减重线→slow、超出→over、低→low（增重的达标也画 in：超过目标不提示，Q5）；
+// 近 7 天格子：账本「段」→ 页面的格子值。
+// 能量 4 种：减重→in、过减重线→slow、超出→over、低→low（增重的达标也画 in：超过目标不提示）；
 // 蛋白 3 种：达标→met、超出→over、低→no；纤维 2 种：达标→met、低→no。
 // 算不出来（段为 null、没有面板）是 null，页面画「?」。旧数据（只有「状态」字段）兜底：
-// 「过底线 / 在槽里（还没到目标）」照「还没到」画（09c 续：page.css 的 floor 色格已删，桶名不再用 floor）。
+// 「过底线 / 在槽里（还没到目标）」照「还没到」画（page.css 的 floor 色格已删，桶名不再用 floor）。
 function energyCell(三条, 目标类型) {
   const e = 三条 && 三条.能量;
   const 段 = e && e.段;
@@ -134,7 +134,7 @@ function energyCell(三条, 目标类型) {
   const 状态 = e && e.状态;
   if (!状态 || 状态 === '暂未覆盖') return null;
   if (状态 === '没满') return 'low';
-  // 增重超过目标不提示（Q5）：格子不画「吃多」色，照「到位」画
+  // 增重超过目标不提示：格子不画「吃多」色，照「到位」画
   if (目标类型 === '增重') return 'in';
   if (状态 === '溢出') return 'over';
   return 'in';
@@ -160,11 +160,11 @@ function fiberCell(条) {
   return null;
 }
 
-// 近 7 天一页的数据（修订单 §3.7；09c §2.2 按分段槽规则 v1.1 §4 的段名；09d §3 起格子口径改「够两餐」）。
+// 近 7 天一页的数据（格子口径是「够两餐」）。
 // 完整日 = 那天至少两次正餐打卡（早餐、午餐、晚餐；「早午餐」这类正餐说法在数据里落在这三值之一，
 // 加餐、深蓝浅蓝不算）——和「今天就这些了」的完整确认是两个概念，代码里分开叫：这里叫「够两餐」，
-// 账本的「完整」照旧走 dayComplete 流程，近 7 天不再拿确认与否判断完整日（09d 指令 §3.1）。
-// 旧版的「周小结」统计随「这一周」面板一起删了（09d §3.2），只剩逐日数据。
+// 账本的「完整」照旧走 dayComplete 流程，近 7 天不再拿确认与否判断完整日。
+// 旧版的「周小结」统计已随「这一周」面板一起删了，只剩逐日数据。
 function recent7(all, params, asOf, timeline, today) {
   const dates = [];
   for (let i = 6; i >= 0; i--) dates.push(addDays(today, -i));
@@ -195,14 +195,14 @@ function recent7(all, params, asOf, timeline, today) {
     };
   });
   return {
-    说明: '近 7 天视图（修订单 §3.7；09d 起：完整日 = 至少两餐打卡，格子口径看「够两餐」；分析在「分析」字段，页面只显示）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。',
+    说明: '近 7 天视图（完整日 = 至少两餐打卡，格子口径看「够两餐」；分析在「分析」字段，页面只显示）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。',
     启用: false,
     今天日期: today,
     各日: rows
   };
 }
 
-// 查看页的全部数据。analyses（批次 09d）是 data/分析.jsonl 里的记录（调用方用 analysis.loadAnalyses 读好传进来；
+// 查看页的全部数据。analyses 是 data/分析.jsonl 里的记录（调用方用 analysis.loadAnalyses 读好传进来；
 // 文件不在传 null / 空数组都行）：页面「明天怎么调整」显示其中记录时间最新的一条。
 function pageData(all, params, asOf, problems, analyses) {
   const replacementByOld = new Map();
@@ -228,12 +228,12 @@ function pageData(all, params, asOf, problems, analyses) {
   }
   const days = [...daySet].sort();
   const page = { 计算基准时间: asOf, 数据问题: (problems || []).length, 档案: null, 日期列表: days, 账本: {}, 建议: {}, 饮食建议: {}, 单餐建议: {}, 产品服用: {}, 体重: { 派生: null, 记录: {}, 最近: null }, 已更正: {}, 已撤销: {}, 周对比: [], 面板基础: null, 知识卡片: [], 近7天: null, 分析: null };
-  // 体重模块（体重卡定义 v1.0 第 6 节，第 8 步起并入查看页）：大数字、折线、目标线、进度条的数据都从派生来；
+  // 体重模块（已并入查看页）：大数字、折线、目标线、进度条的数据都从派生来；
   // 每天的体重记录单列（腰围只在记录里显示）。体重不进账本，但记了体重的那天在页面上有这一天
   page.体重.派生 = weight.buildDerived(all);
-  // 有报「斤」时的换算说明（09b §2.10）；只给查看页，派生/体重.json 保持 weight.buildDerived 的原样
+  // 有报「斤」时的换算说明；只给查看页，派生/体重.json 保持 weight.buildDerived 的原样
   if (page.体重.派生) page.体重.派生.换算说明 = jinNote(all);
-  // 「最近记录」（09d 指令 §2.2、§2.3）：体重、体脂率各自取各自的最近 6 次，新的在上（脚本排好，页面只画）。
+  // 「最近记录」：体重、体脂率各自取各自的最近 6 次，新的在上（脚本排好，页面只画）。
   // 按每一条称重记录取，不按每日值：一天称两次就两条；只说了体脂率、没称体重的那条进右栏。
   // 排序和 jinNote 同一个键：归属日期 + 发生时间（日界线凌晨 4 点那条线）。
   (function () {
@@ -253,23 +253,23 @@ function pageData(all, params, asOf, problems, analyses) {
         .map((r) => ({ 时间: r.发生时间, 值: r.体脂率 }))
     };
   })();
-  // 单餐建议挂到餐记录（09c §2.4，取代 09b §2.8 的按餐次归位），形状见 mealAdviceMap
+  // 单餐建议挂到餐记录，形状见 mealAdviceMap
   page.单餐建议 = mealAdviceMap(all);
   // 档案的先后只排一次：页头上的昵称用最后一条（当前档案）；各天账本里的目标按那一天有效的档案算（ledger.buildDay）
   const profileList = q.profileTimeline(all);
   const profile = profileList.length ? profileList[profileList.length - 1].r : null;
-  // 头像（批次 10，规则 v1.0 §4）：「头像」给当前档案里存的 id（老档案没有就是 null，页面按「首条档案记录」用同一散列
+  // 头像：「头像」给当前档案里存的 id（老档案没有就是 null，页面按「首条档案记录」用同一散列
   // 算默认头像显示，不回写）；「首条档案记录」给首条档案快照的 id，页面算默认头像用它当种子（算法与头像包
   // BWHAvatar.pickDefault 一致，与写入命令 defaultAvatarId 同一处规则）。页面自己不算别的、不写数据目录。
   if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 性别: profile.性别 === undefined ? null : profile.性别, 身高: profile.身高 === undefined ? null : profile.身高, 头像: profile.头像 === undefined ? null : profile.头像, 档案记录: profile.id, 首条档案记录: profileList[0].r.id };
   // 产品算在哪一餐（钟点表，每次算出来，不存）。配置读不出来时留空，页面那一格不显示。
   let calc = null;
   try { calc = targets.loadCalc(path.resolve(__dirname, '../..')); } catch (e) { calc = null; }
-  // —— 批次 09：健康面板的页级数据（修订单 §3）。今天 = 数据截止时间的归属日期，不用系统时钟 ——
+  // —— 健康面板的页级数据。今天 = 数据截止时间的归属日期，不用系统时钟 ——
   const today = belongDate(asOf);
   const 开始 = panel.startDay(all);
   page.面板基础 = {
-    说明: '健康面板的页级常数（批次 09）：第 N 天从当前目标第一次生效那天起算（修订单 §3.6）；连续记录天数看每天有没有没撤销的记录（§3.5）。页面只画不算。',
+    说明: '健康面板的页级常数：第 N 天从当前目标第一次生效那天起算；连续记录天数看每天有没有没撤销的记录。页面只画不算。',
     今天日期: today,
     开始日期: 开始 || null,
     第N天: panel.dayNumber(today, 开始),
@@ -291,7 +291,7 @@ function pageData(all, params, asOf, problems, analyses) {
   for (const d of days) {
     page.账本[d] = ledger.buildDay(all, d, params, asOf, profileList);
     page.建议[d] = q.suggestionsOn(all, d).map(pickSuggestion);
-    // 「接下来怎么吃」的落盘记录（批次 09）：同一天追加多条时取记录时间最晚的一条；没有就是空数组
+    // 「接下来怎么吃」的落盘记录：同一天追加多条时取记录时间最晚的一条；没有就是空数组
     const dietAdvices = q.effective(all, '饮食建议')
       .filter((r) => r.归属日期 === d)
       .sort((x, y) => q.compareTime(x.记录时间, y.记录时间));
@@ -325,10 +325,10 @@ function pageData(all, params, asOf, problems, analyses) {
   for (const key of [...weeks.keys()].sort()) {
     page.周对比.push(ledger.buildPeriod(all, '周', weeks.get(key).起, weeks.get(key).止));
   }
-  // 近 7 天（批次 09）：数据总是算好，页面按「面板基础.近7天启用」决定显不显示这一页
+  // 近 7 天：数据总是算好，页面按「面板基础.近7天启用」决定显不显示这一页
   page.近7天 = recent7(all, params, asOf, profileList, today);
   page.近7天.启用 = page.面板基础.近7天启用;
-  // 「明天怎么调整」（批次 09d）：显示最近一条分析；没有分析是 null，页面显示空状态那句话
+  // 「明天怎么调整」：显示最近一条分析；没有分析是 null，页面显示空状态那句话
   page.分析 = analysis.latestAnalysis(analyses);
   return page;
 }
@@ -343,7 +343,7 @@ function approx(v) {
   return v === null || v === undefined ? show(v) : String(Math.round(Number(v) * 100) / 100);
 }
 
-// 某一天的摘要（派生/摘要/日期.md）。口径和查看页一样（负责人 2026-12-06《第 6 步收尾修复指令》修 4 条）：
+// 某一天的摘要（派生/摘要/日期.md）。口径和查看页一样：
 // 只写给人看的话：不列内部标签（产品·已建议 / 产品·计划、完整：未确认、记录编号、建议的当前状态）和还没定的参数名；
 // 「当日账本」和「今天的三条」是同一组数，都含已拍卡的产品、都带「约」，写明含不含产品。
 function summaryMarkdown(day, suggestions, servings, weightsArg) {
@@ -409,8 +409,8 @@ function summaryMarkdown(day, suggestions, servings, weightsArg) {
   return lines.join('\n');
 }
 
-// 查看页外壳的内容：模板原样。周对比那一块已随记录页改版从外壳里删掉（09d 指令 §4「删掉页首周对比」；
-// 派生/周报照旧生成，第二期数据层不动）。模板里必须有用 <script src> 载入数据文件的那一行。
+// 查看页外壳的内容：模板原样。周对比那一块已随记录页改版从外壳里删掉（派生/周报照旧生成，第二期数据层不动）。
+// 模板里必须有用 <script src> 载入数据文件的那一行。
 function renderShell(template) {
   if (!template.includes(DATA_SCRIPT_TAG)) throw new DataError('template_broken', 'templates/查看记录.html 里找不到载入数据文件的那一行（' + DATA_SCRIPT_TAG + '）', null);
   return template;

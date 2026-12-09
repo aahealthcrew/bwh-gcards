@@ -2,7 +2,7 @@
 // 测试公用的小工具。测试里用的数都是假数，没有健康含义。
 // 数据一律写在临时目录里（目录名以 bwh-test- 开头），测完删掉，不碰真实的数据目录。只用 Node 自带模块。
 // 运行：node tests/run.js（首期）；node tests/营养卡/run.js；node tests/第二期/run.js。
-// 设了环境变量 BWH_TEST_TMP，临时目录就建在它下面（07c 的 A9：数据目录放在含中文和空格的路径下，把三套测试各跑一遍）。
+// 设了环境变量 BWH_TEST_TMP，临时目录就建在它下面（数据目录放在含中文和空格的路径下，把三套测试各跑一遍）。
 
 const assert = require('assert');
 const fs = require('fs');
@@ -16,7 +16,7 @@ const SKILL_DIR = path.join(REPO_ROOT, 'plugins', 'bwh-blueweight', 'skills', 'b
 const BW = path.join(SKILL_DIR, 'scripts', 'bw.js');
 // 测试里固定的「现在」
 const NOW = '2026-12-04T10:00:00+08:00';
-// 查看页分两个文件（负责人 2026-12-06《打卡后自动更新执行指令》第 3 节）：外壳 查看记录.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
+// 查看页分两个文件：外壳 查看记录.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
 const VIEW_DATA_REL = '派生/查看页数据.js';
 
 function runBw(args, envExtra) {

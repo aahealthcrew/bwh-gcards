@@ -3,16 +3,16 @@
 // 测试用假数，没有健康含义。
 // BWH BlueWeight 第二期的测试：周报月报、补剂、建议状态流转，另有当日账本、UL 核对的几项。
 // 分期以 `bw.js` 每个命令的「期」为准：week、month、supplement add 是「第二期，首期不调用」，代码已经写好、测试能过就留着；
-// ledger、check-ul、suggest … 从第 6 步（营养卡）起是首期命令，这里留着它们和第二期挨着的用例。首期不必跑这个文件。
+// ledger、check-ul、suggest … 从营养卡起是首期命令，这里留着它们和第二期挨着的用例。首期不必跑这个文件。
 // 运行：node tests/第二期/run.js
 
 const h = require('../helpers');
 const { assert, fs, path, ok, fail, makeJpeg, readTree, suite, profileBaseArgs } = h;
-const t = suite('BlueWeight 第二期测试（周报、月报、补剂是第二期；当日账本、UL 核对、建议从第 6 步起是首期）');
+const t = suite('BlueWeight 第二期测试（周报、月报、补剂是第二期；当日账本、UL 核对、建议是首期）');
 const test = t.test;
 
 // 一餐的参数（假数）。est 是 [能量, 蛋白, 碳水, 脂肪, 膳食纤维]；extra 接在后面。
-// --自检-触发第二次 每次必传（负责人 2026-12-07 定）：这里默认带上没触发的值；extra 里自己写了就不重复加。
+// --自检-触发第二次 每次必传：这里默认带上没触发的值；extra 里自己写了就不重复加。
 function mealArgs(dir, meal, name, est, extra) {
   const [en, pr, ca, fa, fi] = est;
   const rest = extra || [];
@@ -57,7 +57,7 @@ test('产品卡不去重：同一张深蓝卡发 3 次、浅蓝卡 1 次，当�
 test('建议：同日同款可以叠加、计划保护、多份关联打卡、更正建议文案、纯食物建议不互相替代', (root) => {
   const dir = path.join(root, 'BWH健康记录');
 
-  // 负责人 2026-12-05：同日同款不再自动替代，已服用加已建议叠到单日上限为止。旧行仍不改写。
+  // 同日同款不再自动替代，已服用加已建议叠到单日上限为止。旧行仍不改写。
   const s1 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:1', '--产品建议', '深蓝:1', '--依据', '示例依据一'], { BWH_NOW: '2026-12-03T12:30:00+08:00' });
   const sugBefore = fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8');
   const s2 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:2', '--产品建议', '深蓝:2', '--依据', '示例依据二'], { BWH_NOW: '2026-12-03T13:00:00+08:00' });
@@ -113,7 +113,7 @@ test('建议：同日同款可以叠加、计划保护、多份关联打卡、�
   assert.strictEqual(valRes.有效记录数, 12);
 });
 
-// 撤销和第二期的关系（负责人 2026-12-05 对第 5 步报告待确认第 6 条的答复）：
+// 撤销和第二期的关系：
 // 对上了建议的那一份暂不支持撤销（撤销以后建议的份数怎么对上，第二期再定）；自己拍卡记的那一份撤销以后，周报、月报都不再算它。
 test('撤销：对上建议的那一份不能撤销；撤销以后周报、月报不再算这一份', (root) => {
   const dir = path.join(root, 'BWH健康记录');
@@ -169,7 +169,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-01T08:00:00+08:00' });
 
   // 12-01（完整日）：两餐 + 深蓝 1 份 + 文本里故意带 </script> 测试转义
-  // （三餐的纤维都按 07g 单餐线（8 克）以上的假数传：这条测的是占位参数、UL、周报月报和派生，
+  // （三餐的纤维都按单餐线（8 克）以上的假数传：这条测的是占位参数、UL、周报月报和派生，
   // 只留 12-02 那一条人造建议，别让正餐真的触发单餐建议，把产品营养合计和「建议.提出」也改了）
   ok(mealArgs(dir, '午餐', '鸡肉</script>米饭', [4, 2, 3, 1, 9], ['--蛋白类', '2', '--来源', '照片', '--照片', img]), { BWH_NOW: '2026-12-01T12:05:00+08:00' });
   ok(mealArgs(dir, '晚餐', '青菜', [2, 1, 1, 1, 9], ['--蔬菜', '2', '--发生时间', '2026-12-01T18:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-01T18:05:00+08:00' });
@@ -253,15 +253,15 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(mo.合计.能量, 10);
 
   // 生成派生文件和查看页。上面每一步写入都已自动重建过；这里用手动兜底 view 再生成一次。
-  // 09d：周对比不再进查看页（BWH_SHOW_WEEK 环境变量已删，外壳里没有那一块，数据里也没有这个键）；派生/周报/ 仍照旧生成
+  // 周对比不再进查看页（BWH_SHOW_WEEK 环境变量已删，外壳里没有那一块，数据里也没有这个键）；派生/周报/ 仍照旧生成
   ok(['view', '--data-dir', dir]);
   const first = h.viewFiles(dir);
-  // 09b：外链按「真正的资源引用」查（pixel.css 注释里的 CDN 网址是纯文本，不算资源引用）
+  // 外链按「真正的资源引用」查（pixel.css 注释里的 CDN 网址是纯文本，不算资源引用）
   assert.strictEqual(/((src|href)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|@import\s+["']?https?:)/i.test(first.html), false, '离线查看页不得包含外链资源引用');
   const embedded = first.data;
   assert.strictEqual(embedded.账本['2026-12-01'].已摄入.各餐[0].识别, '鸡肉</script>米饭');
-  assert.strictEqual(first.html.includes('weeks-section'), false, '09d：外壳里不再有周对比那一块');
-  assert.strictEqual(Object.prototype.hasOwnProperty.call(embedded, '周对比'), false, '09d：数据里不再带周对比');
+  assert.strictEqual(first.html.includes('weeks-section'), false, '外壳里不再有周对比那一块');
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(embedded, '周对比'), false, '数据里不再带周对比');
 
   // 派生/周报照旧生成，数字和 week 命令的输出完全一致
   const weekFile = JSON.parse(fs.readFileSync(path.join(dir, '派生', '周报', wk.起 + '_' + wk.止 + '.json'), 'utf8'));
