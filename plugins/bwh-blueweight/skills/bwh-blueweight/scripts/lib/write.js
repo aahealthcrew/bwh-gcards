@@ -18,6 +18,7 @@ const ledger = require('./ledger');
 const weightLib = require('./weight');
 const panel = require('./panel');
 const analysis = require('./analysis');
+const reply = require('./reply');
 const { loadParams, loadUl } = require('./params');
 
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
@@ -618,7 +619,8 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
         ? '蛋白 ' + t.摄入 + ' 低于线 ' + t.线值 + '（' + judge.系数 + ' × 计算体重 ' + judge.计算体重 + '）'
         : '膳食纤维 ' + t.摄入 + ' 低于线 ' + t.线值);
     } catch (e) {
-      out.挡下的.push({ 产品: t.产品, 原因: e && e.message ? e.message : String(e) });
+      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类（09e）
+      out.挡下的.push({ 产品: t.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
   if (!advice.length) {
@@ -748,7 +750,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   let calc = null;
   try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
   const nowSlot = calc ? targets.clockSlot(now, calc) : null;
-  const out = { 结果: '没有写入', 时段: nowSlot, 行: [], 建议: null, 挡下的: [], 替代或取消: [], 已被替换: [], 原因: null };
+  const out = { 结果: '没有写入', 时段: nowSlot, 行: [], 建议: null, 挡下的: [], 替代或取消: [], 已被替换: [], 原因: null, 三条: null, 缺口: null };
   if (date !== today()) {
     out.原因 = '只对今天做晚餐后的全天建议（' + date + ' 不是今天）';
     return out;
@@ -794,6 +796,9 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   // 「过减重线」「超出」都不算到位。触发数（蛋白目标线、纤维推荐量）不变。
   const 三条Now = panel.barStates(slotNow, intake);
   const energyOk = Boolean(三条Now.能量 && (三条Now.能量.段 === '减重' || 三条Now.能量.段 === '维持' || 三条Now.能量.段 === '达标'));
+  // 09e：回复稿要用（【今天到现在】三行、「深蓝 / 浅蓝」全天段、「够了」句），把三条状态和缺口一起带回
+  out.三条 = 三条Now;
+  out.缺口 = gaps;
   // 逐条过 suggest add 同一套核对；先到的先占名额，被挡的不报错、行里不出现
   const accepted = [];
   const blocked = [];
@@ -814,7 +819,8 @@ function writeDinnerAdvice(ctx, dataDir, date) {
       assertSuggestionLimits(ctx, all, date, [...accepted, item], replacedMap);
       accepted.push(item);
     } catch (e) {
-      blocked.push({ 产品: item.产品, 原因: e && e.message ? e.message : String(e) });
+      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类（09e）
+      blocked.push({ 产品: item.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
   const 行 = composeDinnerLines(gaps, accepted, energyOk);
@@ -897,6 +903,272 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   out.已被替换 = replacedSingle;
   if (!行.length) out.说明 = gaps.蛋白 || gaps.纤维 ? '有缺口但建议没能给出（见「挡下的」），行里不出现那一句' : '能量不在「减重 / 维持 / 达标」段，行里只字不提（条会说状态）';
   return out;
+}
+
+// ---------- 1b. 09e：单餐回复稿 ----------
+// 负责人 2026-12-09《单餐回复补齐执行指令》第 1、1a、1b 节（规划 v0.1 §3、§6；示例 v0.1 §2）。三块新增，只读数据、不改账本口径：
+//   dayBars：一天的全天三条状态（panel.barStates 的词），给【今天的能量】【今天到现在】和「接下来怎么吃」用。
+//   writeDietAdvice：同一天、晚餐后窗口以外的餐食打卡，把「接下来怎么吃」的食物行写进 data/饮食建议.jsonl
+//     （类型「饮食建议」，字段和 writeDinnerAdvice 写的同一套；同一天取记录时间最新的一条，页面照旧只显示最新一条）。
+//     行合计 ≤ 2：先蛋白、再纤维、再能量、多样性放最后（指令 §1a 收窄）；只说食物类别和份数，不说千卡和克数；
+//     晚餐后窗口里、补发、只剩睡前时段的不写。
+//   buildMealReply / buildProductReply：把【这一餐】【今天的能量 / 今天到现在】【深蓝 / 浅蓝】【接下来怎么吃】拼成
+//     逐行的「回复稿」，字句的单一出处是 lib/reply.js（模型照抄，速查「怎么回复」§2 改后的规则）。
+//     拼不出整段（数据缺、算错）不挡记录：回复稿为 null，说明放返回的「回复稿说明」里给助手看。
+// 不新增工具调用：这些都随 meal add / product add / correct 自己那一条命令跑完。
+function dayBars(ctx, dataDir, date) {
+  try {
+    const all = q.withStatus(q.loadData(dataDir).records);
+    const calc = targets.loadCalc(ctx.skillDir);
+    const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
+    if (!slotNow.可用) return null;
+    const missingContent = new Set();
+    const params = loadParams(ctx.skillDir);
+    const content = {};
+    for (const name of ledger.PRODUCTS) {
+      content[name] = targets.productContent(params, calc, name, missingContent);
+      if (content[name] === null) return null;
+    }
+    const intake = targets.accumulateIntake(q.mealsOn(all, date), q.productsOn(all, date), calc, content);
+    return panel.barStates(slotNow, intake);
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeDietAdvice(ctx, dataDir, date) {
+  const out = { 结果: '没有写入', 行: [], 今天还剩: [], 原因: null };
+  try {
+    if (date !== today()) {
+      out.原因 = '只对今天写「接下来怎么吃」（' + date + ' 不是今天）';
+      return out;
+    }
+    const calc = targets.loadCalc(ctx.skillDir);
+    const now = nowIso();
+    const nowSlot = targets.clockSlot(now, calc);
+    if (DINNER_WINDOW_SLOTS.includes(nowSlot)) {
+      out.原因 = '晚餐后窗口里由全天建议负责，不写食物行';
+      return out;
+    }
+    const remaining = panel.slotsAfter(now, calc);
+    const 剩余正餐 = remaining.filter((s) => s === '午餐' || s === '晚餐');
+    if (!剩余正餐.length) {
+      out.原因 = '今天没有剩下能安排食物的正餐时段，不写「接下来怎么吃」';
+      return out;
+    }
+    const all = q.withStatus(q.loadData(dataDir).records);
+    const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
+    if (!slotNow.可用) {
+      out.原因 = slotNow.提示 || '每日目标算不出来，不写「接下来怎么吃」';
+      return out;
+    }
+    const missingContent = new Set();
+    const params = loadParams(ctx.skillDir);
+    const content = {};
+    for (const name of ledger.PRODUCTS) {
+      content[name] = targets.productContent(params, calc, name, missingContent);
+      if (content[name] === null) {
+        out.原因 = '产品每份含量读不到，不写「接下来怎么吃」';
+        return out;
+      }
+    }
+    const meals = q.mealsOn(all, date);
+    const products = q.productsOn(all, date);
+    const intake = targets.accumulateIntake(meals, products, calc, content);
+    const got = intake.全天;
+    const 缺蛋白 = Boolean(slotNow.蛋白 && typeof got.蛋白 === 'number' && got.蛋白 < slotNow.蛋白.下限);
+    const 缺纤维 = Boolean(typeof slotNow.纤维下限 === 'number' && typeof got.膳食纤维 === 'number' && got.膳食纤维 < slotNow.纤维下限);
+    const 三条 = panel.barStates(slotNow, intake);
+    const 能量段 = 三条.能量 ? 三条.能量.段 : null;
+    const div = panel.diversityOf(meals, calc);
+    const 水果格 = div && div.水果 ? div.水果.格 : null;
+    const 行 = reply.nextEatLines({
+      缺蛋白,
+      缺纤维,
+      能量段,
+      水果格,
+      剩余正餐,
+      剩余加餐: remaining.filter((s) => s.indexOf('加餐') >= 0)
+    });
+    if (!行) {
+      out.原因 = '没有可安排的食物行';
+      return out;
+    }
+    const dietRec = Object.assign(
+      makeCommon(ctx.schema, '饮食建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
+      { 归属日期: date, 今天还剩: remaining, 行, 关联建议: [] }
+    );
+    assertValid(ctx.schema, '饮食建议', dietRec);
+    store.append(fileOf(dataDir, ctx.schema, '饮食建议'), [dietRec]);
+    out.结果 = '已写入';
+    out.行 = 行;
+    out.今天还剩 = dietRec.今天还剩;
+    return out;
+  } catch (e) {
+    out.原因 = '「接下来怎么吃」这一步出错（' + (e && e.message ? e.message : String(e)) + '）；这一餐已经记上，不受影响。不重试。';
+    return out;
+  }
+}
+
+// 晚餐后窗口重算结果 →「深蓝 / 浅蓝」全天段每条产品的状态（09e）。
+// 返回 { 蛋白, 纤维, 能量段, 上限句_蛋白?, 上限句_纤维? }：'过'=核对通过给了行；'挡:上限'=单日上限（回复上限句）；
+// '挡:静默'=过敏、档位上沿、UL（不出句，原因在助手字段）；'够'=缺口不在；null=结果拿不到（不出句）。
+function allDayAdviceParts(全天建议, calc) {
+  const gaps = 全天建议.缺口 || { 蛋白: false, 纤维: false };
+  const parts = { 蛋白: null, 纤维: null };
+  const capOf = (产品) => (calc && calc.单日上限 && typeof calc.单日上限[产品] === 'number' ? calc.单日上限[产品] : null);
+  for (const [线, 产品] of [['蛋白', '深蓝'], ['纤维', '浅蓝']]) {
+    if (!gaps[线]) {
+      parts[线] = '够';
+      continue;
+    }
+    if (全天建议.建议 && (全天建议.建议.产品建议 || []).some((x) => x.产品 === 产品)) {
+      parts[线] = '过';
+      continue;
+    }
+    const b = (全天建议.挡下的 || []).find((x) => x.产品 === 产品);
+    if (b && (b.挡 === 'daily_cap' || (b.原因 && b.原因.indexOf('上限') >= 0)) && capOf(产品) !== null) {
+      parts[线] = '挡:上限';
+      parts['上限句_' + 线] = reply.capLine(产品, capOf(产品));
+    } else if (b) {
+      parts[线] = '挡:静默';
+    }
+  }
+  parts.能量段 = 全天建议.三条 && 全天建议.三条.能量 ? 全天建议.三条.能量.段 : null;
+  return parts;
+}
+
+// product add 的回复稿（示例 2.5：重算后的状态两三行，不出段标题、不出能量、不出「这一餐」）。
+// 只在全天建议写入时给；返回行数组或 null。
+function buildProductReply(全天建议, calc) {
+  const parts = allDayAdviceParts(全天建议, calc);
+  const sec = reply.allDayProductLines(parts, panel.DINNER_ADVICE_LINES);
+  return sec && sec.length ? sec.map((l) => '· ' + l) : null;
+}
+
+// meal add / correct（饮食）的回复稿：逐行文字，段落顺序固定（写法 2）。返回 { 回复稿, 说明 }。
+// 参数：rec 是（更正后的）饮食记录；date 归属日期；replyBlock 是 mealReplyBlock 的结果（这一餐的槽、当日）；
+// advice 是单餐建议块（更正路径传按「还挂着的已建议」拼的等价块）；全天建议是 writeDinnerAdvice 的结果；
+// 饮食建议是 writeDietAdvice 的结果（可 null）。
+function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建议, 饮食建议) {
+  const out = { 回复稿: null, 说明: null };
+  try {
+    const lines = [];
+    const isToday = date === today();
+    if (!isToday) lines.push(reply.backfillLine(date, rec.餐次));
+    //【这一餐】四行：蛋白、膳食纤维按单餐线给「够了 / 偏少」；加餐不给状态词；判不出（没体重等）只给约数
+    let 蛋白状态 = null;
+    let 纤维状态 = null;
+    let judge = null;
+    if (rec.餐次 !== '加餐') {
+      try {
+        judge = judgeMealLines(ctx, q.withStatus(q.loadData(dataDir).records), rec, date);
+      } catch (e) {
+        judge = null;
+      }
+    }
+    if (judge) {
+      const hit = (线) => judge.触发.some((t) => t.线 === 线);
+      const skipped = (线) => judge.未判.some((x) => x.线 === 线 || x.线 === '蛋白、纤维');
+      if (!skipped('蛋白')) 蛋白状态 = hit('蛋白') ? '偏少' : '够了';
+      if (!skipped('纤维')) 纤维状态 = hit('纤维') ? '偏少' : '够了';
+    }
+    const slotEnergyWord = replyBlock && replyBlock.这一餐 && replyBlock.这一餐.槽 ? replyBlock.这一餐.槽.能量 : null;
+    lines.push('【这一餐】');
+    for (const l of reply.thisMealLines({ 估算: rec.估算, 分类: rec.分类, 是加餐: rec.餐次 === '加餐', 蛋白状态, 纤维状态, 能量槽词: slotEnergyWord })) {
+      lines.push(l);
+    }
+    //【今天的能量】一行（含加餐、睡前）；晚餐并入【今天到现在】三行。产品打卡不进这个函数。
+    const 三条 = (全天建议 && 全天建议.三条) || dayBars(ctx, dataDir, date);
+    if (isToday && 三条 && 三条.能量) {
+      if (rec.餐次 === '晚餐') {
+        const t = reply.todaySoFarLines(三条);
+        if (t) {
+          lines.push('【今天到现在】');
+          for (const l of t) lines.push(l);
+        }
+      } else {
+        const e = reply.energyLine({ 能量词: 三条.能量.词, 能量段: 三条.能量.段, 餐次: rec.餐次 });
+        if (e) lines.push(e);
+      }
+    }
+    //【深蓝 / 浅蓝】
+    const sec = [];
+    if (!isToday) {
+      // 补发：日期行已经说了「只做分析」，产品段不再出（示例 2.6）
+    } else if (MEAL_TRIGGER_MEALS.includes(rec.餐次)) {
+      // 早餐、午餐：单餐口径。「过」的行只认 advice.单子（写进账本才说）；判不出只不出句、也不说「够」
+      let calc = null;
+      try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
+      const parts = { 深蓝: null, 浅蓝: null };
+      const in单子 = (产品) => Boolean(advice && (advice.单子 || []).some((x) => x.产品 === 产品));
+      const blockedOf = (产品) => (advice && (advice.挡下的 || []).find((x) => x.产品 === 产品)) || null;
+      const capOf = (产品) => (calc && calc.单日上限 && typeof calc.单日上限[产品] === 'number' ? calc.单日上限[产品] : null);
+      for (const [产品, 线] of [['深蓝', '蛋白'], ['浅蓝', '纤维']]) {
+        const 判缺 = Boolean(judge && judge.触发.some((t) => t.线 === 线));
+        const 判不出 = Boolean(judge && judge.未判.some((x) => x.线 === 线 || x.线 === '蛋白、纤维'));
+        if (in单子(产品)) {
+          parts[产品] = '过';
+        } else if (判缺) {
+          const b = blockedOf(产品);
+          if (b && (b.挡 === 'daily_cap' || (b.原因 && b.原因.indexOf('上限') >= 0)) && capOf(产品) !== null) {
+            parts[产品] = '挡:上限';
+            parts['上限句_' + 线] = reply.capLine(产品, capOf(产品));
+          } else if (b) {
+            parts[产品] = '挡:静默';
+          }
+          // advice 块出错被兜住时 b 为 null：触发但说不了原句，也不说「够」——不出行
+        } else if (!判不出) {
+          parts[产品] = '够';
+        }
+      }
+      const secLines = reply.singleMealProductLines(parts, panel.MEAL_ADVICE_SENTENCES);
+      if (secLines && secLines.length) sec.push(...secLines);
+    } else if (全天建议 && 全天建议.结果 === '已写入') {
+      // 晚餐本餐，或晚餐后窗口里的加餐 / 睡前：全天口径（07h / 09c 原句）。
+      // 指令 §1：睡前（和有晚餐后的加餐）重算的结果和刚才一样时，不出产品段；晚餐本餐照出。
+      let showSec = true;
+      if (rec.餐次 !== '晚餐' && 全天建议.建议 && 全天建议.建议.记录编号) {
+        showSec = !alldaySameAsPrevious(ctx, dataDir, date, 全天建议.建议.记录编号);
+      }
+      if (showSec) {
+        let calc = null;
+        try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
+        const parts = allDayAdviceParts(全天建议, calc);
+        const secLines = reply.allDayProductLines(parts, panel.DINNER_ADVICE_LINES);
+        if (secLines && secLines.length) sec.push(...secLines);
+      }
+    }
+    if (sec.length) {
+      lines.push('【深蓝 / 浅蓝】');
+      for (const l of sec) lines.push('· ' + l);
+    }
+    //【接下来怎么吃】：晚餐后窗口里不出（产品已在上面说过了）；其余同一天的餐用 writeDietAdvice 写的行
+    if (isToday && 饮食建议 && 饮食建议.结果 === '已写入' && 饮食建议.行.length) {
+      lines.push('【接下来怎么吃】');
+      for (const l of 饮食建议.行) lines.push('· ' + l);
+    }
+    out.回复稿 = lines;
+  } catch (e) {
+    out.回复稿 = null;
+    out.说明 = '回复稿这一步出错（' + (e && e.message ? e.message : String(e)) + '）；记录已经写入，不受影响。不重试。';
+  }
+  return out;
+}
+
+// 这一次的全天重算和上一次的结果是否一样（09e：睡前、加餐在窗口里的重算，没变化就不出产品段）。
+// 「没变化」比的是这条新建议和它前面一条全天建议的产品名单（同一批产品就是同一批句子，缺口数值的微小变化不重复念）；
+// 全天建议不满两条（第一次写）、或这次没有新建议落账，都算有变化（要说「够了 / 到位」这类新状态）。
+function alldaySameAsPrevious(ctx, dataDir, date, newSugId) {
+  const all = q.withStatus(q.loadData(dataDir).records);
+  const list = q.effective(all, '建议')
+    .filter((s) => s.范围 === '全天' && s.归属日期 === date)
+    .sort((x, y) => q.compareTime(x.记录时间, y.记录时间) || (x.id < y.id ? -1 : 1));
+  if (list.length < 2) return false;
+  const latest = list[list.length - 1];
+  if (latest.id !== newSugId) return false;
+  const prods = (s) => (s.产品建议 || []).map((x) => x.产品).sort().join(',');
+  return prods(latest) === prods(list[list.length - 2]);
 }
 
 // ---------- 2. meal add ----------
@@ -994,13 +1266,26 @@ function mealAdd(ctx, opts) {
   } catch (e) {
     全天建议 = dinnerAdviceError(e);
   }
+  // 09e：「接下来怎么吃」的食物行（晚餐后窗口以外、同一天的餐），随本命令一起写进 data/饮食建议.jsonl
+  let 饮食建议 = { 结果: '没有写入', 行: [], 今天还剩: [], 原因: '晚餐后窗口里由全天建议负责' };
+  if (全天建议.结果 !== '已写入') {
+    try {
+      饮食建议 = writeDietAdvice(ctx, info.dir, words.归属日期);
+    } catch (e) {
+      饮食建议 = { 结果: '没有写入', 行: [], 今天还剩: [], 原因: '「接下来怎么吃」这一步出错（' + (e && e.message ? e.message : String(e)) + '）；这一餐已经记上，不受影响。不重试。' };
+    }
+  }
   // 回复要用的内容随成功的返回一起给（07d）：助手不用在回复以前再查一次账本
+  const block = mealReplyBlock(ctx, info.dir, rec, words.归属日期);
+  // 09e：回复稿（这一餐 / 今天的能量 / 深蓝浅蓝 / 接下来怎么吃），字句在 lib/reply.js，模型照抄。兜住：出错不挡记录
+  const 回复块 = buildMealReply(ctx, info.dir, rec, words.归属日期, block, advice, 全天建议, 饮食建议);
   return Object.assign(
     { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
     words,
     { 只计入全天: 餐次 === '加餐' },
-    mealReplyBlock(ctx, info.dir, rec, words.归属日期),
-    { 建议: advice, 全天建议 }
+    block,
+    { 建议: advice, 全天建议, 饮食建议, 回复稿: 回复块.回复稿 },
+    回复块.说明 ? { 回复稿说明: 回复块.说明 } : {}
   );
 }
 
@@ -1258,6 +1543,14 @@ function productAdd(ctx, opts) {
     全天建议,
     文件: 'data/' + ctx.schema.记录.产品服用.文件
   };
+  // 09e：晚餐后重算写入了 → 回复稿给重算后的状态（示例 2.5 的两三行，不出段标题、不出能量）
+  if (全天建议.结果 === '已写入') {
+    try {
+      res.回复稿 = buildProductReply(全天建议, targets.loadCalc(ctx.skillDir));
+    } catch (e) {
+      res.回复稿 = null;
+    }
+  }
   // 算在哪一餐：深蓝、浅蓝按同一张钟点表（负责人 2026-12-06《照片时间与归餐执行指令》第 2、4 节），回复里都要说出来。
   //   早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前。上午加餐、下午加餐那两段只计入全天（只计入全天 = true），睡前那一段不加这句。
   // 和当日账本用同一段配置（calc.json 的「钟点分界」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
@@ -2143,6 +2436,38 @@ function correctRecord(ctx, opts) {
     } catch (e) {
       res.全天建议 = dinnerAdviceError(e);
     }
+  }
+  // 09e：更正后的回复稿。饮食更正照记一餐的格式给（【这一餐】起的整份）；产品更正在晚餐后重算写入时给全天口径的两三行。
+  // 兜住：出错不影响已经写下的更正。
+  try {
+    if (type === '饮食') {
+      const mealSlot2 = mealSlotName(rec.餐次, rec.发生时间, ctx.skillDir);
+      const w2 = whereWords(rec.发生时间, mealSlot2);
+      // 更正路径没有新的建议写入：「过」的行只认这一餐还挂着的、当前状态「已建议」的单餐建议（复查撤回的不算）
+      const allNow = q.withStatus(q.loadData(info.dir).records);
+      const ids = chainIds(allNow, rec);
+      const linkedActive = q.effective(allNow, '建议').filter((s) => {
+        const m = SUGGEST_MEAL_BASIS_RE.exec(s.依据 || '');
+        return m && ids.has(m[1]) && s.当前状态 === '已建议';
+      });
+      const adviceLike = {
+        结果: linkedActive.length ? '已建议' : '无',
+        单子: linkedActive.flatMap((s) => (s.产品建议 || []).map((x) => ({ 产品: x.产品 }))),
+        挡下的: []
+      };
+      let 饮食建议2 = { 结果: '没有写入', 行: [], 今天还剩: [], 原因: '晚餐后窗口里由全天建议负责' };
+      if (res.全天建议.结果 !== '已写入') 饮食建议2 = writeDietAdvice(ctx, info.dir, w2.归属日期);
+      const block2 = mealReplyBlock(ctx, info.dir, rec, w2.归属日期);
+      const 回复块 = buildMealReply(ctx, info.dir, rec, w2.归属日期, block2, adviceLike, res.全天建议, 饮食建议2);
+      res.饮食建议 = 饮食建议2;
+      res.回复稿 = 回复块.回复稿;
+      if (回复块.说明) res.回复稿说明 = 回复块.说明;
+    } else if (type === '产品服用' && res.全天建议.结果 === '已写入') {
+      res.回复稿 = buildProductReply(res.全天建议, targets.loadCalc(ctx.skillDir));
+    }
+  } catch (e) {
+    res.回复稿 = null;
+    res.回复稿说明 = '回复稿这一步出错（' + (e && e.message ? e.message : String(e)) + '）；更正已经写入，不受影响。不重试。';
   }
   return res;
 }

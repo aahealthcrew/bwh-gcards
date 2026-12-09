@@ -4068,8 +4068,10 @@ test('07d 营养卡速查：入口指向它；指令第 2 节要的句子都在�
     '不按菜逐样问'
   ]) need(quick, s, '速查');
   assert.strictEqual(quick.includes('再问自己吃了几个'), false, '07g 起速查不按菜逐样问份量，旧的「再问自己吃了几个」要删掉');
-  // 07g 第 3 节：回复部分——建议句照返回说、不说触发线的数、不自判产品
-  for (const s of ['照返回里「单子」的「条件句」原话说', '不说触发线的数', '不要自己判断要不要推荐产品']) need(quick, s, '速查');
+  // 07g 第 3 节：回复部分——建议句照返回说、不说触发线的数、不自判产品。
+  // 09e 改写：单餐/全天建议由脚本拼成「回复稿」整段照抄（速查「怎么回复」已重写，不再让模型从「单子」自己拼），
+  // 「照返回里「单子」的「条件句」原话说」「不要自己判断要不要推荐产品」两条随旧写法删掉，换成新写法对应的句子
+  for (const s of ['照抄 `回复稿`', '不改写、不删段、不调换顺序', '不说触发线的数', '不另加饮食建议或产品建议']) need(quick, s, '速查');
   // 记一餐技能（07f 新增）：effort medium 是负责人 2026-12-07 指令第 1 节定的；指向速查；也要教占位替换
   const mealSkill = readSkill('../bwh-meal/SKILL.md');
   const mealFm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(mealSkill);
@@ -4755,11 +4757,14 @@ test('07g 更正重判：改蛋白到线上撤回建议（账本里不再算）�
   const r2 = ok(mealArgs(dir, '午餐', '测试餐', [300, 30, 40, 10, 3], ['--发生时间', at(12), '--时间来源', '用户说明']), now);
   assert.deepStrictEqual(r2.建议.单子.map((x) => x.产品), ['浅蓝']);
   const sugId2 = r2.建议.记录编号;
-  const lineCountBefore = fs.readFileSync(sugFile, 'utf8').trim().split('\n').length;
+  // 09e 起写入命令会在餐后追加「饮食建议」（接下来怎么吃，同一个 建议.jsonl），行数不再固定；
+  // 这里只数「建议状态变更」——保留时不追加状态变更这条行为不变
+  const countChanges = () => fs.readFileSync(sugFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.类型 === '建议状态变更').length;
+  const changesBefore = countChanges();
   const c2 = ok(['correct', '--data-dir', dir, '--id', r2.记录.id, '--膳食纤维', '5'], now);
   assert.strictEqual(c2.建议复查.保留了.length, 1);
   assert.strictEqual(c2.建议复查.保留了[0].编号, sugId2);
-  assert.strictEqual(fs.readFileSync(sugFile, 'utf8').trim().split('\n').length, lineCountBefore, '保留时不追加状态变更');
+  assert.strictEqual(countChanges(), changesBefore, '保留时不追加状态变更');
 
   // 改成不是当天的：这一餐的建议在时间挪到昨天以后撤回，原因写明补发
   const r3 = ok(mealArgs(dir, '午餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(13), '--时间来源', '用户说明']), now);
@@ -5662,7 +5667,8 @@ test('批次09 查看页四页（修订单 §3）：今天页的状态词、接�
 
 test('批次09 文档与配置（修订单 §1、§5）：速查、细则、产品卡、README、帮助、schema、calc、模板都写住了新东西', (root) => {
   const quick = readSkill('project/营养卡速查.md');
-  for (const s of ['--多样性-绿叶克数', '--折干豆克数', '--折算来源', '膳食指南互换 / 食物成分表 / 蛋白折算 / 模型估计', '全天建议', '今天还剩：', '不给明天的建议', '认不出、估不稳就不传，不猜']) {
+  // 09e 改写：速查「怎么回复」换成「照抄 回复稿」，不再念「今天还剩：」（回复稿里没有这一句），本行断言随 §4.17 改
+  for (const s of ['--多样性-绿叶克数', '--折干豆克数', '--折算来源', '膳食指南互换 / 食物成分表 / 蛋白折算 / 模型估计', '全天建议', '照抄 `回复稿`', '不给明天的建议', '认不出、估不稳就不传，不猜']) {
     assert.ok(quick.includes(s), '速查里缺少：「' + s + '」');
   }
   const detail = readSkill('project/营养卡.md');
