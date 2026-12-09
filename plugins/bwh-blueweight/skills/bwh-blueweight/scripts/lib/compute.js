@@ -138,6 +138,14 @@ function settingsFilePath() {
   return path.join(configDir, 'settings.json');
 }
 
+// 「这里是不是 Claude Code」：它的 Bash / PowerShell 工具给子进程带 CLAUDECODE=1；
+// CLAUDE_CONFIG_DIR 是显式指定用户级设置目录的写法（测试、自定义装法）也当作是。
+// 两个都没有 → 视为别的 AI 助手或普通终端：用户级权限规则这一步整个跳过（别的助手不读这份
+// 设置文件），rules add 不读、不建、不写任何文件，where 只说明跳过。判断只看环境变量，不碰文件系统。
+function isClaudeCodeEnv() {
+  return process.env.CLAUDECODE === '1' || Boolean(process.env.CLAUDE_CONFIG_DIR);
+}
+
 // 两条建议规则各自有没有被 allow 里现成的规则放行（写法可以不同，作用相同就算）。返回 [运行 bw.js 的那条, 读细则的那条]。
 // where 的检测和 rules add 的「原本就有」都用这一个判断，两处口径一致。
 function coveredFlags(skillDir, allow) {
@@ -172,7 +180,11 @@ function inspectAllowRule(skillDir) {
 function whereCmd(ctx, opts) {
   a.checkAllowed(opts, []);
   const inspect = inspectDataDir(ctx.dataDir);
-  const perm = inspectAllowRule(ctx.skillDir);
+  const inCC = isClaudeCodeEnv();
+  const perm = inCC ? inspectAllowRule(ctx.skillDir) : Object.assign(
+    { 设置文件: settingsFilePath(), 建议规则: suggestedRules(ctx.skillDir), 已配规则: [], 提示: '这里不是 Claude Code（没有检测到它的运行环境）：用户级权限规则这一步跳过，设置文件没有读。命令的放行按所用 AI 助手自己的权限机制处理；首次运行弹授权时同意一次即可。' },
+    { 已配: false, 权限规则跳过: true }
+  );
   const out = {
     数据目录: ctx.dataDir,
     来源: ctx.dataDirSource,
@@ -186,6 +198,7 @@ function whereCmd(ctx, opts) {
     允许规则已配: perm.已配,
     建议允许规则: perm.建议规则
   };
+  if (perm.权限规则跳过) out.权限规则跳过 = true;
   if (perm.已配规则.length) out.已配规则 = perm.已配规则;
   if (perm.提示) out.设置读取提示 = perm.提示;
   // 查看页（外壳）在哪。记过东西或跑过 view 就有；还没有时是 null。数据文件在数据目录的 派生/查看页数据.js，不用打开
@@ -352,6 +365,14 @@ function appendToArray(text, node, items, fmt) {
 
 function rulesAddCmd(ctx, opts) {
   a.checkAllowed(opts, []);
+  // 不在 Claude Code 里：别的助手不读 ~/.claude/settings.json，这一步整个跳过——
+  // 不读、不建、不写任何文件，照常成功返回，由返回里的说明告诉助手怎么跟用户讲。
+  if (!isClaudeCodeEnv()) {
+    return {
+      权限规则跳过: true, 设置文件: null, 追加: [], 已有: [], 备份文件: null, 设置文件改动: false,
+      提示: '这里不是 Claude Code（没有检测到它的运行环境）：用户级权限规则这一步跳过，没有读、没有写任何设置文件。不需要配规则；首次运行记录工具如果弹授权，同意一次即可，也可以按所用 AI 助手自己的权限机制放行。'
+    };
+  }
   const file = settingsFilePath();
   // 设置文件是个链接时（比如指向别处的配置仓库），改的是链接指向的那个文件，不把链接换成普通文件
   const lst = fs.lstatSync(file, { throwIfNoEntry: false });

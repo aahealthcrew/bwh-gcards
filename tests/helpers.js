@@ -23,6 +23,8 @@ function runBw(args, envExtra) {
   const env = Object.assign({}, process.env, { BWH_NOW: NOW }, envExtra || {});
   delete env.BWH_DATA_DIR;
   if (envExtra && envExtra.BWH_DATA_DIR) env.BWH_DATA_DIR = envExtra.BWH_DATA_DIR;
+  // envExtra 里传 null 表示「把这个变量从子进程环境里删掉」，用来模拟没有某环境标记的机器（如非 Claude Code 环境）
+  for (const k of Object.keys(env)) if (env[k] === null) delete env[k];
   const r = spawnSync(process.execPath, [BW, ...args], { encoding: 'utf8', env });
   let json = null;
   try {

@@ -2,7 +2,7 @@
 name: bwh-blueweight
 description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题，或者要称重、记体重、记录体重体脂率腰围，或者拍饭、发来食物照片（含 Ctrl+V 贴图）、拍来营养卡、要用文字记一餐（早餐、午餐、晚餐、加餐、零食、奶茶）时使用。
 effort: medium
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *)
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), Read(${CLAUDE_SKILL_DIR}/**), Bash(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), Bash(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), Bash(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *), PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), PowerShell(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), PowerShell(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *)
 ---
 
 # bwh-blueweight
@@ -52,7 +52,7 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 
 - **读写用户数据只通过 scripts/ 命令**，不用 Read、Edit、Write 碰用户数据目录，照片也由脚本复制进去。
 - **用户级设置文件也一样**：只在用户明确同意后用 `bw rules add` 加允许规则，不用 Read、Edit、Write 去读它、改它。
-- 数据只存本地，外发由用户自己操作。数据目录在哪由脚本决定，不用去找，也不要改插件里的 `config/settings.json`。
+- 数据只存本地，外发由用户自己操作。数据目录在哪由脚本决定，不用去找，也不要改技能目录里的 `config/settings.json`。
 - **参数表仍是占位**：`config/params.json` 的参数值都是 null。能量槽的数字在 `config/calc.json`，由脚本算。档案缺活动档、目标方向，或性别不是男/女时，能量槽回答「暂未覆盖」，并照脚本返回的「提示」把缺哪一项、怎么补说成大白话，不从自由文本的运动习惯猜测。用户没选档而「正常减重」放不下时，脚本按「体重维持」算，返回的「默认档说明」带着要说明的那一句，回复里带上一次。
 - **时间由脚本给**：要记「现在」就传 `--发生时间 now`，日期可以写 `--日期 今天`。助手不自己运行取时间的命令，也不自己按钟点推算算在哪一餐、归哪一天：写入命令的返回里带着（`算在`、`记在`），照着说。日界线是凌晨 4 点，0 点到 3 点 59 分发生的算前一天，由脚本处理。
 - **查看页自动更新**：记东西的命令（记一餐、记产品、更正、撤销、改档案、完整日确认）写入成功后，脚本在同一次调用里重建派生文件和查看页，**不单独运行 `view`**。写入命令的返回里带 `查看页已更新` 和 `查看页`（查看页文件的路径）。是 `true`：照常回复，不用提查看页；用户想看记录，把 `查看页` 的路径告诉用户（记完以后页面还开着的话，请用户按刷新，页面不会自己更新）。是 `false`：记录已经写入，回复照常「已记……」，在「提醒」处另加一句「查看页这次没更新，下次记录时会自动补上。」（就是返回里 `回复时加一句` 的那一句），不重试、不运行别的命令。只有这几种情况才运行一次 `view`（手动兜底，它也返回 `查看页` 的路径）：查看页打不开、内容不对，或者 `where` 返回的 `查看页` 是 null（还没生成过）。
@@ -61,15 +61,16 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 
 ## 调用 bw.js
 
+**本技能目录** = 这份 `SKILL.md` 所在的文件夹。命令写成 `node "<本技能目录>/scripts/bw.js" <子命令> …`，`<本技能目录>` 换成真实的绝对路径再运行。不照抄 `<本技能目录>` 这个字面：原样发出去权限检查过不了，命令会失败，还得多跑一次。
+
 用 **Bash 工具**，单行，直接以 `node` 开头：
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" <子命令> --参数名 值 ...
+node "<本技能目录>/scripts/bw.js" <子命令> --参数名 值 ...
 ```
 
 - 不加 `cd ... &&` 或环境变量前缀，不用 `;` 接别的语句，不用 heredoc、多行、管道、重定向（这些写法都会触发重新授权）。
 - 参数一律 `--参数名 值`，值里有空格或特殊字符用单引号包住。不要传 JSON。
-- 上面写法里的 `${CLAUDE_PLUGIN_ROOT}` 指插件根目录：写命令时换成真实路径——你读这份文件用的路径里 `skills/` 前面的那一段。不照抄这个字面：原样发出去权限检查过不了，命令会失败，还得多跑一次。
 - 输出一行 JSON：成功 `{"ok": true, "data": ...}`，失败 `{"ok": false, "error": {"code": "...", "message": "..."}}`。
 - 各卡的参数写在卡的细则里。细则里写到的命令（包括 `where`、`list`、`get`、`correct`）照细则里的写法直接用，不用再查；细则里没写的子命令才查 `scripts/README.md`，或运行 `help`。营养卡记一餐是例外：命令格式以 `references/记一餐速查.md` 为准，照里面的样例一次拼好；报错了按报错改一次重试，第二次仍失败，告诉用户并停，不读代码。
 

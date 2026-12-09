@@ -23,20 +23,24 @@
 
 ## 安装
 
-需要 [Claude Code](https://claude.com/claude-code) 和 Node.js（脚本只用 Node 自带模块，没有 npm 依赖；建议当前 LTS 版本）。
+写给用户，也写给 AI 助手：下面三种方式任选其一，装进所用助手的技能目录。
 
-在 Claude Code 会话里执行：
+1. **SkillHub（推荐）**：在 [SkillHub](https://skillhub.cn) 搜索 `bwh-blueweight`（发布者 BlueWellnessHub），或者直接对助手说一句「从 SkillHub 安装 bwh-blueweight」。
+2. **从 GitHub 手动安装**：把本仓库 `plugins/bwh-blueweight/skills/bwh-blueweight/` **整个文件夹**复制到所用助手的技能目录。常见位置：Claude Code `~/.claude/skills/`、Cursor `~/.cursor/skills/`、Codex `~/.codex/skills/`、Gemini CLI `~/.gemini/skills/`；其他助手（WorkBuddy 等）以各自的说明为准。各工具的技能目录位置以官方文档为准。
+3. **Claude Code 插件**：在 Claude Code 会话里执行：
 
-```
-/plugin marketplace add aahealthcrew/bwh-gcards
-/plugin install bwh-blueweight@bwh-gcards
-```
+   ```
+   claude plugin marketplace add aahealthcrew/bwh-gcards
+   claude plugin install bwh-blueweight@bwh-gcards
+   ```
 
-装好后：拍**身份卡**照片开始建档；拍**营养卡**记一餐；拍**深蓝卡 / 浅蓝卡**做产品打卡；拍**体重卡**记体重。记录写入成功后，健康面板（本地 HTML）会自动更新，路径由助手告诉你。
+**前提**：本机有 Node.js 18 或更高（记录脚本只用 Node 自带模块，没有 npm 依赖）。
+
+**装好以后**：按所用助手的方式刷新技能或新开一个对话，然后拍**身份卡**照片开始建档；拍**营养卡**记一餐；拍**深蓝卡 / 浅蓝卡**做产品打卡；拍**体重卡**记体重。记录写入成功后，健康面板（本地 HTML）会自动更新，路径由助手告诉你。
 
 ## 数据只存本地
 
-- 默认数据目录：`~/BWH健康记录`（Windows 为 `C:\Users\<用户名>\BWH健康记录`），可在插件的 `config/settings.json` 里改。
+- 默认数据目录：`~/BWH健康记录`（Windows 为 `C:\Users\<用户名>\BWH健康记录`），可在技能目录的 `config/settings.json` 里改。
 - 插件脚本零网络请求、零依赖、无遥测；健康面板是本地 HTML 文件，用本机浏览器打开。
 - 详情见 [PRIVACY.md](PRIVACY.md)。
 

@@ -2255,6 +2255,39 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
   assert.strictEqual(fs.existsSync(noData), false);
 });
 
+// 非 Claude Code 环境（没有 CLAUDECODE，也没有 CLAUDE_CONFIG_DIR）：用户级权限规则这一步整个跳过。
+// envExtra 传 null 表示从子进程环境里删掉该变量——套件本身在 Claude Code 里跑时子进程会带 CLAUDECODE=1，
+// 删掉才模拟得出「别的 AI 助手 / 普通终端」。判断只看环境变量，所以两种装法（插件、单独复制技能文件夹）行为一致。
+test('非 Claude Code 环境：where 带「权限规则跳过」、rules add 整个跳过，不读、不建、不写任何设置文件', (root) => {
+  const dir = path.join(root, '数据目录');
+  const noCC = { CLAUDECODE: null, CLAUDE_CONFIG_DIR: null };
+
+  const w = ok(['where', '--data-dir', dir], noCC);
+  assert.strictEqual(w.权限规则跳过, true);
+  assert.strictEqual(w.允许规则已配, false);
+  assert.strictEqual(w.已配规则, undefined);
+  assert.ok(w.设置读取提示, '跳过时应当带一句说明');
+  assert.strictEqual(path.basename(w.用户级设置), 'settings.json', '用户级设置只报告位置，不读它');
+
+  // rules add 整个跳过：照常成功返回，什么都不写（设置文件 null、没有追加、没有备份）
+  const res = ok(['rules', 'add'], noCC);
+  assert.strictEqual(res.权限规则跳过, true);
+  assert.strictEqual(res.设置文件, null);
+  assert.deepStrictEqual(res.追加, []);
+  assert.deepStrictEqual(res.已有, []);
+  assert.strictEqual(res.备份文件, null);
+  assert.strictEqual(res.设置文件改动, false);
+  assert.strictEqual(res.新建了设置文件, undefined);
+  assert.ok(res.提示);
+  // 环境在时行为不变：有 CLAUDE_CONFIG_DIR 就照旧检测（两条命令各抽一条）
+  const fakeCfg = path.join(root, '假配置');
+  fs.mkdirSync(fakeCfg);
+  assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).权限规则跳过, undefined);
+  const ra = ok(['rules', 'add'], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(ra.权限规则跳过, undefined);
+  assert.strictEqual(ra.设置文件, path.join(fakeCfg, 'settings.json'));
+});
+
 test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件、细则里写的参数名、help 里的分期', (root) => {
   const skill = readSkill('SKILL.md');
 
@@ -2265,6 +2298,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   assert.ok(/(?:^|\n)effort: medium\r?\n/.test(fm[1]), 'SKILL.md 的 effort 应当是 medium（记一餐沿用拆分前的推理档位）');
   const tools = /(?:^|\n)allowed-tools:[ \t]*(.+)/.exec(fm[1])[1].trim().split(/,[ \t]*(?=(?:Read|Skill|Bash|PowerShell)\()/);
   const p = '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js';
+  const s = '${CLAUDE_SKILL_DIR}/scripts/bw.js';
   assert.deepStrictEqual(tools, [
     'Read(${CLAUDE_PLUGIN_ROOT}/**)',
     `Bash(node "${p}" *)`,
@@ -2272,8 +2306,36 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     `Bash(node '${p}' *)`,
     `PowerShell(node "${p}" *)`,
     `PowerShell(node ${p} *)`,
-    `PowerShell(node '${p}' *)`
+    `PowerShell(node '${p}' *)`,
+    // 单独技能装法（不是插件）也放行：${CLAUDE_SKILL_DIR} 在插件技能里指技能子目录、单独装时指技能目录
+    'Read(${CLAUDE_SKILL_DIR}/**)',
+    `Bash(node "${s}" *)`,
+    `Bash(node ${s} *)`,
+    `Bash(node '${s}' *)`,
+    `PowerShell(node "${s}" *)`,
+    `PowerShell(node ${s} *)`,
+    `PowerShell(node '${s}' *)`
   ]);
+
+  // 写死的 ${CLAUDE_PLUGIN_ROOT} 只允许出现在 frontmatter 的 allowed-tools 里；正文和速查都改成「本技能目录」占位符
+  const skillBody = skill.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+  assert.strictEqual(skillBody.includes('${CLAUDE_PLUGIN_ROOT}'), false, 'SKILL.md 正文里不得再写死 ${CLAUDE_PLUGIN_ROOT}');
+  const docsRel = [
+    'scripts/README.md',
+    ...fs.readdirSync(path.join(SKILL_DIR, 'project')).map((n) => 'project/' + n),
+    ...fs.readdirSync(path.join(SKILL_DIR, 'references')).map((n) => 'references/' + n)
+  ];
+  for (const rel of docsRel) {
+    assert.strictEqual(readSkill(rel).includes('${CLAUDE_PLUGIN_ROOT}'), false, rel + ' 里不得再写死 ${CLAUDE_PLUGIN_ROOT}');
+  }
+  // 「本技能目录」的统一说明（三处文档各一份：SKILL.md 正文、速查、scripts/README）都说清两件事：
+  // 它指 SKILL.md 所在文件夹、要换成真实绝对路径且不照抄字面（原样发出去权限检查过不了）
+  for (const rel of ['SKILL.md', 'references/记一餐速查.md']) {
+    const t = readSkill(rel);
+    assert.ok(t.includes('本技能目录'), rel + ' 里应当有「本技能目录」的写法');
+    assert.ok(t.includes('换成真实的绝对路径'), rel + ' 里应当说明占位符要换成真实绝对路径');
+    assert.ok(t.includes('原样发出去权限检查过不了'), rel + ' 里应当说明为什么不照抄字面');
+  }
 
   // 入口里必须有的几句话
   for (const s of [
@@ -4044,14 +4106,14 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
   assert.ok(quick.includes('bw meal precheck'), '速查要有识别前的预检命令');
   assert.ok(quick.includes('整餐只跑这一次'), '预检整餐只跑一次');
   for (const s of ['`有时间`', '`需要问时间`', '`需要确认日期`']) assert.ok(quick.includes(s), '预检的三种「结果」速查里都要写：' + s);
-  // 模型曾把样例里的 ${CLAUDE_PLUGIN_ROOT} 原样照抄发出去，被权限检查拦下，
-  // 多跑了一次失败的命令。速查要教替换：换成读这份文件用的路径里 skills/ 前面那段
-  for (const s of ['`${CLAUDE_PLUGIN_ROOT}` 指插件根目录', '换成真实路径', '原样发出去权限检查过不了']) {
+  // 模型曾把样例里的路径占位符原样照抄发出去，被权限检查拦下，多跑了一次失败的命令。
+  // 速查要教替换：<本技能目录> 换成这份速查所在技能的真实绝对路径
+  for (const s of ['`<本技能目录>` = 本技能目录', '换成真实的绝对路径', '原样发出去权限检查过不了']) {
     assert.ok(quick.includes(s), '速查里缺少样例占位的替换说明：「' + s + '」');
   }
   // 主技能自己的 bw.js 样例也要教同样的替换
-  for (const s of ['`${CLAUDE_PLUGIN_ROOT}` 指插件根目录', '换成真实路径', '原样发出去权限检查过不了']) {
-    assert.ok(skill.includes(s), 'SKILL.md 里缺少 ${CLAUDE_PLUGIN_ROOT} 的替换说明：「' + s + '」');
+  for (const s of ['本技能目录', '换成真实的绝对路径', '原样发出去权限检查过不了']) {
+    assert.ok(skill.includes(s), 'SKILL.md 里缺少 <本技能目录> 的替换说明：「' + s + '」');
   }
   // 聚餐怎么提问——份量压成一句、没答按人数平分、三问范例；不再按菜逐样问份量
   for (const s of [
@@ -4133,18 +4195,18 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
 test('速查里的样例照抄就能用：营养数全是占位符、一个假数都不留（防锚定）；两条 meal add 样例都带时间参数（写入不能卡在必填项上）、预检样例照抄能跑；Git Bash 和 PowerShell 5.1 下带引号的值都不被吞', (root) => {
   const samples = quickSamples();
   assert.strictEqual(samples.length, 3, '速查里应当有三条样例命令：meal precheck 一条、meal add 两条（自检没触发、触发了第二次评估各一条）');
-  const addHead = 'node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal add ';
-  const preHead = 'node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal precheck ';
+  const addHead = 'node "<本技能目录>/scripts/bw.js" meal add ';
+  const preHead = 'node "<本技能目录>/scripts/bw.js" meal precheck ';
   const precheck = samples.find((c) => c.startsWith(preHead));
   const adds = samples.filter((c) => c.startsWith(addHead));
   assert.ok(precheck, '速查里应当有一条 meal precheck 样例');
   assert.strictEqual(adds.length, 2, 'meal add 样例应当是两条');
   // 预检样例就是一条 meal precheck --照片，不带别的参数
-  assert.deepStrictEqual(shellSplit(precheck), ['node', '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js', 'meal', 'precheck', '--照片', 'C:/Users/用户名/Pictures/lunch.jpg'], '预检样例应当是 meal precheck --照片 一条');
+  assert.deepStrictEqual(shellSplit(precheck), ['node', '<本技能目录>/scripts/bw.js', 'meal', 'precheck', '--照片', 'C:/Users/用户名/Pictures/lunch.jpg'], '预检样例应当是 meal precheck --照片 一条');
   const required = ['--餐次', '--识别', '--能量', '--蛋白', '--碳水', '--脂肪', '--膳食纤维', '--来源'];
   const PLACEHOLDERS = ['<能量>', '<蛋白>', '<碳水>', '<脂肪>', '<膳食纤维>', '<蛋白类>', '<主食>', '<蔬菜>', '<水果>', '<乳制品>', '<发生时间>', '<第一次能量>', '<第一次蛋白>', '<第二次能量>', '<第二次蛋白>'];
   const argvs = adds.map((cmd) => {
-    assert.ok(cmd.startsWith(addHead), '样例要以 node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" meal add 开头：' + cmd.slice(0, 80));
+    assert.ok(cmd.startsWith(addHead), '样例要以 node "<本技能目录>/scripts/bw.js" meal add 开头：' + cmd.slice(0, 80));
     // 占位符不是数：样例命令里一个数字都不该有（照片路径、识别里也不带数字）
     assert.strictEqual(/[0-9]/.test(cmd), false, '样例命令里不应出现任何数字（营养数已改成占位符）：' + cmd.slice(0, 120));
     const argv = shellSplit(cmd);
@@ -4174,13 +4236,15 @@ test('速查里的样例照抄就能用：营养数全是占位符、一个假�
 
   // 「照抄真跑」改成：先把占位符替换成测试数再跑。
   // 测试数是原来的那组假数（只活在测试里，速查里已经没有）；折算的能量（细则自检用的四个系数）和估的能量差不到约 15%；
-  // <发生时间> 和照片的拍摄时间取同一刻，归餐结果和以前一样
+  // <发生时间> 和照片的拍摄时间取同一刻，归餐结果和以前一样。<本技能目录> 换成仓库里这个技能的真实绝对路径
+  const skillDir = SKILL_DIR.replace(/\\/g, '/');
   const cats = { '<蛋白类>': '1.5', '<主食>': '2', '<蔬菜>': '0', '<水果>': '0', '<乳制品>': '0' };
   const tables = [
     Object.assign({ '<能量>': '500', '<蛋白>': '25', '<碳水>': '60', '<脂肪>': '15', '<膳食纤维>': '5', '<发生时间>': '2026-12-04T12:10:00' }, cats),
     Object.assign({ '<能量>': '650', '<蛋白>': '25', '<碳水>': '70', '<脂肪>': '22', '<膳食纤维>': '4', '<发生时间>': '2026-12-04T12:10:00', '<第一次能量>': '800', '<第一次蛋白>': '20', '<第二次能量>': '650', '<第二次蛋白>': '25' }, cats)
   ];
   const fill = (cmd, table) => cmd.replace(/<[^>]+>/g, (ph) => {
+    if (ph === '<本技能目录>') return skillDir;
     if (!(ph in table)) throw new Error('样例里的占位符没有测试数：' + ph);
     return table[ph];
   });
@@ -4197,7 +4261,7 @@ test('速查里的样例照抄就能用：营养数全是占位符、一个假�
   fs.writeFileSync(photo, makeJpeg('2026:12:04 12:10:00', 'quick-sample'));
   const placeholder = "'C:/Users/用户名/Pictures/lunch.jpg'";
   for (const cmd of samples) assert.ok(cmd.includes(placeholder), '样例里的照片路径应当是 ' + placeholder);
-  const env = Object.assign({}, process.env, { BWH_NOW: '2026-12-04T13:00:00+08:00', CLAUDE_PLUGIN_ROOT: path.join(REPO_ROOT, 'plugins', 'bwh-blueweight') });
+  const env = Object.assign({}, process.env, { BWH_NOW: '2026-12-04T13:00:00+08:00' });
   delete env.BWH_DATA_DIR;
   const bash = findGitBash();
   assert.ok(bash, '找不到 Git Bash，没法验证样例在 Bash 下的引号');
@@ -4205,8 +4269,8 @@ test('速查里的样例照抄就能用：营养数全是占位符、一个假�
     ['Git Bash', (cmd) => spawnSync(bash, ['--noprofile', '--norc', '-c', cmd], { encoding: 'utf8', env })]
   ];
   // Windows PowerShell 5.1 会吞掉单引号参数里的双引号，所以参数值里不放双引号；这里在真 PowerShell 下跑一遍。
-  // 速查里的样例是 Bash 工具的写法（${CLAUDE_PLUGIN_ROOT}）；PowerShell 里环境变量写成 $env:CLAUDE_PLUGIN_ROOT，换过来再跑
-  if (process.platform === 'win32') shells.push(['PowerShell 5.1', (cmd) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd.replace('${CLAUDE_PLUGIN_ROOT}', '$env:CLAUDE_PLUGIN_ROOT') + '; exit $LASTEXITCODE'], { encoding: 'utf8', env })]);
+  // 样例的 <本技能目录> 在 fill 那一步已经换成了真实绝对路径，两种 shell 用的都是同一条命令
+  if (process.platform === 'win32') shells.push(['PowerShell 5.1', (cmd) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd + '; exit $LASTEXITCODE'], { encoding: 'utf8', env })]);
   for (const [name, run] of shells) {
     filled.forEach((cmd, i) => {
       const dir = path.join(root, '样例数据 ' + (i + 1) + ' ' + name);
