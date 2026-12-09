@@ -207,9 +207,9 @@ test('⑥ 查看页：外壳和数据文件分开，不引外链，页面脚本�
   assert.deepStrictEqual(viewData(dir).data.日期列表, []);
   const jsMatch = /<script>([\s\S]*?)<\/script>/.exec(viewData(dir).html);
   assert.ok(jsMatch);
-  // 09b 起外壳里有四个普通 <script>（规范包精灵、PixelUI、页面补充精灵、页面脚本），每个都要能编译
+  // 09b 起外壳里有普通 <script>（09b 四块；批次 10 起五块：规范包精灵 + 头像包、PixelUI、页面补充精灵、头像存储、页面脚本），每个都要能编译
   const plainScripts = [...viewData(dir).html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.strictEqual(plainScripts.length, 4, '外壳里有四个普通脚本块');
+  assert.strictEqual(plainScripts.length, 5, '外壳里有五个普通脚本块');
   for (const m of plainScripts) new Function(m[1]);
 
   const img = path.join(root, '午餐.jpg');
@@ -2742,11 +2742,12 @@ function renderViewPage(dir, withData, prep) {
     document
   };
   const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
-  if (typeof prep === 'function') prep({ make, ids, document });
+  // 批次 10 起 prep 也能拿到 window（往里塞 localStorage 桩之类）；原有用法不受影响
+  if (typeof prep === 'function') prep({ make, ids, document, window });
   if (withData !== false) {
     new Function('window', fs.readFileSync(path.join(dir, ...h.VIEW_DATA_REL.split('/')), 'utf8'))(window);
   }
-  // 09b 起外壳里有四个普通 <script>（规范包精灵、PixelUI、页面补充精灵 + 卡面、页面脚本），按顺序全跑。
+  // 09b 起外壳里有普通 <script>（规范包精灵 + 头像包、PixelUI、页面补充精灵 + 卡面、头像存储、页面脚本），按顺序全跑。
   // PixelUI 的 unit() 用裸的 getComputedStyle（浏览器全局），这里作为参数递进去。
   for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     new Function('window', 'document', 'getComputedStyle', m[1])(window, document, window.getComputedStyle);
@@ -3300,8 +3301,8 @@ test('查看页的外壳和数据文件（指令第 3 节、测试 8）：外壳
   ok(mealArgs(dir, '午餐', weird, [3, 1, 1, 1, 1], ['--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明']), now);
   const { html, js, data } = viewData(dir);
 
-  // 外壳：数据文件那行 <script src> 加四个普通脚本块（规范包精灵、PixelUI、页面补充精灵 + 卡面、页面脚本），不嵌数据，不用 fetch
-  assert.deepStrictEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), ['<script src="派生/查看页数据.js" charset="utf-8">', '<script>', '<script>', '<script>', '<script>']);
+  // 外壳：数据文件那行 <script src> 加五个普通脚本块（规范包精灵 + 头像包、PixelUI、页面补充精灵 + 卡面、头像存储、页面脚本），不嵌数据，不用 fetch
+  assert.deepStrictEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), ['<script src="派生/查看页数据.js" charset="utf-8">', '<script>', '<script>', '<script>', '<script>', '<script>']);
   assert.strictEqual(html.includes('bwh-data'), false, '外壳里不再嵌数据');
   assert.strictEqual(html.includes('application/json'), false);
   assert.strictEqual(/fetch\s*\(/.test(html), false, '不用 fetch（file:// 下浏览器一般不允许）');
@@ -6892,6 +6893,289 @@ test('09d 重建（指令 §7 测试 11）：删掉派生和查看页再重建�
   assert.ok(data.近7天.各日.every((r) => typeof r.够两餐 === 'boolean'), '近 7 天每行带「够两餐」');
   assert.strictEqual('周对比' in data, false, '数据里没有「周对比」');
   assert.strictEqual('建议' in data, false, '数据里没有「建议」');
+});
+
+// ============================================================================
+// 批次 10（0.3.4）：头像包。
+// 依据 work/头像包开发指令_09.md（负责人 2026-12-09 指令：「批次 09、0.3.2」一律按「批次 10、0.3.4」执行）＋
+// 头像规则 v1.0。验收（指令 §5）：1 新建档案自动有头像、同一首条 id 复现；2 说一句能换；3 查看页显示与优先级；
+// 4 老档案没字段正常显示、非法 id 回落；5 avatars.js 12 个精灵 BWHPixel.validate 全过；6 全部测试 + plugin validate --strict。
+// 另（负责人同一指令）：suggest status 的人工入口禁止写「已被替换」，随本批改并补测试。
+// ============================================================================
+
+// schema 的「头像id」枚举是 id 清单的单一出处（写入命令、头像包、测试三方都对着它核）
+const AVATAR_SCHEMA = JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'config', 'schema.json'), 'utf8'));
+const AV_IDS = AVATAR_SCHEMA.枚举['头像id'];
+const AV_NAMES = ['小猫', '小兔', '小狐', '小狗', '猫头鹰', '企鹅', '小鹿', '考拉', '水獭', '小鸟', '刺猬', '小鼠'];
+// 规则 v1.0 §4.1 的散列，这里独立再写一遍，和写入命令 defaultAvatarId、头像包 BWHAvatar.pickDefault 三方对照
+function avHash(seed) { let h = 0; for (const ch of String(seed)) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h; }
+const avExpected = (seed) => AV_IDS[avHash(seed) % AV_IDS.length];
+
+// 手工造一份「老档案」行（没有「头像」字段，批次 10 以前的形状），直接追加进 data/档案.jsonl
+function putLegacyProfile(dir, id, iso, weight, height) {
+  const rec = {
+    id, 类型: '档案', 发生时间: iso, 记录时间: iso, 时间来源: null, 状态: '有效', 更正自: null, 照片: [],
+    子项目: 'BLUEWEIGHT', schema: '1.0',
+    昵称: '旧档案', 性别: '女', 出生年份: 1990, 身高: height, 当前体重: weight, 腰围: 75,
+    运动习惯: '示例活动', 过敏: { 乳: false, 乳糖不耐受: false, 大豆: false, 其他: '无' },
+    目标体重: weight - 10, 期望时间: '示例周期', 活动档: '没有规律运动', 目标方向: '减重', 所选档: '正常减重', 体重来源: '建档'
+  };
+  fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
+  fs.appendFileSync(path.join(dir, 'data', '档案.jsonl'), JSON.stringify(rec) + '\n', 'utf8');
+  return rec;
+}
+
+test('批次10 素材包（指令 §1、§5-5）：AVATARS_JS 紧跟 SPRITES_JS、12 个 id 与 schema 同序、BWHPixel.validate 全过、pickDefault/resolve 照规则', () => {
+  const template = readSkill('templates/查看记录.html');
+  const region = (name) => {
+    const m = template.match(new RegExp('/\\*BWH:INLINE:' + name + ':START\\*/([\\s\\S]*?)\\/\\*BWH:INLINE:' + name + ':END\\*/'));
+    assert.ok(m, '内联区 ' + name + ' 在模板里');
+    return m[1];
+  };
+  // 头像精灵依赖 BWHPixel：注入位置必须在 SPRITES_JS 之后、PIXEL_UI_JS 之前（构建脚本只管回填，顺序由模板定）
+  const iSpr = template.indexOf('/*BWH:INLINE:SPRITES_JS:END*/');
+  const iAv = template.indexOf('/*BWH:INLINE:AVATARS_JS:START*/');
+  const iAvE = template.indexOf('/*BWH:INLINE:AVATARS_JS:END*/');
+  const iUi = template.indexOf('/*BWH:INLINE:PIXEL_UI_JS:START*/');
+  assert.ok(iSpr >= 0 && iSpr < iAv && iAv < iAvE && iAvE < iUi, 'AVATARS_JS 在 SPRITES_JS 之后、PIXEL_UI_JS 之前');
+  const sandbox = { window: {}, console };
+  vm.createContext(sandbox);
+  vm.runInContext(region('SPRITES_JS'), sandbox);
+  vm.runInContext(region('AVATARS_JS'), sandbox);
+  const P = sandbox.window.BWHPixel;
+  const AV = sandbox.window.BWHAvatar;
+  assert.ok(P && P.validate, 'BWHPixel 挂上了');
+  assert.ok(AV && AV.list && AV.pickDefault && AV.has && AV.resolve && AV.sprite, 'BWHAvatar 挂上了');
+  assert.strictEqual(JSON.stringify(AV.list.map((x) => x.id)), JSON.stringify(AV_IDS), '12 个 id 和 schema「头像id」同序');
+  assert.strictEqual(JSON.stringify(AV.list.map((x) => x.name)), JSON.stringify(AV_NAMES), '12 个名称照规则 §1');
+  for (const a of AV.list) assert.strictEqual(JSON.stringify(P.validate('av-' + a.id)), '[]', '精灵 av-' + a.id + ' 校验无错');
+  // 散列（规则 §4.1）：h = h*31 + 码点，无符号 32 位，取模——测试里独立算一遍
+  for (const seed of ['PROFILE-20261204-100000-ab12', '', '测试档案', 'PROFILE-20261208-080000-a1b2']) {
+    assert.strictEqual(AV.pickDefault(seed), avExpected(seed), 'pickDefault(' + JSON.stringify(seed) + ') 与规则一致');
+  }
+  assert.strictEqual(AV.has('fox'), true);
+  assert.strictEqual(AV.has('dragon'), false);
+  assert.strictEqual(AV.resolve('owl', 'seed'), 'owl', '认识的 id 原样返回');
+  assert.strictEqual(AV.resolve('dragon', 'seed'), AV.pickDefault('seed'), '不认识的 id 回落到默认分配，不报错');
+  assert.strictEqual(AV.sprite('fox'), 'av-fox', '精灵键带 av- 前缀');
+});
+
+test('批次10 defaultAvatarId（指令 §3-1）：与头像包 pickDefault 同一个算法；id 只从 schema 枚举拿；枚举缺失返回 undefined 不报错', () => {
+  const writeLib = require(path.join(SKILL_DIR, 'scripts', 'lib', 'write.js'));
+  const template = readSkill('templates/查看记录.html');
+  const sandbox = { window: {}, console };
+  vm.createContext(sandbox);
+  const region = (name) => template.match(new RegExp('/\\*BWH:INLINE:' + name + ':START\\*/([\\s\\S]*?)\\/\\*BWH:INLINE:' + name + ':END\\*/'))[1];
+  vm.runInContext(region('SPRITES_JS'), sandbox);
+  vm.runInContext(region('AVATARS_JS'), sandbox);
+  const AV = sandbox.window.BWHAvatar;
+  for (const seed of ['PROFILE-20261201-090000-ff01', 'a', '长一点的种子字符串，带空格 和 中文']) {
+    assert.strictEqual(writeLib.defaultAvatarId(AVATAR_SCHEMA, seed), AV.pickDefault(seed), '写入命令和头像包对同一个种子同值：' + JSON.stringify(seed));
+  }
+  assert.strictEqual(writeLib.defaultAvatarId({}, 'x'), undefined, '没有枚举 → undefined（调用方就不写字段）');
+  assert.strictEqual(writeLib.defaultAvatarId({ 枚举: {} }, 'x'), undefined, '空枚举 → undefined');
+});
+
+test('批次10 建档自动配头像（指令 §3-1、验收 1、2）：第一次建档就有、按首条档案 id 复现；--不继承 重建同一个；--头像 显式传用传的；枚举外拒绝；换头像追加快照、旧快照不动', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const p1 = ok(panelProfileArgs(dir, '减重', '60'));
+  assert.ok(AV_IDS.includes(p1.记录.头像), '新档案带了 12 个之一的头像');
+  assert.strictEqual(p1.记录.头像, avExpected(p1.记录.id), '第一次建档用这条快照自己的 id 当种子');
+  // 同一首条 id → 同一个头像：--不继承 从头重建不删旧记录，首条档案还是 p1，散列同种子
+  const p2 = ok([...panelProfileArgs(dir, '减重', '60'), '--不继承', 'true', '--变更说明', '从头重建']);
+  assert.strictEqual(p2.记录.头像, p1.记录.头像, '同一首条 id 得到同一个头像');
+  // 显式 --头像 用传的（建档时就能指定）
+  const dir2 = path.join(root, '显式头像');
+  const p3 = ok([...panelProfileArgs(dir2, '维持', '70'), '--头像', 'fox']);
+  assert.strictEqual(p3.记录.头像, 'fox', '传了 --头像 用传的，不被自动分配盖掉');
+  // 枚举外拒绝，不写入
+  fail([...panelProfileArgs(dir2, '维持', '70'), '--头像', 'dragon', '--变更说明', '换个不存在的'], 'schema_invalid');
+  // 换头像（指令 §3-3）：追加完整快照，旧快照不动
+  const p4 = ok(['profile', 'set', '--data-dir', dir2, '--头像', 'deer', '--变更说明', '换头像']);
+  assert.strictEqual(p4.记录.头像, 'deer', '换成小鹿');
+  const rows = fs.readFileSync(path.join(dir2, 'data', '档案.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.strictEqual(rows.length, 2, '只有两条快照（被拒的那次没有写入）');
+  assert.strictEqual(rows[0].头像, 'fox', '旧快照不动');
+  assert.strictEqual(rows[1].头像, 'deer', '新快照是新头像');
+  ok(['validate', '--data-dir', dir]);
+  ok(['validate', '--data-dir', dir2]);
+});
+
+test('批次10 老档案补头像（指令 §3-4、验收 4）：老档案没字段照常能读；有真实修改时跟着写入；只差头像不算改动；体重联动快照也一起补', (root) => {
+  // 老档案：手工放一行没有「头像」的档案
+  const dir = path.join(root, '老档案');
+  ok(['init', '--data-dir', dir]);
+  const legacy = putLegacyProfile(dir, 'PROFILE-20261201-090000-cafe', '2026-12-01T09:00:00+08:00', 60, 165);
+  // 只差头像不算「改动」：什么都没传照旧 nothing_changed
+  fail(['profile', 'set', '--data-dir', dir], 'nothing_changed');
+  // 有真实修改：跟着这次修改一起写入，种子是首条档案 id
+  const p = ok(['profile', 'set', '--data-dir', dir, '--排便规律', 'true', '--变更说明', '补充选填']);
+  assert.strictEqual(p.记录.头像, avExpected(legacy.id), '老档案按首条档案 id 补头像');
+  ok(['validate', '--data-dir', dir]);
+  // 体重联动快照也是「档案有修改」：联动追加的那份快照同样带头像
+  const dir2 = path.join(root, '老档案体重');
+  ok(['init', '--data-dir', dir2]);
+  const legacy2 = putLegacyProfile(dir2, 'PROFILE-20261201-090000-beef', '2026-12-01T09:00:00+08:00', 75, 160);
+  for (const d of ['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']) {
+    ok(WP(dir2, 72, d), { BWH_NOW: d + 'T09:00:00+08:00' });
+  }
+  const r = ok(WP(dir2, 72, '2026-12-07'), { BWH_NOW: '2026-12-07T09:00:00+08:00' });
+  assert.strictEqual(r.联动.已更新, true, '联动触发（7 天平均 BMI 差 ≥ 1）');
+  const rows = fs.readFileSync(path.join(dir2, 'data', '档案.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const linked = rows.find((x) => x.体重来源 === '体重卡');
+  assert.ok(linked, '联动追加的快照在');
+  assert.strictEqual(linked.头像, avExpected(legacy2.id), '联动快照也补了头像');
+  ok(['validate', '--data-dir', dir2]);
+});
+
+test('批次10 suggest status 人工禁写「已被替换」（负责人指令）：传了报 invalid_arg、没有任何写入；别的状态照旧', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(panelProfileArgs(dir, '减重', '60'));
+  const s = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '全天', '--依据', '示例依据']);
+  const sugId = s.记录.id;
+  const statusRows = () => fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.类型 === '建议状态变更');
+  assert.strictEqual(statusRows().length, 0, '开始时没有状态变更');
+  fail(['suggest', 'status', '--data-dir', dir, '--id', sugId, '--新状态', '已被替换'], 'invalid_arg');
+  assert.strictEqual(statusRows().length, 0, '人工传「已被替换」不产生任何写入');
+  const err = fail(['suggest', 'status', '--data-dir', dir, '--id', sugId, '--新状态', '已被替换'], 'invalid_arg');
+  assert.ok(err.message.includes('自动追加'), '报错话里说清这一状态只由命令自动追加');
+  // 别的状态照旧能用（自动路径 writeDinnerAdvice 不走这里，07h 的测试还在跑）
+  ok(['suggest', 'status', '--data-dir', dir, '--id', sugId, '--新状态', '已服用']);
+  const rows = statusRows();
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].新状态, '已服用');
+  ok(['validate', '--data-dir', dir]);
+});
+
+test('批次10 查看页数据与外壳（指令 §3-4、§4）：数据带「头像」「首条档案记录」；外壳带选择框与先藏着的按钮、提示话术、存储标记', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const p1 = ok(panelProfileArgs(dir, '减重', '60'));
+  const p2 = ok(['profile', 'set', '--data-dir', dir, '--头像', 'koala', '--变更说明', '换头像']);
+  const data = viewData(dir).data;
+  assert.strictEqual(data.档案.头像, 'koala', '「头像」是当前档案的值');
+  assert.strictEqual(data.档案.首条档案记录, p1.记录.id, '「首条档案记录」是首条档案快照的 id（页面算默认头像用它当种子）');
+  assert.strictEqual(data.档案.档案记录, p2.记录.id, '「档案记录」还是当前档案');
+  // 老档案：头像给 null，页面自己按种子算
+  const dir2 = path.join(root, '老档案');
+  ok(['init', '--data-dir', dir2]);
+  putLegacyProfile(dir2, 'PROFILE-20261201-090000-add1', '2026-12-01T09:00:00+08:00', 60, 165);
+  const data2 = (() => { ok(['view', '--data-dir', dir2]); return viewData(dir2).data; })();
+  assert.strictEqual(data2.档案.头像, null, '老档案没有字段 → null');
+  assert.strictEqual(data2.档案.首条档案记录, 'PROFILE-20261201-090000-add1', '种子给首条档案 id');
+  // 静态外壳
+  const html = viewData(dir).html;
+  assert.ok(html.includes('<button class="px-slot av-slot" id="av-btn" type="button" hidden'), '按钮在标记里先藏着（JS 起来才露出）');
+  for (const id of ['av-picker', 'av-grid', 'av-sync', 'av-close']) assert.ok(html.includes('id="' + id + '"'), '外壳带 ' + id);
+  assert.ok(html.includes('对助手说一句「把头像换成'), '提示话术（指令 §4）在');
+  assert.ok(html.includes('档案就记住了'), '提示话术后半句在');
+  const storeBlock = html.match(/\/\*BWH:AVATAR_STORE_JS:START\*\/([\s\S]*?)\/\*BWH:AVATAR_STORE_JS:END\*\//);
+  assert.ok(storeBlock, '头像存储标记在');
+  assert.strictEqual(html.split('/*BWH:AVATAR_STORE_JS:START*/').length, 2, '存储标记只出现一次');
+  for (const fn of ['keyFor', 'get', 'set', 'clear']) assert.ok(storeBlock[1].includes(fn + ':'), '存储接口带 ' + fn);
+});
+
+test('批次10 头像存储接口（负责人指令：按用户分开，批次 12 多用户要用）：键带用户、读写清、localStorage 坏了照常降级', () => {
+  const html = readSkill('templates/查看记录.html');
+  const code = html.match(/\/\*BWH:AVATAR_STORE_JS:START\*\/([\s\S]*?)\/\*BWH:AVATAR_STORE_JS:END\*\//)[1];
+  const mkLs = (initial) => {
+    const data = new Map(initial || []);
+    return { data, getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) };
+  };
+  const ls = mkLs();
+  const sandbox = { window: { localStorage: ls }, console };
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox);
+  const S = sandbox.window.BWHAvatarStore;
+  assert.ok(S, 'BWHAvatarStore 挂上了');
+  assert.strictEqual(S.keyFor(null), 'bwh-avatar-local', '单用户键不带后缀');
+  assert.strictEqual(S.keyFor(undefined), 'bwh-avatar-local');
+  assert.strictEqual(S.keyFor('u1'), 'bwh-avatar-local:u1', '键按用户分开');
+  assert.strictEqual(S.keyFor(42), 'bwh-avatar-local:42');
+  S.set(null, 'fox');
+  S.set('u1', 'deer');
+  S.set('u2', 'owl');
+  assert.strictEqual(S.get(null), 'fox');
+  assert.strictEqual(S.get('u1'), 'deer', 'u1 的不串到别人');
+  assert.strictEqual(S.get('u2'), 'owl');
+  assert.deepStrictEqual([...ls.data.keys()].sort(), ['bwh-avatar-local', 'bwh-avatar-local:u1', 'bwh-avatar-local:u2'], 'localStorage 里就是这三个键');
+  S.clear('u1');
+  assert.strictEqual(S.get('u1'), null, '清掉就是没有');
+  assert.strictEqual(S.get('u2'), 'owl', 'clear 只清自己的');
+  S.set(null, 5);
+  assert.strictEqual(S.get(null), '5', 'set 存成字符串');
+  // localStorage 抛错（浏览器禁用等）：get 拿 null、set/clear 不抛
+  const bad = { getItem: () => { throw new Error('禁用'); }, setItem: () => { throw new Error('禁用'); }, removeItem: () => { throw new Error('禁用'); } };
+  const sandbox2 = { window: { localStorage: bad }, console };
+  vm.createContext(sandbox2);
+  vm.runInContext(code, sandbox2);
+  assert.strictEqual(sandbox2.window.BWHAvatarStore.get(null), null, '读不到 → null');
+  assert.doesNotThrow(() => sandbox2.window.BWHAvatarStore.set(null, 'fox'), '写不进也不抛');
+  assert.doesNotThrow(() => sandbox2.window.BWHAvatarStore.clear(null), '清不掉也不抛');
+  // localStorage 整个没有：照常降级（指令 §4：读不到时照常按档案显示）
+  const sandbox3 = { window: {}, console };
+  vm.createContext(sandbox3);
+  vm.runInContext(code, sandbox3);
+  const S3 = sandbox3.window.BWHAvatarStore;
+  assert.strictEqual(S3.get('u1'), null);
+  assert.doesNotThrow(() => { S3.set('u1', 'fox'); S3.clear('u1'); });
+});
+
+// 面板头像接线用的假数据：09d 合成数据 + 档案里的头像两字段；localStorage 桩；假 body（toast 要往 body 上挂）
+function putAvatarData(dir, 档案头像) {
+  const d = data09d();
+  d.档案 = Object.assign({}, d.档案, { 头像: 档案头像, 首条档案记录: 'PROFILE-20261208-080000-a1b2' });
+  put09d(dir, d);
+}
+function avatarLs(initial) {
+  const data = new Map(initial ? [['bwh-avatar-local', initial]] : []);
+  return { data, getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) };
+}
+function withBody(stub) {
+  return ({ window, document }) => {
+    document.body = document.createElement('body');
+    if (stub) window.localStorage = stub;
+  };
+}
+
+test('批次10 面板头像接线（指令 §4、验收 3）：优先级 本机＞档案＞默认；一致清本机；点选本机生效并提示；老档案与没有 localStorage 都照常', (root) => {
+  const SEED = 'PROFILE-20261208-080000-a1b2';
+  // ① 档案有头像、本机没选：显示档案值，按钮 JS 起来才露出，选择框 12 个
+  const dir1 = path.join(root, '面板头像1');
+  putAvatarData(dir1, 'deer');
+  const page1 = renderViewPage(dir1, true, withBody(avatarLs(null)));
+  assert.strictEqual(page1.ids['av-btn'].hidden, false, '按钮露出来了');
+  assert.strictEqual(page1.ids['av-grid'].children.length, 12, '选择框 12 个');
+  assert.strictEqual(page1.ids['av-face'].children.length, 1, '页头画了头像');
+  assert.ok(page1.ids['av-sync'].textContent.includes('现在档案里记的头像是「小鹿」'), 'sync 说的是档案值');
+  // ② 本机选了别的：本机生效、提示对助手说；再点一个，存储和提示跟着走
+  const dir2 = path.join(root, '面板头像2');
+  putAvatarData(dir2, 'deer');
+  const ls2 = avatarLs('fox');
+  const page2 = renderViewPage(dir2, true, withBody(ls2));
+  assert.ok(page2.ids['av-sync'].textContent.includes('对助手说一句「把头像换成小狐」'), '本机覆盖时给提示话术');
+  const owlBtn = page2.ids['av-grid'].children.filter((b) => b['data-id'] === 'owl')[0];
+  assert.ok(owlBtn, '12 个里找得到猫头鹰');
+  owlBtn.listeners.click();
+  assert.strictEqual(ls2.data.get('bwh-avatar-local'), 'owl', '点选写进本机存储');
+  assert.ok(page2.ids['av-sync'].textContent.includes('把头像换成猫头鹰'), '提示跟着新选择');
+  // ③ 本机值与档案值一致：清掉本机值（指令 §4）
+  const dir3 = path.join(root, '面板头像3');
+  putAvatarData(dir3, 'deer');
+  const ls3 = avatarLs('deer');
+  renderViewPage(dir3, true, withBody(ls3));
+  assert.strictEqual(ls3.data.has('bwh-avatar-local'), false, '一致 → 本机值清掉');
+  // ④ 老档案（数据里连头像两字段都没有，09d 旧形状）：按种子算默认，不报错
+  const dir4 = path.join(root, '面板头像4');
+  put09d(dir4, data09d()); // 档案只有 档案记录 → 种子退到它
+  const page4 = renderViewPage(dir4, true, withBody(avatarLs(null)));
+  assert.strictEqual(page4.ids['av-btn'].hidden, false, '老档案照常显示');
+  assert.ok(page4.ids['av-sync'].textContent.includes('档案里还没记头像'), 'sync 说的是老档案的情况');
+  // ⑤ localStorage 整个没有（不塞桩）：照常按档案显示（指令 §4）
+  const dir5 = path.join(root, '面板头像5');
+  putAvatarData(dir5, 'penguin');
+  const page5 = renderViewPage(dir5, true, withBody(null));
+  assert.strictEqual(page5.ids['av-btn'].hidden, false, 'localStorage 读不到也照常');
+  assert.ok(page5.ids['av-sync'].textContent.includes('现在档案里记的头像是「企鹅」'), '按档案显示');
 });
 
 // 指令 §5 之 16：claude plugin validate --strict 通过（本机没有 claude 命令就跳过，不算失败）

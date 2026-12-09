@@ -8,7 +8,7 @@
   BlueWeight 健康面板（查看页）外壳 · 批次 09b（2026-12-08）
   拼装顺序照 work/04-查看页规范/查看页设计规范_v1.0.md §1.1：
   @font-face（woff2 内联）→ pixel.css → page.css → 页面 HTML → sprites.js → pixel-ui.js → 页面脚本 →（批次 10 起）avatars.js。
-  有 BWH:INLINE 标记的区块由 CardS 仓库 scripts/build_view_inlines.py 注入（字体、规范包、字标、卡面），手工不要改那几块。
+  有 BWH:INLINE 标记的区块由 CardS 仓库 scripts/build_view_inlines.py 注入（字体、规范包、字标、卡面、头像精灵），手工不要改那几块。
   页面只画不算：状态词、比例、格数、评价、「接下来怎么吃」的行都由脚本算好放在 派生/查看页数据.js。
 -->
 <style>
@@ -466,6 +466,14 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
     </div>
   </header>
 
+  <!-- 头像选择框（批次 10，规则 v1.0 §4.2；样式与交互照展示面板 2026-12-08体重页 的演示）：默认收起，点页头头像按钮打开 -->
+  <section class="px-panel px-notch sec av-picker" id="av-picker" hidden>
+    <div class="px-panel__title"><span class="px-t2">换个头像</span><span class="mute">建档时按档案配了一个，随时可以换</span></div>
+    <div class="av-grid" id="av-grid" role="listbox" aria-label="头像"></div>
+    <p class="dim sec" id="av-sync"></p>
+    <div class="row sec"><button class="px-btn px-t1" id="av-close" type="button">收起</button></div>
+  </section>
+
   <section class="px-panel sec" id="flow-panel">
     <div class="flow">
       <div><i data-sprite="apple" data-scale="u"></i><span><b>① 拍</b><br>饭菜照片 + 营养卡</span></div>
@@ -900,6 +908,453 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
 })(typeof window !== 'undefined' ? window : globalThis);
 
 /*BWH:INLINE:SPRITES_JS:END*/
+/*BWH:INLINE:AVATARS_JS:START*/
+/* =====================================================================
+ * BWH Pixel v1 · 头像包 avatars.js（v1.0，2026-12-07）
+ * 依赖 sprites.js：把 12 个 32×32 头像追加进 BWHPixel.SPRITES，键名 av-<id>。
+ * 色键查 sprites.js 的 PALETTE；头像只用中性色阶 + MP 蓝，不用红/黄/青绿功能色。
+ * 用法：BWHPixel.toCanvas('av-cat', 2) / BWHAvatar.list / BWHAvatar.pickDefault(seed)
+ * ===================================================================== */
+(function (global) {
+  'use strict';
+  const P = global.BWHPixel;
+  const AVATARS = [
+    { id: 'cat', name: '小猫' },
+    { id: 'rabbit', name: '小兔' },
+    { id: 'fox', name: '小狐' },
+    { id: 'dog', name: '小狗' },
+    { id: 'owl', name: '猫头鹰' },
+    { id: 'penguin', name: '企鹅' },
+    { id: 'deer', name: '小鹿' },
+    { id: 'koala', name: '考拉' },
+    { id: 'otter', name: '水獭' },
+    { id: 'bird', name: '小鸟' },
+    { id: 'hedgehog', name: '刺猬' },
+    { id: 'mouse', name: '小鼠' },
+  ];
+  const ROWS = {
+    cat: [
+      '................................',
+      '................................',
+      '................................',
+      '......O..................O......',
+      '.....OKO................ODO.....',
+      '.....OKSO..............ODDO.....',
+      '.....OKSSO............OKDDO.....',
+      '.....OKSKSO..........OKKSDO.....',
+      '.....OKKKKSOOOOOOOOOOKKKKDO.....',
+      '....OKKKKKOOKKKKKKKKOOKKKDDO....',
+      '....OKSKKOKKKSSSSSSSSKOKKDDO....',
+      '....OKDOOLLSSSSSSSSSSSSOODDO....',
+      '....ODOKKKSSSSSSSSSSSSSSDODO....',
+      '....ODOKSSSSSSSSSSSSSSSSDODO....',
+      '....OOKKSSSSSSSSSSSSSSSSSDOO....',
+      '.....OKSSSSSSSSSSSSSSSSSSDO.....',
+      '....OKKSSSSSSSSSSSSSSSSSSDDO....',
+      '....OKSSSSWOSSSSSSSSWOSSSDDO....',
+      '....OKSSSSOOSSSSSSSSOOSSSDDO....',
+      '....OKSSSSOOSSSSSSSSOOSSDDDO....',
+      '....LLLSSSSSSSSSSSSSSSSSDLLL....',
+      '.....OSSSSSSSSSLLSSSSSSDDDO.....',
+      '....LLKSSSSSSSOSSOSSSSSDDDLL....',
+      '......OSSSSSSSSOOSSSSDDDDO......',
+      '......ODSSSSSSSSSSSSDDDDDO......',
+      '.......OODSSSSSSSSDDDDDOO.......',
+      '.........ODDDDDDDDDDDDO.........',
+      '..........OODDDDDDDDOO..........',
+      '............OOOOOOOO............',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    rabbit: [
+      '................................',
+      '.........NNNN......NNNN.........',
+      '........NMMMKN....NMMMKN........',
+      '........NMLLKN....NMLLKN........',
+      '.......NMMKKKKN..NMMKKKKN.......',
+      '.......NMLKKKKN..NMLKKKKN.......',
+      '.......NMLKKKKN..NMLKKKKN.......',
+      '.......NMLKKKKN..NMLKKKKN.......',
+      '.......NMLKKKKN..NMLKKKKN.......',
+      '.......NMLKKKKN..NMLKKKKN.......',
+      '.......NMLKKKNNNNNNLKKKKN.......',
+      '.......NMLNNNMMMMMMNNNKKN.......',
+      '.......NMNMMMMLLLLLLMMNKN.......',
+      '........NWWLLLLLLLLLLLLN........',
+      '.......NMMLLLLLLLLLLLLLLN.......',
+      '......NMMLLLLLLLLLLLLLLLKN......',
+      '.....NMMLLLLLLLLLLLLLLLLKKN.....',
+      '.....NMLLLLLLLLLLLLLLLLLKKN.....',
+      '.....NMLLLWOLLLLLLLLWOLLKKN.....',
+      '.....NMLLLOOLLLLLLLLOOLLKKN.....',
+      '.....NMLLLOOLLLLLLLLOOLLKKN.....',
+      '.....NMLLLLLLLLLLLLLLLLLKKN.....',
+      '.....NMLLLLLLLLTTLLLLLLKKKN.....',
+      '.....NMLLLLLLLSLLSLLLLKKKKN.....',
+      '......NLLLLLLLLSSLLLLKKKKN......',
+      '.......NLLLLLLLLLLLLKKKKN.......',
+      '........NKKLLLLLLKKKKKKN........',
+      '.........NKKKKKKKKKKKKN.........',
+      '..........NNNKKKKKKNNN..........',
+      '.............NNNNNN.............',
+      '................................',
+      '................................',
+    ],
+    fox: [
+      '................................',
+      '................................',
+      '.....f....................f.....',
+      '....fif..................fgf....',
+      '....fihff..............ffggf....',
+      '....fihhif............fiiigf....',
+      '....fifhhhf..........fiihfgf....',
+      '...fiiffhhhf........fiihffggf...',
+      '...fihfffhhgf......fiihfffggf...',
+      '...fihffffgffffffffffhffffggf...',
+      '...fihfffffiiiiiiiiiifffffggf...',
+      '...fffffijjihhhhhhhhhhiifffff...',
+      '...fiiiiihhhhhhhhhhhhhhhhiigf...',
+      '...fihhhhhhhhhhhhhhhhhhhhhhgf...',
+      '..fiihhhhhhhhhhhhhhhhhhhhhhggf..',
+      '..fihhhhhhWOhhhhhhhhWOhhhhhggf..',
+      '..fihhhhhhOOhhhhhhhhOOhhhhhggf..',
+      '..fihhhhhhOOhhhhhhhhOOhhhhgggf..',
+      '..fihhhhhhhhhhhhhhhhhhhhhggggf..',
+      '...fjWWWWWWWWhhhhhhWWWWWjjjjf...',
+      '....fjWWWWWWWWhhhhWWWWWjjjjf....',
+      '.....fjWWWWWWWWhhWWWWWjjjjf.....',
+      '......fjWWWWWWWWWWWWWjjjjf......',
+      '.......fjWWWWWWWWWWjjjjjf.......',
+      '........fjjWWWWOOWjjjjjf........',
+      '.........fgjjWWOOjjjjgf.........',
+      '..........ffjjjjjjjjff..........',
+      '............ffjjjjff............',
+      '..............fggf..............',
+      '...............ff...............',
+      '................................',
+      '................................',
+    ],
+    dog: [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.....ffffffffffffffffffffff.....',
+      '....fKKKKhhfMMMMMMMMfKKKKhhf....',
+      '....fKiiihhfKKKKKKKKfKiiiihf....',
+      '....fMiiihhfKKKKKKKKfKiiiiMf....',
+      '...fKKiihhhfKKKKKKKKfKiiiihhf...',
+      '...fKiiihhhfKKKKKKKKfKiiiihhf...',
+      '...fKiiihhfKKKKKKKKKKfiiiihhf...',
+      '...fKiiihhfKKKKKKKKKKfKiiihhf...',
+      '...fKiiihhfKKKKKKKKKKfKiihhhf...',
+      '...fKiihhhfWOKKKKKKWOfKiihhhf...',
+      '....fiihhhfOOKKKKKKOOfKiihhf....',
+      '....fhhhhfKOOWWWWWWOOKfihhhf....',
+      '....fhhhhfKWWWiOOOWWMKfhhhhf....',
+      '.....fhffKWWWWOOOOWWMMKffhf.....',
+      '.....ffKKKWWWWWWWWWWMMiiiff.....',
+      '......fKKKWWWWOWWOWMMMiiif......',
+      '.......fiKMWWWWOOMMMMMiif.......',
+      '........fiiMMMMMMMMMMiif........',
+      '.........ffiiMMMMMMiiff.........',
+      '...........ffffffffff...........',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    owl: [
+      '................................',
+      '................................',
+      '................................',
+      '.....O....................O.....',
+      '....OTO..................ONO....',
+      '....OTDO................ONNO....',
+      '....OTDDO..............OTNNO....',
+      '....OTDDDO.OOOOOOOOOO.OTTNNO....',
+      '....OTDDDOOTTTTTTTTTTOOTDNNO....',
+      '....OTNNOTTTDDDDDDDDDDTODNNO....',
+      '....ONNOiiDDDDDDDDDDDDDDONNO....',
+      '....ONOTTDTTDDDDDDDDTTDDDONO....',
+      '....OOTTTTMMTTDDDDTTMMTTDNOO....',
+      '....OTTTMMMMMMTDDTMMMMMMTDNO....',
+      '....OTTMMMMMMMMTTMMMMMMMMTNO....',
+      '...OTTTMMMMMMMMTTMMMMMMMMTNNO...',
+      '...OTTMMMWOOMMMTMMMWOOMMMMTNO...',
+      '...OTTMMMOOOMMMTMMMOOOMMMMTNO...',
+      '...OTDTMMOOOMMMTTMMOOOMMMTNNO...',
+      '...OTDTMMMMMMMMTTMMMMMMMMTNNO...',
+      '...OTDDTMMMMMMTDDTMMMMMMTNNNO...',
+      '....ODDDTTMMTTKKKKTTMMTTNNNO....',
+      '....OTDDDDTTDDDKKTDDTTDNNNNO....',
+      '.....ODDDDDDDDDKTDDDDDNNNNO.....',
+      '......ODDDDDDDDDTDDDDNNNNO......',
+      '.......ONDTTDDDDDDDNNNTTO.......',
+      '........ONNNNNNNNNNNNNNO........',
+      '.........OONNNTTNNTTNOO.........',
+      '...........OOOOOOOOOO...........',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    penguin: [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.............OOOOOO.............',
+      '..........OOOTTTTTTOOO..........',
+      '.........OTTTTDDDDDDTTO.........',
+      '.......OOTTDDDDDDDDDDDDOO.......',
+      '......OTiiDDDDDDDDDDDDDDNO......',
+      '.....OTTDDDDDDDDDDDDDDDDDNO.....',
+      '.....OTDDDDDDDDDDDDDDDDDDNO.....',
+      '....OTTDDDDDDDDDDDDDDDDDDDNO....',
+      '....OTDDDDWWWDDDDDDWWWDDDDNO....',
+      '...OTTDDWWWWWWWDDWWWWWWLDDNNO...',
+      '...OTDDWWWWWWWWWWWWWWWWLLDNNO...',
+      '...OTDDWWWWWWWWWWWWWWWWLLDNNO...',
+      '...OTDDWWWWWWWWWWWWWWWWLLDNNO...',
+      '...OTDDWWWWOWWWWWWWWWOWLLDNNO...',
+      '...OTDDWWWOOWWWWWWWWOOWLLNNNO...',
+      '...OTDDWWWWWWWWWWWWWWWWLLNNNO...',
+      '....ODDWWWWWWWKTTTWWWWLLLNNO....',
+      '....OTDWWWWWWWWTTWWWWLLLLNNO....',
+      '.....ODDWWWWWWWWWWWWLLLLNNO.....',
+      '.....ONDDLWWWWWWWWLLLLLNNNO.....',
+      '......ONDDLLLLLLLLLLLLNNNO......',
+      '.......OONNDLLLLLLLLNNNOO.......',
+      '.........ONNNNNNNNNNNNO.........',
+      '..........OOONNNNNNOOO..........',
+      '.............OOOOOO.............',
+      '................................',
+      '................................',
+    ],
+    deer: [
+      '................................',
+      '.....OO..................OO.....',
+      '....OSSOOO............OOOSSO....',
+      '....OSSOSSO..........OSSOSSO....',
+      '....OSSOSSO..........OSSOSSO....',
+      '....OSSSSSO..........OSSSSSO....',
+      '....OSSSSSOOO......OOOSSSSSO....',
+      '.....OOOSSSSSO....OSSSSSOOO.....',
+      '.......OSSSSffffffffSSSSO.......',
+      '.......OSSffiiiiiiiiffSSO.......',
+      '.......OSfiiihhhhhhhhifSO.......',
+      '...ffffffijjhhhhhhhhhhgffffff...',
+      '..fiiiifiihhhhhhhhhjhhhgfiiigf..',
+      '.fiihhhfihhhjhhhhhhhhhhgfhhgggf.',
+      '.fgjjjfiihhhhhhhhhhhhjhggfjjjgf.',
+      '..fgggfihhhhhhhhhhhhhhhggfgggf..',
+      '...ffffihhhhhhhhhhhhhhhggffff...',
+      '......fihhhWOhhhhhhWOhhggf......',
+      '......fihhhOOhhhhhhOOhhggf......',
+      '......fihhhOOhhhhhhOOhhggf......',
+      '......fihhhhhhhhhhhhhhgggf......',
+      '......fihhhhhhhhhhhhhhgggf......',
+      '.......fhhhhhhWWWWhhhgggf.......',
+      '.......fihhhWWWOOWWWhgggf.......',
+      '........fhhWWWWOOWWWWggf........',
+      '........fihWWWWWWWWWWggf........',
+      '.........fgWWWWWWWWWWgf.........',
+      '..........fgWWWWWWWWgf..........',
+      '...........ffgWWWWgff...........',
+      '.............ffffff.............',
+      '................................',
+      '................................',
+    ],
+    koala: [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.....OOOO..............OOOO.....',
+      '....OKKKKO............OKKKKO....',
+      '...OKKSSSSO..........OKKSSSSO...',
+      '..OKKSSSSSDO........OKKSSSSSDO..',
+      '.OKKSSLLLSDOOOOOOOOOOKSLLLSSDDO.',
+      '.OKSSLLLLOOKKKKKKKKKKOOLLLLSDDO.',
+      '.OKSSLLLOKKKSSSSSSSSSSKOLLLSDDO.',
+      '.OKSSLLOKKLLSSSSSSSSSSSSOLLDDDO.',
+      '.OKSSLOKKSSSSSSSSSSSSSSSDOLDDDO.',
+      '..OSSOKKSSSSSSSSSSSSSSSSSDODDO..',
+      '...ODOKSSSSSSSSSSSSSSSSSSDODO...',
+      '....OKKSSSSSSSSSSSSSSSSSSDDO....',
+      '....OKSSSWOSSSSSSSSSSWOSSDDO....',
+      '....OKSSSOOSSSSOOSSSSOOSSDDO....',
+      '....OKSSSSSSSSODOOSSSSSSSDDO....',
+      '....OKSSSSSSSSODOOSSSSSSDDDO....',
+      '....OKSSSSSSSOOOOOOSSSSSDDDO....',
+      '.....OSSSSSSSSOOOOSSSSSDDDO.....',
+      '.....OKSSSSSSSOOOOSSSSDDDDO.....',
+      '......OSSSSSSSSOOSSSSDDDDO......',
+      '.......ODSSSSSSSSSSDDDDDO.......',
+      '........ODDDDDDDDDDDDDDO........',
+      '.........OODDDDDDDDDDOO.........',
+      '...........OOOOOOOOOO...........',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    otter: [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '............ffffffff............',
+      '....ffff..ffiiiiiiiiff..ffff....',
+      '...fiiigffiiihhhhhhhhiffiiigf...',
+      '..fiihhfijjhhhhhhhhhhhhifhhggf..',
+      '..fihhfiihhhhhhhhhhhhhhhgfhggf..',
+      '..fihfiihhhhhhhhhhhhhhhhhgfggf..',
+      '..fggfihhhhhhhhhhhhhhhhhhgfggf..',
+      '...ffiihhhhhhhhhhhhhhhhhhggff...',
+      '....fihhhhhhhhhhhhhhhhhhhggf....',
+      '....fihhhhWOhhhhhhhhWOhhhggf....',
+      '....fihhhhOOhhhhhhhhOOhhhggf....',
+      '....fihhhhhhhhhhhhhhhhhhhggf....',
+      '....fihhhhhhhhhhhhhhhhhhhggf....',
+      '....fihhhhMMMMiOOOMMMMhhgggf....',
+      '....fihhhMMMMMOOOOMMMMMhgggf....',
+      '.....fhhMMMMMMMOOMMMMMjjggf.....',
+      '.....fiMMMMMMMjjMMMMMjjjMMf.....',
+      '......fghjjjjjjjjjjjjjjggf......',
+      '.......MMgjjjjjhhjjjjjggMM......',
+      '........ffggggggggggggff........',
+      '..........ffggggggggff..........',
+      '............ffffffff............',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    bird: [
+      '................................',
+      '................................',
+      '..............f.................',
+      '.............fKf..f.............',
+      '.............fKf.fKf............',
+      '............fKKKfKKf............',
+      '............fKKKKKKf............',
+      '...........ffffffffff...........',
+      '..........fMMMMMMMMMMf..........',
+      '........ffMMKKKKKKKKKKff........',
+      '.......fMMMKKKKKKKKKKKKif.......',
+      '......fMMWWKKKKKKKKKKKKKif......',
+      '......fMKKKKKKKKKKKKKKKKif......',
+      '.....fMMKKKKKKKKKKKKKKKKKif.....',
+      '.....fMKKKKKKKKKKKKKKKKKKif.....',
+      '....fMMKKKKKKKKKKKKKKKKKKiif....',
+      '....fMKKKKKKKKKKKKKKKKKKKiif....',
+      '....fMKKKKWOKKKKKKKKWOKKKiif....',
+      '....fMKKKKOOKKKKKKKKOOKKKiif....',
+      '....fMKKKKOOKKKKKKKKOOKKiiif....',
+      '....fMKKKKKKKWWWWWWKKKKKiiif....',
+      '.....fKiiKWWWWiiTTWWWWKiiif.....',
+      '.....fMKKWWWWWWTTWWWWWWiiif.....',
+      '......fKWWWWWWWTTWWWWWWWif......',
+      '......fiWWWWWWWWWWWWWWWWif......',
+      '.......fWWWWWWWWWWWWWWWWf.......',
+      '........ffWWWWWWWWWWWWff........',
+      '..........fWWWWWWWWWWf..........',
+      '...........ffffffffff...........',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    hedgehog: [
+      '................................',
+      '...........O....................',
+      '..........ONO.....O.............',
+      '......O...ONO....ONO....O.......',
+      '.....ONO..OTDO...ONNO..ONO......',
+      '.....OTDO.OTDOTOOOTTO..ONO......',
+      '..O..OTDOOOTDDTTTTTDTOOTNO......',
+      '.OTO.OTDDTTTDDDDDDDDDTTTNO...O..',
+      '.OTDOOTDDDTDDDDDDDDDDDDTDDO.ONO.',
+      '.OTDDTTDDDDDDDDDDDDDDDDDTDOONNO.',
+      '.OTDDDDDDDDDDDDDDDDDDDDDDDDNNNO.',
+      '.OTDDDTDDDDDDDDDDDDDDDDDDDDNNNO.',
+      '.OTDDDDTDDDDDDDDDDDDDDDDDDTNNO..',
+      '.OTDDDDDDDDNNNNNNNNNNDDDDDDTNO..',
+      '.OTDDDDDDDNMMMMMMMMMMNDDDDDNNO..',
+      '.OTDDDDDNNMMLLLLLLLLLLNNDDNNNO..',
+      '..ODDDDNMMWWLLLLLLLLLLLKNDNNNO..',
+      '...ODDDNMLLLLLLLLLLLLLLKNNNNO...',
+      '...OTDNMMLLLLLLLLLLLLLLKKNNNO...',
+      '....ODNMLLLWOLLLLLLWOLLKKNNO....',
+      '.....ONMLLLOOLLLLLLOOLLKKNO.....',
+      '......NMLLLLLLLLLLLLLLLKKN......',
+      '......NMLLLLLLLLLLLLLLKKKN......',
+      '......NMLLKLLLLKOLLLLKKKKN......',
+      '.......NLLLLLLLOOLLLKKKKN.......',
+      '.......NKLLLLLLLLLLKKKKKN.......',
+      '........NNKKKKKKKKKKKKNN........',
+      '..........NKKKKKKKKKKN..........',
+      '...........NNNNNNNNNN...........',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    mouse: [
+      '................................',
+      '................................',
+      '................................',
+      '.......N................N.......',
+      '....NNNMNNN..........NNNMNNN....',
+      '...NMMMMLMKN........NMMMMLMKN...',
+      '..NMMLLLLLLKN......NMMLLLLLLKN..',
+      '..NMLLLKKLLKN......NMLLKKLLLKN..',
+      '.NMMLKKKKKLKKN....NMMLKKKKKLKKN.',
+      '.NMLLKKKKKKKKN....NMLKKKKKKLKKN.',
+      '.NMLLKKKKKKKKN....NMLKKKKKKKKKN.',
+      '.NMLLKKKKKKNNNNNNNNNNKKKKKKKKKN.',
+      '..NLLKKKKKNMMMMMMMMMMNKKKKKKKN..',
+      '..NKKLKKNNMMLLLLLLLLLLNNKKKKKN..',
+      '...NKKKNMMWWLLLLLLLLLLLKNKKKN...',
+      '....NNNNMLLLLLLLLLLLLLLLNNNN....',
+      '......NMMLLLLLLLLLLLLLLLKN......',
+      '.....NMMLLLLLLLLLLLLLLLLKKN.....',
+      '.....NMLLLLWOLLLLLLWOLLLKKN.....',
+      '.....NMLLLLOOLLLLLLOOLLLKKN.....',
+      '.....NMLLLLLLLLLLLLLLLLLKKN.....',
+      '.....SSSLLLLLLLLLLLLLLLKSSS.....',
+      '.....NMLLLLLLLLTTLLLLLKKKKN.....',
+      '......NLLLLLLLLSSLLLLLKKKN......',
+      '.......NLLLLLLLLLLLLKKKKN.......',
+      '.......NKLLLLLLLLLLKKKKKN.......',
+      '........NNKKKKKKKKKKKKNN........',
+      '..........NKKKKKKKKKKN..........',
+      '...........NNNNNNNNNN...........',
+      '................................',
+      '................................',
+      '................................',
+    ],
+  };
+  AVATARS.forEach(a => { P.SPRITES['av-' + a.id] = ROWS[a.id]; });
+  /* 建档默认分配：按档案 id 做稳定散列，同一份档案每次算出来都一样 */
+  function pickDefault(seed) {
+    let h = 0; for (const ch of String(seed)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    return AVATARS[h % AVATARS.length].id;
+  }
+  const has = id => AVATARS.some(a => a.id === id);
+  /* 读档案里的头像：缺失或不认识的 id 一律回落到默认分配 */
+  const resolve = (id, seed) => (has(id) ? id : pickDefault(seed));
+  global.BWHAvatar = { list: AVATARS, pickDefault, has, resolve, sprite: id => 'av-' + id };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/*BWH:INLINE:AVATARS_JS:END*/
 </script>
 <script>
 /*BWH:INLINE:PIXEL_UI_JS:START*/
@@ -1215,6 +1670,24 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
 /*BWH:INLINE:CARDS_JS:END*/
 </script>
 <script>
+/*BWH:AVATAR_STORE_JS:START*/
+/* 换头像的「本机选择」存哪（批次 10，规则 v1.0 §4.2；普通模板代码，不是构建区块，手工可改）。
+ * 键按用户分开（bwh-avatar-local；多用户时 bwh-avatar-local:<用户>），批次 12 的多用户直接换 USER。
+ * localStorage 读不到（被禁用等）一律静默降级：get 返回 null，set / clear 不做事，页面照常按档案显示。 */
+(function (global) {
+  'use strict';
+  var BASE = 'bwh-avatar-local';
+  var BWHAvatarStore = {
+    keyFor: function (user) { return user ? BASE + ':' + String(user) : BASE; },
+    get: function (user) { try { return global.localStorage.getItem(BWHAvatarStore.keyFor(user)); } catch (e) { return null; } },
+    set: function (user, v) { try { global.localStorage.setItem(BWHAvatarStore.keyFor(user), String(v)); } catch (e) {} },
+    clear: function (user) { try { global.localStorage.removeItem(BWHAvatarStore.keyFor(user)); } catch (e) {} }
+  };
+  global.BWHAvatarStore = BWHAvatarStore;
+})(typeof window !== 'undefined' ? window : globalThis);
+/*BWH:AVATAR_STORE_JS:END*/
+</script>
+<script>
 (function () {
   'use strict';
   // 数据在同目录的 派生/查看页数据.js 里（前面用 script 标签载入，赋给 window.BWH_VIEW_DATA）。每次记完东西都会换新的，刷新就能看到。
@@ -1277,6 +1750,11 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     ['leaf', 'tofu', 'mealB', 'mealL', 'mealD', 'snack', 'bolt', 'cupNavy', 'cupSky', 'fruit'].forEach(function (name) {
       var errs = PX.validate(name);
       if (errs && errs.length) console.warn('BWH 精灵图检查有问题（不影响记录，只影响图标）：', name, errs);
+    });
+    // 头像包的 12 个精灵（批次 10 验收第 5 条：BWHPixel.validate 全部无报错）
+    if (window.BWHAvatar) window.BWHAvatar.list.forEach(function (a) {
+      var errs = PX.validate('av-' + a.id);
+      if (errs && errs.length) console.warn('BWH 精灵图检查有问题（不影响记录，只影响图标）：', 'av-' + a.id, errs);
     });
   }
 
@@ -2263,6 +2741,70 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     ? '「近 7 天」打开时显示最近七天的状态和「明天怎么调整」；完整日 = 至少两餐打卡，不到两餐的日子不评。'
     : '「近 7 天」还没打开。';
 
+  // ---------- 头像（批次 10，规则 v1.0 §4；样式与交互照展示面板 2026-12-08体重页 的演示） ----------
+  // 显示优先级：本机选择（localStorage，键按用户分开，BWHAvatarStore）＞ 档案「头像」＞ 按首条档案 id 算的默认分配。
+  // 本机值与档案值一致时清掉本机值；不认识的 id 一律回落默认分配，不报错。页面不写数据目录（数据只经 bw.js）：
+  // 点选后本机立即生效，另在选择框里提示「对助手说一句『把头像换成〈名称〉』，档案就记住了」。
+  function avatarInit() {
+    var AV = window.BWHAvatar;
+    if (!AV || !PX || !PX.toCanvas || !profile) return;
+    var store = window.BWHAvatarStore || null;
+    var USER = null; // 多用户（批次 12）时换成当前用户标识；现在单用户，键不带后缀
+    var seed = profile.首条档案记录 || profile.档案记录 || '';
+    var fromProfile = AV.has(profile.头像) ? profile.头像 : null;
+    var local = store ? store.get(USER) : null;
+    if (local && AV.has(local) && local === fromProfile) { // 本机值与档案值一致：覆盖没用了，清掉（指令 §4）
+      if (store) store.clear(USER);
+      local = null;
+    }
+    var cur0 = local && AV.has(local) ? local : null;
+    var cur = cur0 || AV.resolve(fromProfile, seed);
+    var override = Boolean(cur0) && cur !== fromProfile; // 显示的不是档案值、是本机选择 → 覆盖在起作用
+    var btn = $('av-btn'), face = $('av-face'), picker = $('av-picker'), grid = $('av-grid'), sync = $('av-sync');
+    if (!btn || !face || !picker || !grid) return;
+    function unit() { return UI && UI.unit ? UI.unit() : (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--px'), 10) || 2); }
+    function nameOf(id) { var a2 = AV.list.filter(function (x) { return x.id === id; })[0]; return a2 ? a2.name : id; }
+    function build() {
+      grid.innerHTML = '';
+      AV.list.forEach(function (a2) {
+        var b = el('button', 'px-slot');
+        b.type = 'button';
+        b.setAttribute('data-id', a2.id);
+        b.setAttribute('role', 'option');
+        b.appendChild(PX.toCanvas(AV.sprite(a2.id), unit()));
+        b.appendChild(el('span', 'px-t1', a2.name));
+        b.addEventListener('click', function () {
+          if (cur === a2.id) return;
+          cur = a2.id;
+          override = true;
+          if (store) store.set(USER, cur);
+          paint();
+          if (UI && UI.toast) UI.toast('<i data-sprite="av-' + a2.id + '" data-scale="u"></i><span>头像换成了' + a2.name + '</span>');
+        });
+        grid.appendChild(b);
+      });
+    }
+    function paint() {
+      face.innerHTML = '';
+      face.appendChild(PX.toCanvas(AV.sprite(cur), unit()));
+      btn.setAttribute('aria-label', '头像：' + nameOf(cur) + '，点击更换');
+      grid.querySelectorAll('.px-slot').forEach(function (s) { s.setAttribute('aria-selected', String(s.dataset.id === cur)); });
+      if (!sync) return;
+      if (override) sync.textContent = '已在这台电脑上换好。想让档案也记住（换电脑、重新生成面板都不丢），对助手说一句「把头像换成' + nameOf(cur) + '」，档案就记住了。';
+      else if (!fromProfile) sync.textContent = '档案里还没记头像，面板先按档案给你配了一个「' + nameOf(cur) + '」，随时可以换。';
+      else sync.textContent = '现在档案里记的头像是「' + nameOf(cur) + '」（建档时按档案配的，随时可以换）。';
+    }
+    function toggle(open) { picker.hidden = !open; btn.setAttribute('aria-expanded', String(open)); }
+    btn.addEventListener('click', function () { toggle(picker.hidden); });
+    var closeBtn = $('av-close');
+    if (closeBtn) closeBtn.addEventListener('click', function () { toggle(false); });
+    build();
+    paint();
+    btn.hidden = false; // JS 起来了才露出按钮（09b 起先藏在标记里；头像包没内进来时保持不露）
+    var t2;
+    window.addEventListener('resize', function () { clearTimeout(t2); t2 = setTimeout(function () { build(); paint(); }, 150); });
+  }
+
   // ---------- 标签页（规范 §8：只显示当前 .screen，按标签重画；全套卡片页隐藏页头印章）。函数名用 switchTab：records 区的 show(v) 是「暂未覆盖」字符串助手，两个名字不能撞（09b 自查修） ----------
   var cur = 'today';
   var renderers = { today: renderToday, weight: renderWeightTab, week: renderWeekTab, records: function () { renderDay(current); }, cards: renderCards, about: function () {} };
@@ -2281,6 +2823,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
   spriteValidate();
   $('tab-week-btn').hidden = !base.近7天启用;
   mount(document);
+  avatarInit();
   renderToday();
   renderWeightTab();
   renderWeekTab();

@@ -28,13 +28,26 @@ const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 // 脚本只把它报上来的结果照存：不折算、不比较、不改「估算」（执行指令的前提：脚本不算能量、不改营养数）。
 const SELF_CHECK_FLAGS = ['自检-触发第二次', '自检-第一次能量', '自检-第一次蛋白', '自检-第二次能量', '自检-第二次蛋白', '自检-第二次仍没对上', '自检-原因'];
 
-const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明', '体重来源'];
+const PROFILE_STR = ['昵称', '性别', '运动习惯', '活动档', '目标方向', '所选档', '乳制品', '红肉', '素食', '外食比例', '睡眠', '期望时间', '变更说明', '体重来源', '头像'];
+// 「头像」是枚举值（schema「头像id」，批次 10）：按普通字符串收，枚举合法性由 assertValid 的 schema 校验管。
 const PROFILE_INT = ['出生年份', '平时一天几餐'];
 const PROFILE_NUM = ['身高', '当前体重', '腰围', '目标体重', '体脂率'];
 // 排便规律：负责人 2026-12-06《第 6 步收尾修复指令》修第 1 条，建档时问一句、可以跳过。只用于膳食纤维提醒，不和任何产品挂钩。
 // 有没有体脂秤、有没有加餐、便秘：2026-12-06 起不再问（原来两轮生活习惯选填题删掉了）。字段留着，旧档案里有这些的照旧有效。
 const PROFILE_BOOL = ['有没有体脂秤', '有没有加餐', '便秘', '排便规律'];
 const ALLERGY_BOOL = ['乳', '乳糖不耐受', '大豆'];
+
+// 头像默认分配（批次 10，规则 v1.0 §4.1）：按首条档案 id 做稳定散列，从 12 个里挑一个。
+// 算法与素材包 style_lib/bwh-avatar-v1/avatars.js 的 BWHAvatar.pickDefault 一致（h = h*31 + 码点，无符号 32 位，取模），
+// 两边对同一个 id 必须算出同一个头像（测试核对）。id 清单只从 schema 枚举「头像id」拿（单一出处）；
+// 枚举缺失时返回 undefined，调用方就不写这个字段（等同老行为，不报错）。
+function defaultAvatarId(schema, seed) {
+  const ids = schema && schema.枚举 && schema.枚举['头像id'];
+  if (!Array.isArray(ids) || !ids.length) return undefined;
+  let h = 0;
+  for (const ch of String(seed)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return ids[h % ids.length];
+}
 
 function fileOf(dataDir, schema, type) {
   return path.join(dataDir, 'data', schema.记录[type].文件);
@@ -338,6 +351,16 @@ function profileSet(ctx, opts) {
   const photoFiles = a.many(opts, '照片');
   const plans = planPhotos(info.dir, photoFiles, dt, a.one(opts, '照片类别') || '其他卡');
   const rec = Object.assign(makeCommon(ctx.schema, '档案', { 发生时间: dt, 记录时间: now, 时间来源: null, 状态: '有效', 照片: plans.map((p) => p.相对路径) }), body);
+  // 头像默认分配（批次 10，规则 v1.0 §4.1、§4.3-4）：档案还没有「头像」时按首条档案 id 稳定散列补一个，跟着这份快照一起写入。
+  // 种子是「首条档案 id」：目录里已有档案就用首条的（--不继承 从头重建也如此——旧记录还在，同一首条 id 永远同一个头像）；
+  // 真正的第一次建档还没有首条档案，用这条快照自己的 id 当种子。建档收尾助手只说一句「给你配了个〈名称〉头像」，不单独问。
+  // 调用方显式传了 --头像 时不覆盖。补头像不算一次「改动」（不参与上面 nothing_changed 的判断）：老档案要等有真实修改时才跟着写入。
+  if (rec.头像 === undefined) {
+    const tl = q.profileTimeline(all);
+    const seed = tl.length ? tl[0].r.id : rec.id;
+    const av = defaultAvatarId(ctx.schema, seed);
+    if (av) rec.头像 = av;
+  }
   assertValid(ctx.schema, '档案', rec);
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, '档案'), [rec]);
@@ -1324,6 +1347,15 @@ function appendWeightSnapshot(ctx, info, all, overrides, now) {
     }
   }
   Object.assign(body, overrides);
+  // 头像默认分配（批次 10）：体重联动追加快照也是「档案有修改」，老档案还没有「头像」时跟着补一个（规则 v1.0 §4.3-4）。
+  // 种子同样是首条档案 id；调用方给 overrides 里带了「头像」时不覆盖。没有旧档案（tl 为空）就不写。
+  if (body.头像 === undefined) {
+    const tl = q.profileTimeline(all);
+    if (tl.length) {
+      const av = defaultAvatarId(ctx.schema, tl[0].r.id);
+      if (av) body.头像 = av;
+    }
+  }
   const rec = Object.assign(
     makeCommon(ctx.schema, '档案', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
     body
@@ -1775,6 +1807,11 @@ function suggestStatus(ctx, opts) {
 
   const sugId = a.reqStr(opts, 'id');
   const 新状态 = a.reqStr(opts, '新状态');
+  // 「已被替换」只由写入命令在晚餐后的全天建议落账时自动追加（07h）；人工入口不收（批次 10，负责人指令）。
+  // 挡在最前面：传了直接报错，不产生任何写入。自动路径（writeDinnerAdvice）自己拼记录，不走这里，不受影响。
+  if (新状态 === '已被替换') {
+    throw new DataError('invalid_arg', '「已被替换」不由人工写入：它是晚餐后全天建议落账时由命令自动追加的（07h）。人工改状态请用 已服用 / 已取消 / 被替代', { 新状态 });
+  }
   const sug = q.findById(all, sugId);
   if (!sug) throw new DataError('suggestion_not_found', '找不到这条建议：' + sugId, { id: sugId });
   if (sug.类型 !== '建议') throw new DataError('invalid_arg', '这条记录不是建议：' + sugId, { id: sugId, 类型: sug.类型 });
@@ -2111,4 +2148,4 @@ function correctRecord(ctx, opts) {
 }
 
 // mealPrecheckData 给只读命令 meal precheck 用（compute.js 的 mealPrecheckCmd 调这里）；其余都是写入命令
-module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE };
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE, defaultAvatarId };

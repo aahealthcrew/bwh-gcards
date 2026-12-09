@@ -258,7 +258,10 @@ function pageData(all, params, asOf, problems, analyses) {
   // 档案的先后只排一次：页头上的昵称用最后一条（当前档案）；各天账本里的目标按那一天有效的档案算（ledger.buildDay）
   const profileList = q.profileTimeline(all);
   const profile = profileList.length ? profileList[profileList.length - 1].r : null;
-  if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 性别: profile.性别 === undefined ? null : profile.性别, 身高: profile.身高 === undefined ? null : profile.身高, 档案记录: profile.id };
+  // 头像（批次 10，规则 v1.0 §4）：「头像」给当前档案里存的 id（老档案没有就是 null，页面按「首条档案记录」用同一散列
+  // 算默认头像显示，不回写）；「首条档案记录」给首条档案快照的 id，页面算默认头像用它当种子（算法与头像包
+  // BWHAvatar.pickDefault 一致，与写入命令 defaultAvatarId 同一处规则）。页面自己不算别的、不写数据目录。
+  if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 性别: profile.性别 === undefined ? null : profile.性别, 身高: profile.身高 === undefined ? null : profile.身高, 头像: profile.头像 === undefined ? null : profile.头像, 档案记录: profile.id, 首条档案记录: profileList[0].r.id };
   // 产品算在哪一餐（钟点表，每次算出来，不存）。配置读不出来时留空，页面那一格不显示。
   let calc = null;
   try { calc = targets.loadCalc(path.resolve(__dirname, '../..')); } catch (e) { calc = null; }
