@@ -16,11 +16,16 @@ const view = require('./view');
 const analysis = require('./analysis');
 const { DataError, DATA_FILES } = require('./datadir');
 
-// 查看页外壳的名字；数据文件的位置在 view.DATA_FILE_REL（派生/查看页数据.js）。都是数据目录下的相对路径。
-const SHELL_NAME = '查看记录.html';
+// 健康面板外壳的名字（2026-12-09 起由 查看记录.html 改名，改名逻辑见 LEGACY_SHELL_NAME）；
+// 数据文件的位置在 view.DATA_FILE_REL（派生/查看页数据.js）。都是数据目录下的相对路径。
+const SHELL_NAME = '健康面板.html';
 const TEMPLATE = path.join('templates', SHELL_NAME);
-// 「查看页这次没更新」时让助手加的那一句。返回里的字段名是「回复时加一句」。
-const NOT_UPDATED_SENTENCE = '查看页这次没更新，下次记录时会自动补上。';
+// 旧名字的外壳：老用户数据目录里还有叫这个名字的文件。重建成功后把它删掉，不让两份并存
+// （它是派生文件，可删可重建），并在返回里带「改名提示」让助手说一次。
+const LEGACY_SHELL_NAME = '查看记录.html';
+const RENAMED_SENTENCE = '查看记录.html 已改名为健康面板.html。';
+// 「健康面板这次没更新」时让助手加的那一句。返回里的字段名是「回复时加一句」。
+const NOT_UPDATED_SENTENCE = '健康面板这次没更新，下次记录时会自动补上。';
 
 // 临时文件的名字里带这一段。目标被别的程序占着时（Windows 上改名会报 EPERM / EBUSY / EACCES）稍等再试几次。
 const TMP_MARK = '.bwh-tmp-';
@@ -143,7 +148,9 @@ function rebuild(skillDir, dir) {
   const dirs = { 账本: path.join(派生, '账本'), 周报: path.join(派生, '周报'), 摘要: path.join(派生, '摘要') };
   // 派生/ 被删掉过也能重建：目录不在就建
   for (const d of [派生, dirs.账本, dirs.周报, dirs.摘要]) fs.mkdirSync(d, { recursive: true });
-  cleanTempFiles(dir, SHELL_NAME);
+  // 临时文件的前缀不限：外壳改过名（查看记录.html → 健康面板.html），旧名字的临时文件也要清；
+  // 这里只删数据目录根下放了一会儿的 .bwh-tmp- 文件，和下面的派生目录清理互不干扰。
+  cleanTempFiles(dir, null);
   cleanTempFiles(派生, null);
   for (const d of Object.values(dirs)) cleanTempFiles(d, null);
   const template = fs.readFileSync(path.join(skillDir, TEMPLATE), 'utf8');
@@ -153,6 +160,15 @@ function rebuild(skillDir, dir) {
     res = rebuildOnce(skillDir, dir, 派生, dirs, template);
     if (dataStamp(dir) === stamp || round >= MAX_ROUNDS) break;
   }
+  // 新外壳已经写成，才清旧名字的外壳：不让两份并存。它是派生文件，可删可重建。
+  // 被别的程序占着（用户正开着旧页面）删不掉就算了，不报错，下一次写入再试。
+  const legacyFile = path.join(dir, LEGACY_SHELL_NAME);
+  try {
+    if (fs.existsSync(legacyFile) && fs.statSync(legacyFile).isFile()) {
+      fs.unlinkSync(legacyFile);
+      res.改名提示 = RENAMED_SENTENCE;
+    }
+  } catch (e) { /* 删不掉就留着，不影响这次的重建结果 */ }
   return res;
 }
 
@@ -224,12 +240,15 @@ function rebuildOnce(skillDir, dir, 派生, dirs, template) {
 }
 
 // 写入命令成功以后调用（bw.js）。重建成功返回 { 查看页已更新: true, 查看页 }；
+// 数据目录里有旧名字的外壳（查看记录.html）并且这次删掉了时，另带「改名提示」（让助手说一次）；
 // 失败不抛：返回 { 查看页已更新: false, 查看页, 查看页未更新原因, 回复时加一句 }，记录不受影响。
 function afterWrite(ctx) {
   const page = path.join(ctx.dataDir, SHELL_NAME);
   try {
-    rebuild(ctx.skillDir, ctx.dataDir);
-    return { 查看页已更新: true, 查看页: page };
+    const res = rebuild(ctx.skillDir, ctx.dataDir);
+    const out = { 查看页已更新: true, 查看页: page };
+    if (res.改名提示) out.改名提示 = res.改名提示;
+    return out;
   } catch (e) {
     if (process.env.BWH_DEBUG && e && e.stack) process.stderr.write(e.stack + '\n');
     let exists = false;
@@ -238,4 +257,4 @@ function afterWrite(ctx) {
   }
 }
 
-module.exports = { rebuild, afterWrite, writeAtomic, dataFilePath, reasonOf, SHELL_NAME, NOT_UPDATED_SENTENCE };
+module.exports = { rebuild, afterWrite, writeAtomic, dataFilePath, reasonOf, SHELL_NAME, LEGACY_SHELL_NAME, RENAMED_SENTENCE, NOT_UPDATED_SENTENCE };

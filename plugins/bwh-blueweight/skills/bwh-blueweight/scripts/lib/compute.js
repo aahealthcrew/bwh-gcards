@@ -2,7 +2,7 @@
 // 只读、计算、派生和校验命令：where / rules add / init / photo time / meal precheck / profile get / list / get / ledger / check-ul / plan / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
 // rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
-// view 重建派生文件和查看页（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
+// view 重建派生文件和健康面板（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
 // 分期（以 `bw.js` 每个命令的「期」一栏为准）：ledgerCmd、checkUlCmd（营养卡）是首期命令；
 // weekCmd、monthCmd 是第二期命令（第二期，首期不调用），代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
 
@@ -20,6 +20,7 @@ const ulLib = require('./ul');
 const rebuild = require('./rebuild');
 const write = require('./write');
 const analysis = require('./analysis');
+const targets = require('./targets');
 const { today, weekRange, monthRange } = require('./time');
 const a = require('./args');
 
@@ -201,7 +202,7 @@ function whereCmd(ctx, opts) {
   if (perm.权限规则跳过) out.权限规则跳过 = true;
   if (perm.已配规则.length) out.已配规则 = perm.已配规则;
   if (perm.提示) out.设置读取提示 = perm.提示;
-  // 查看页（外壳）在哪。记过东西或跑过 view 就有；还没有时是 null。数据文件在数据目录的 派生/查看页数据.js，不用打开
+  // 健康面板（外壳）在哪。记过东西或跑过 view 就有；还没有时是 null。数据文件在数据目录的 派生/查看页数据.js，不用打开
   out.查看页 = fs.existsSync(path.join(ctx.dataDir, rebuild.SHELL_NAME)) ? path.join(ctx.dataDir, rebuild.SHELL_NAME) : null;
   return out;
 }
@@ -651,10 +652,47 @@ function monthCmd(ctx, opts) {
   return res;
 }
 
+// bw pace：建档第二轮「节奏」一问的三档问话（只算不写，不读 data/）。
+// 数由脚本按现有三档规则现算：合成的「减重」档案走同一份 computeTargets（targets.js，档位公式不另写），
+// 每档「每天少吃约 X 千卡」= 平衡热量 E1 − 档位区间中点，四舍五入到整数（不换算周数、不写每周减重量，2026-12-09 负责人定）。
+// 字母 A/B/C 按「每天少吃」从小到大编，正好是 正常减重 → 加速减重 → 极速减重 的顺序；档被合并时剩下的照此顺序编。
+// 问话逐字在返回的「问话」里（末行「之后随时可以改。」），助手照抄发出；「档」里带字母 → 档名的对照，选完映射到 --所选档。
+// 目标体重 ≥ 当前体重：不出三档，方向是「维持或增重」，由助手问「想维持还是增重」。
+function paceCmd(ctx, opts) {
+  a.checkAllowed(opts, ['性别', '身高', '当前体重', '活动档', '目标体重']);
+  const sex = a.reqStr(opts, '性别');
+  const height = a.reqNum(opts, '身高');
+  const weight = a.reqNum(opts, '当前体重');
+  const activity = a.reqStr(opts, '活动档');
+  const goalWeight = a.reqNum(opts, '目标体重');
+  if (activity !== '没有规律运动' && activity !== '有规律运动') {
+    throw new DataError('invalid_arg', '--活动档 只能是 没有规律运动 / 有规律运动，现在是：' + activity, { 参数: '--活动档', 值: activity });
+  }
+  if (goalWeight >= weight) {
+    return { 方向: '维持或增重', 说明: '目标体重不低于当前体重：不出三档，由助手问用户想维持还是增重。' };
+  }
+  const calc = targets.loadCalc(ctx.skillDir);
+  const t = targets.computeTargets({ 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 目标方向: '减重' }, calc);
+  if (!t.可用) return { 方向: null, 说明: t.提示 };
+  if (t.没有减重空间) {
+    return { 方向: '减重', 没有减重空间: true, 说明: t.提示 || '按你现在的活动量，减重空间很小，建议先增加活动。' };
+  }
+  const names = ['正常减重', '加速减重', '极速减重'].filter((n) => t.档位[n]);
+  const letters = ['A', 'B', 'C'];
+  const 难度 = ['较低', '中等', '较高'];
+  const 档 = names.map((n, i) => {
+    const b = t.档位[n];
+    const mid = (b.下沿 + b.上沿) / 2;
+    return { 字母: letters[i], 档名: n, 每天少吃约千卡: Math.round(t.平衡热量 - mid), 难度: 难度[i] };
+  });
+  const 问话 = 档.map((d) => '• ' + d.字母 + '　每天少吃约 ' + d.每天少吃约千卡 + ' 千卡，执行难度' + d.难度).concat(['之后随时可以改。']);
+  return { 方向: '减重', 没有减重空间: false, 问话, 档 };
+}
+
 // ---------- 以上四个是计算命令（week、month 是第二期）；以下是首期命令 ----------
 
 // 手动兜底：写入命令成功以后已经自动重建，平时不必运行；
-// 查看页打不开、数据文件丢了或内容不对时运行一次。和自动重建是同一段代码（lib/rebuild.js），得到的文件逐字节一样。
+// 健康面板打不开、数据文件丢了或内容不对时运行一次。和自动重建是同一段代码（lib/rebuild.js），得到的文件逐字节一样。
 function viewCmd(ctx, opts) {
   a.checkAllowed(opts, []);
   const info = ensureDataDir(ctx.dataDir);
@@ -662,7 +700,7 @@ function viewCmd(ctx, opts) {
   try {
     res = rebuild.rebuild(ctx.skillDir, info.dir);
   } catch (e) {
-    throw new DataError('view_rebuild_failed', '查看页没有重新生成：' + rebuild.reasonOf(e), e instanceof DataError ? e.details : null);
+    throw new DataError('view_rebuild_failed', '健康面板没有重新生成：' + rebuild.reasonOf(e), e instanceof DataError ? e.details : null);
   }
   res.数据目录 = info.dir;
   res.查看页 = path.join(info.dir, rebuild.SHELL_NAME);
@@ -871,4 +909,4 @@ function validateCmd(ctx, opts) {
   return summary;
 }
 
-module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, planCmd, weekCmd, monthCmd, viewCmd, validateCmd };
+module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, planCmd, paceCmd, weekCmd, monthCmd, viewCmd, validateCmd };

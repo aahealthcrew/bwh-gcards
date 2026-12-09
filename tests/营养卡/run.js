@@ -443,12 +443,12 @@ test('未确认完整日不做全天产品推荐；单日上限先到先停；�
   assert.ok(ul.补剂说明 && ul.补剂说明.includes('按「无」计算'));
 });
 
-test('默认查看页不出现周对比', (root) => {
-  const dir = path.join(root, '查看页');
+test('默认健康面板不出现周对比', (root) => {
+  const dir = path.join(root, '健康面板');
   ok(['init', '--data-dir', dir]);
   ok(['view', '--data-dir', dir]);
   const page = h.viewFiles(dir);
-  assert.strictEqual(page.html.includes('周对比'), false, '默认生成的查看页不得出现周对比');
+  assert.strictEqual(page.html.includes('周对比'), false, '默认生成的健康面板不得出现周对比');
   assert.strictEqual(page.html.includes('weeks-section'), false);
   assert.strictEqual(page.js.includes('周对比'), false, '数据文件里也没有周对比');
   assert.ok(page.html.includes('这一天的三条'), '三条块在（叫「这一天的三条」，画法与今天页同款）');

@@ -29,8 +29,8 @@ function mealArgs(dir, meal, name, est, extra) {
     '--能量', en, '--蛋白', pr, '--碳水', ca, '--脂肪', fa, '--膳食纤维', fi, ...source, ...rest, ...selfCheck];
 }
 
-// 读出查看页的外壳（html）、数据文件（js）和数据文件里的数据（data）。
-// 写入命令成功时查看页已经自动重建，这里读的就是上一次写入留下的结果
+// 读出健康面板的外壳（html）、数据文件（js）和数据文件里的数据（data）。
+// 写入命令成功时健康面板已经自动重建，这里读的就是上一次写入留下的结果
 function viewData(dir) {
   return viewFiles(dir);
 }
@@ -177,7 +177,7 @@ test('④ 补录、更正以后原记录还在，读取以更正后的为准', (
   const mRenamed = ok(['correct', '--data-dir', dir, '--id', mWithPhoto.记录.id, '--餐次', '加餐'], { BWH_NOW: '2026-12-04T12:20:00+08:00' });
   assert.ok(mRenamed.提示 && mRenamed.提示.includes('没有移动或改名'));
 
-  // validate 标出已更正记录；查看页也标出（上面那次更正写完已经自动重建，没有另外运行 view）
+  // validate 标出已更正记录；健康面板也标出（上面那次更正写完已经自动重建，没有另外运行 view）
   // （档案 3 条：p1、p2、p1 的更正；饮食 5 条：m1、m2、补录、带图餐、它的更正）
   const valRes = ok(['validate', '--data-dir', dir]);
   assert.strictEqual(valRes.记录总数, 8);
@@ -197,13 +197,13 @@ test('⑤（静态检查）入口文件和药物卡细则里写着「其他药�
   assert.ok(readSkill('project/药物卡.md').includes(disclaimer));
 });
 
-// ⑥ 查看页离线打开，能看到照片和当天记录（浏览器里打开看要人工验收。这里查生成出来的两个文件）
-test('⑥ 查看页：外壳和数据文件分开，不引外链，页面脚本语法正确，记完就能看到当天的记录、产品打卡和照片（不用另外运行 view）', (root) => {
-  const dir = path.join(root, '查看页测试');
+// ⑥ 健康面板离线打开，能看到照片和当天记录（浏览器里打开看要人工验收。这里查生成出来的两个文件）
+test('⑥ 健康面板：外壳和数据文件分开，不引外链，页面脚本语法正确，记完就能看到当天的记录、产品打卡和照片（不用另外运行 view）', (root) => {
+  const dir = path.join(root, '健康面板测试');
   // 空库也能生成（view 只作手动兜底）
   ok(['init', '--data-dir', dir]);
   const emptyRun = ok(['view', '--data-dir', dir]);
-  assert.strictEqual(emptyRun.查看页, path.join(dir, '查看记录.html'));
+  assert.strictEqual(emptyRun.查看页, path.join(dir, '健康面板.html'));
   assert.deepStrictEqual(viewData(dir).data.日期列表, []);
   const jsMatch = /<script>([\s\S]*?)<\/script>/.exec(viewData(dir).html);
   assert.ok(jsMatch);
@@ -216,12 +216,12 @@ test('⑥ 查看页：外壳和数据文件分开，不引外链，页面脚本�
   fs.writeFileSync(img, makeJpeg('2026:12:03 12:10:00', 'view-6'));
   ok(mealArgs(dir, '午餐', '两图午餐', [3, 1, 1, 1, 1], ['--来源', '照片', '--照片', img]));
   ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', '2026-12-03T15:00:00+08:00', '--时间来源', '用户说明']);
-  // 上面两次写入没有再运行 view：查看页已经是新的
-  assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '查看记录.html'));
+  // 上面两次写入没有再运行 view：健康面板已经是新的
+  assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '健康面板.html'));
 
   const { html, data } = viewData(dir);
   // 外链按「真正的资源引用」查：pixel.css 第 6 行注释里的 CDN 网址是纯文本，不算资源引用
-  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '离线查看页不得包含外链资源引用');
+  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '离线健康面板不得包含外链资源引用');
   assert.deepStrictEqual(data.日期列表, ['2026-12-03']);
   const meals = data.账本['2026-12-03'].已摄入.各餐;
   assert.deepStrictEqual(meals.map((x) => x.识别), ['两图午餐']);
@@ -312,8 +312,8 @@ test('⑦ validate 认得出各种损坏的数据：不完整末行、重复 id�
   assert.ok(e5.详情.问题.some((p) => p.问题.includes('BOM')));
 });
 
-// ⑧ 删除 派生/ 和查看页后重新生成，结果相同
-test('⑧ 删掉 派生/ 和查看页以后用 view 重新生成，和写入时自动重建的结果逐字一致', (root) => {
+// ⑧ 删除 派生/ 和健康面板后重新生成，结果相同
+test('⑧ 删掉 派生/ 和健康面板以后用 view 重新生成，和写入时自动重建的结果逐字一致', (root) => {
   const dir = path.join(root, 'BWH健康记录_派生测试');
   const img = path.join(root, '餐食.jpg');
   fs.writeFileSync(img, makeJpeg('2026:12:01 12:00:00', 'view-1'));
@@ -336,17 +336,17 @@ test('⑧ 删掉 派生/ 和查看页以后用 view 重新生成，和写入时�
   const snapDerived1 = readTree(path.join(dir, '派生'));
   const snapHtml1 = first.html;
 
-  // 放一个多余的旧文件，再把 派生/ 和查看页删掉
+  // 放一个多余的旧文件，再把 派生/ 和健康面板删掉
   fs.writeFileSync(path.join(dir, '派生', '账本', '1999-01-01.json'), '{}', 'utf8');
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
+  fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   assert.strictEqual(fs.existsSync(path.join(dir, '派生')), false);
-  assert.strictEqual(fs.existsSync(path.join(dir, '查看记录.html')), false);
+  assert.strictEqual(fs.existsSync(path.join(dir, '健康面板.html')), false);
 
   // 换一个「现在」，用手动兜底 view 重新生成，结果仍然一模一样（不依赖系统当前时钟）
   ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-06T23:59:59+08:00' });
   assert.deepStrictEqual(readTree(path.join(dir, '派生')), snapDerived1, '重建后的派生/ 应当和删除前逐字一致');
-  assert.strictEqual(viewData(dir).html, snapHtml1, '重建后的查看记录.html 应当和删除前逐字一致');
+  assert.strictEqual(viewData(dir).html, snapHtml1, '重建后的健康面板.html 应当和删除前逐字一致');
   ok(['validate', '--data-dir', dir]);
 });
 
@@ -797,7 +797,7 @@ test('产品卡：多拍了一张走撤销——追加一条撤销记录，旧�
   assert.deepStrictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-05']).产品.已服用, { 深蓝: 1, 浅蓝: 1 });
   assert.deepStrictEqual(ok(['week', '--data-dir', dir, '--日期', '2026-12-05']).实际服用份数, { 深蓝: 1, 浅蓝: 1 });
 
-  // validate 和查看页都标出已撤销的那条，不计入有效记录（查看页是上面那次撤销写完时自动重建的）
+  // validate 和健康面板都标出已撤销的那条，不计入有效记录（健康面板是上面那次撤销写完时自动重建的）
   const val = ok(['validate', '--data-dir', dir]);
   assert.strictEqual(val.通过, true);
   assert.strictEqual(val.记录总数, 5);
@@ -869,8 +869,8 @@ test('撤销的保护：数据目录不存在、找不到、已更正的旧记�
   assert.strictEqual(undoRow.撤销的记录, p2.记录.id);
   assert.strictEqual(undoRow.当前状态, '有效');
 
-  // 一个日子只剩已撤销（或已更正）的记录：查看页上照样列出这一天，放进「已撤销」里只作历史，产品那栏是空的
-  // （查看页是上面那次撤销写完时自动重建的）
+  // 一个日子只剩已撤销（或已更正）的记录：健康面板上照样列出这一天，放进「已撤销」里只作历史，产品那栏是空的
+  // （健康面板是上面那次撤销写完时自动重建的）
   const p3 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', '2026-12-04T09:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-05T11:05:00+08:00' });
   const u3 = ok(['correct', '--data-dir', dir, '--id', p3.记录.id, '--撤销', 'true'], { BWH_NOW: '2026-12-05T11:10:00+08:00' });
   const page = viewData(dir).data;
@@ -1874,7 +1874,7 @@ test('旧数据（旧钟点表、旧日界线时写的）读取时按新表、�
     served(2, '浅蓝', '2026-11-24T21:30:00+08:00'),   // 旧：晚餐节点。新：睡前节点，只加蛋白
     served(3, '深蓝', '2026-11-25T01:00:00+08:00'),   // 旧：算 11-25。新：算 11-24，睡前节点
     served(4, '深蓝', '2026-11-24T16:00:00+08:00'),   // 旧：睡前节点。新：下午加餐，只计入全天
-    meal(5, '加餐', '2026-11-24T10:20:00+08:00'),     // 旧：就叫加餐。新：回复和查看页里说上午加餐
+    meal(5, '加餐', '2026-11-24T10:20:00+08:00'),     // 旧：就叫加餐。新：回复和健康面板里说上午加餐
     meal(6, '加餐', '2026-11-25T00:30:00+08:00')      // 旧：算 11-25。新：算 11-24
   ];
   fs.writeFileSync(path.join(dir, 'data', '产品服用.jsonl'), rows.slice(0, 5).map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
@@ -1905,7 +1905,7 @@ test('旧数据（旧钟点表、旧日界线时写的）读取时按新表、�
   // 单日上限按新的归属日期数：11-24 已经有 3 份深蓝（旧算法数出来是 2 份），再记一份被拦
   const cap = calcConf.单日上限.深蓝;
   assert.strictEqual(fail(servedArgs(dir, '深蓝', '2026-11-24T20:00:00+08:00'), 'daily_cap').message, '深蓝 11 月 24 日已经记满 ' + cap + ' 份，这一份没有记');
-  // 查看页也是重算过的（手写的数据文件之后没有写入过，这里运行一次手动兜底 view 生成它）。
+  // 健康面板也是重算过的（手写的数据文件之后没有写入过，这里运行一次手动兜底 view 生成它）。
   // 记录页产品行不再带「算在 / 只计入全天」（归餐在写入返回和账本里照旧给出，页面不再显示这一句）；
   // 页面核对产品行本身：五份都在、顺序按发生时间、加餐说成上午加餐
   ok(['view', '--data-dir', dir]);
@@ -2416,10 +2416,10 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // help：每个命令都带「期」
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
-  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'ledger', 'meal add', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'suggest add', 'suggest list', 'suggest status', 'validate', 'view', 'weight add']);
+  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'ledger', 'meal add', 'pace', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'suggest add', 'suggest list', 'suggest status', 'validate', 'view', 'weight add']);
   assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 27);
+  assert.strictEqual(help.命令.length, 28);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
@@ -2428,8 +2428,8 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   }
 
   // 写进细则的几句话（对话层；这里防漏）
-  // 问目标体重的问法保持固定
-  assert.ok(readSkill('project/身份卡.md').includes('目标体重（kg）和期望时间（希望多久达到）'), 'project/身份卡.md 里问目标体重的问法应当保持固定');
+  // 问目标体重的问法保持固定（2026-12-09 起不再问期望时间，问句里也不带「减」「瘦」）
+  assert.ok(readSkill('project/身份卡.md').includes('目标体重这一问用固定的问法：「目标体重（kg）」'), 'project/身份卡.md 里问目标体重的问法应当保持固定');
   // 两条允许规则，由脚本写入，只在用户同意后运行；不让模型自己读、改设置文件
   const identity = readSkill('project/身份卡.md');
   for (const s of ['`bw rules add`', '**只有用户明确同意后**，运行 `bw rules add`（不带别的参数）', '不要自己去读设置文件，也不要自己改它', '用户不同意或者暂时不配：什么都不运行']) {
@@ -2574,15 +2574,24 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   for (const s of ['分两轮问', '有没有体脂秤；', '最近有没有便秘', '补几项生活习惯', '要不要补选填']) {
     assert.strictEqual(identity.includes(s), false, 'project/身份卡.md 不应当再写：「' + s + '」');
   }
-  // 问档时极速减重带「慎重选择」的标注；传给脚本的值不带括号
-  assert.ok(identity.includes('正常减重、加速减重、极速减重（慎重选择），传 `--所选档`'), 'project/身份卡.md 问档时要把极速减重写成「极速减重（慎重选择）」');
-  assert.ok(identity.includes('传的值仍是 `极速减重`'), 'project/身份卡.md 要写明「慎重选择」只是问话里的标注，传的值不带括号');
+  // 节奏一问（2026-12-09）：问话由 bw pace 按现有三档规则现算、照抄发出；对用户只说 A/B/C，不念档名；
+  // 选 C 只补一句「这一档对饮食执行要求较高」，不提放慢；「慎重选择」的标注随旧问法一起删掉
+  for (const s of ['`bw pace`', '「问话」', '这一档对饮食执行要求较高', '想维持还是增重', '之后随时可以改。', '按现有三档规则现算']) {
+    assert.ok(identity.includes(s), 'project/身份卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(identity.includes('慎重选择'), false, 'project/身份卡.md 问档不再带「慎重选择」的标注（2026-12-09 起三档用 bw pace 的 A/B/C 问话）');
+  assert.strictEqual(identity.includes('期望时间（希望多久达到）'), false, 'project/身份卡.md 建档不再问期望时间');
+  assert.strictEqual(identity.includes('过敏 / 不耐受算一个问题'), false, 'project/身份卡.md 建档不再问过敏（2026-12-09 起选填）');
   // 档案的两个新字段；数据格式版本不变
   const schema = JSON.parse(readSkill('config/schema.json'));
   assert.strictEqual(schema.版本, '1.0', '数据格式版本仍是 1.0');
   assert.strictEqual(schema.记录.档案.专有字段.排便规律.类型, '布尔');
   assert.strictEqual(schema.记录.档案.专有字段.体脂率.类型, '小数');
   assert.strictEqual(schema.记录.档案.专有字段.体脂率.最大, 100);
+  // 2026-12-09 起腰围、过敏、期望时间改选填：建档不再问，旧档案照旧能读
+  for (const k of ['腰围', '过敏', '期望时间']) {
+    assert.strictEqual(schema.记录.档案.专有字段[k].必填, undefined, k + ' 应当是选填（建档不再问），schema 里不该有 必填: true');
+  }
 
   // ---------- 识别的自检一步：允许自行查资料（对话层；这里防漏） ----------
   for (const s of [
@@ -2656,21 +2665,69 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   }
 });
 
+// bw pace（2026-12-09）：建档「节奏」一问的三档问话，只算不写。数由脚本按现有三档规则现算，
+// 问话逐字固定；目标体重不低于当前体重时不出三档；不读 data/、不建目录。
+test('bw pace：三档问话照固定句式现算，A/B/C 按少吃从小到大；目标体重不低于当前体重时不出三档；不读数据目录', (root) => {
+  const dir = path.join(root, 'pace-不存在的目录');
+  const base = ['pace', '--data-dir', dir, '--性别', '女', '--身高', '160', '--当前体重', '70', '--活动档', '没有规律运动'];
+  // 目标 ≥ 当前：不出三档，由助手问「想维持还是增重」
+  const keep = ok([...base, '--目标体重', '70']);
+  assert.strictEqual(keep.方向, '维持或增重');
+  assert.strictEqual(keep.问话, undefined);
+  const gain = ok([...base, '--目标体重', '75']);
+  assert.strictEqual(gain.方向, '维持或增重');
+  // 目标 < 当前：问话行数跟着现有档位走（合并后剩几档列几行）+ 末行，句式逐字；字母按少吃从小到大；千卡和同一份 computeTargets 对账
+  const targets = require(path.join(SKILL_DIR, 'scripts', 'lib', 'targets.js'));
+  const calc = targets.loadCalc(SKILL_DIR);
+  const checkPace = (sex, height, weight, activity) => {
+    const res = ok(['pace', '--data-dir', dir, '--性别', sex, '--身高', String(height), '--当前体重', String(weight), '--活动档', activity, '--目标体重', String(Math.round(weight / 2))]);
+    assert.strictEqual(res.方向, '减重');
+    assert.strictEqual(res.没有减重空间, false);
+    const t = targets.computeTargets({ 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 目标方向: '减重' }, calc);
+    const names = ['正常减重', '加速减重', '极速减重'].filter((n) => t.档位[n]);
+    assert.strictEqual(res.问话.length, names.length + 1);
+    assert.strictEqual(res.问话[res.问话.length - 1], '之后随时可以改。');
+    const kcal = res.问话.slice(0, names.length).map((line) => {
+      const m = /^• ([ABC])　每天少吃约 (\d+) 千卡，执行难度(较低|中等|较高)$/.exec(line);
+      assert.ok(m, '问话行句式不对：' + line);
+      return { 字母: m[1], 千卡: Number(m[2]), 难度: m[3] };
+    });
+    assert.deepStrictEqual(kcal.map((x) => x.字母), ['A', 'B', 'C'].slice(0, names.length));
+    assert.deepStrictEqual(kcal.map((x) => x.难度), ['较低', '中等', '较高'].slice(0, names.length));
+    for (let i = 1; i < kcal.length; i++) assert.ok(kcal[i - 1].千卡 < kcal[i].千卡, '千卡应当从小到大：' + JSON.stringify(kcal));
+    assert.deepStrictEqual(res.档.map((d) => d.档名), names, '字母 → 档名的对照和 computeTargets 的档位一致');
+    names.forEach((n, i) => {
+      const b = t.档位[n];
+      assert.strictEqual(res.档[i].每天少吃约千卡, Math.round(t.平衡热量 - (b.下沿 + b.上沿) / 2), n + ' 的千卡 = 平衡热量 − 档位中点取整');
+      assert.strictEqual(res.问话[i], '• ' + res.档[i].字母 + '　每天少吃约 ' + res.档[i].每天少吃约千卡 + ' 千卡，执行难度' + res.档[i].难度);
+    });
+    return names.length;
+  };
+  const 超重档数 = checkPace('女', 160, 70, '没有规律运动');
+  const 肥胖档数 = checkPace('男', 175, 90, '没有规律运动'); // BMI 29.4，肥胖组
+  assert.ok(超重档数 <= 3 && 超重档数 >= 1 && 肥胖档数 <= 3 && 肥胖档数 >= 1, '两个样本都应当至少一档、至多三档');
+  // 只读：数据目录不存在也不报错、不建目录
+  assert.strictEqual(fs.existsSync(dir), false);
+  // 活动档枚举外的写法拒绝（不重复传 --活动档，重复会先报 duplicate_option）；缺必填参数报 missing_arg
+  fail(['pace', '--data-dir', dir, '--性别', '女', '--身高', '160', '--当前体重', '70', '--活动档', '每天跑马拉松', '--目标体重', '60'], 'invalid_arg');
+  fail(['pace', '--data-dir', dir, '--性别', '女'], 'missing_arg');
+});
+
 // 写入成功后自动重建，助手不再单独运行 view；重建失败不影响记录，另加一句。
 // 这里盯的是对话层（入口和三份细则）；脚本那一层见下面「写入后自动重建」那几项。
-test('入口和细则里写明：查看页在写入后自动更新，不单独运行 view；没更新时另加的那一句和脚本返回的是同一句', (root) => {
+test('入口和细则里写明：健康面板在写入后自动更新，不单独运行 view；没更新时另加的那一句和脚本返回的是同一句', (root) => {
   const skill = readSkill('SKILL.md');
   const { NOT_UPDATED_SENTENCE } = require(path.join(SKILL_DIR, 'scripts', 'lib', 'rebuild.js'));
-  const sentence = '查看页这次没更新，下次记录时会自动补上。';
+  const sentence = '健康面板这次没更新，下次记录时会自动补上。';
   assert.strictEqual(NOT_UPDATED_SENTENCE, sentence);
   for (const s of [
-    '写入成功后查看页自动更新', '**不单独运行 `view`**', '只作手动兜底',
+    '写入成功后健康面板自动更新', '**不单独运行 `view`**', '只作手动兜底',
     '带 `查看页已更新` 和 `查看页`', '`回复时加一句`', '请用户按刷新，页面不会自己更新', // 首期不做自动刷新：页面开着时要用户按刷新
     '运行一次 `view`（手动兜底', '`where` 返回的 `查看页` 是 null', '派生/查看页数据.js', '两个文件要放在一起'
   ]) {
     assert.ok(skill.includes(s), 'SKILL.md 里缺少：「' + s + '」');
   }
-  assert.strictEqual(skill.split(sentence).length, 2, 'SKILL.md 里「查看页这次没更新」那一句应当恰好出现一次');
+  assert.strictEqual(skill.split(sentence).length, 2, 'SKILL.md 里「健康面板这次没更新」那一句应当恰好出现一次');
   for (const s of ['用户想看记录就运行 `view`', '由 `view` 使用', '重新运行 view 命令']) {
     assert.strictEqual(skill.includes(s), false, 'SKILL.md 不应当再写：「' + s + '」');
   }
@@ -2680,13 +2737,13 @@ test('入口和细则里写明：查看页在写入后自动更新，不单独�
   for (const line of viewLines) {
     assert.ok(line.includes('不单独运行 `view`') && line.includes('手动兜底'), 'SKILL.md 提到 view 的一行里要写明「不单独运行」和「手动兜底」：' + line);
   }
-  // 三份细则各有一句：查看页不用管；没更新时回复照常，另加那一句
+  // 三份细则各有一句：健康面板不用管；没更新时回复照常，另加那一句
   for (const rel of ['project/营养卡.md', 'project/产品卡.md', 'project/身份卡.md']) {
     const text = readSkill(rel);
-    for (const s of ['**查看页不用管**', '查看页自动更新，不运行 `view`', '「' + sentence + '」', '`查看页已更新` 是 `false`', '回复照常', '在「提醒」处加一句', '（见 `SKILL.md`「数据」）']) {
+    for (const s of ['**健康面板不用管**', '健康面板自动更新，不运行 `view`', '「' + sentence + '」', '`查看页已更新` 是 `false`', '回复照常', '在「提醒」处加一句', '（见 `SKILL.md`「数据」）']) {
       assert.ok(text.includes(s), rel + ' 里缺少：「' + s + '」');
     }
-    assert.strictEqual(text.split(sentence).length, 2, rel + ' 里「查看页这次没更新」那一句应当恰好出现一次');
+    assert.strictEqual(text.split(sentence).length, 2, rel + ' 里「健康面板这次没更新」那一句应当恰好出现一次');
     // 细则里不再让助手在记完以后另外运行 view
     for (const line of text.split(/\r?\n/)) {
       if (line.includes('`view`')) assert.ok(line.includes('不运行 `view`'), rel + ' 提到 view 的一行要写明不运行：' + line);
@@ -2698,7 +2755,7 @@ test('入口和细则里写明：查看页在写入后自动更新，不单独�
   for (const s of ['「' + sentence + '」', '`查看页已更新` 是 `false`', '回复照常', '在「提醒」处加一句', '不重试、不运行别的命令']) {
     assert.ok(quick.includes(s), 'references/记一餐速查.md 里缺少：「' + s + '」');
   }
-  assert.strictEqual(quick.split(sentence).length, 2, 'references/记一餐速查.md 里「查看页这次没更新」那一句应当恰好出现一次');
+  assert.strictEqual(quick.split(sentence).length, 2, 'references/记一餐速查.md 里「健康面板这次没更新」那一句应当恰好出现一次');
   assert.strictEqual(quick.includes('`view`'), false, 'references/记一餐速查.md 不应当提到 view');
   assert.strictEqual(/bw view/.test(quick), false, 'references/记一餐速查.md 里不应当出现命令写法 bw view');
 });
@@ -2803,7 +2860,7 @@ function renderViewPage(dir, withData, prep) {
     getComputedStyle: () => ({ getPropertyValue: () => '2' }),
     document
   };
-  const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const html = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   // prep 也能拿到 window（往里塞 localStorage 桩之类）；原有用法不受影响
   if (typeof prep === 'function') prep({ make, ids, document, window });
   if (withData !== false) {
@@ -2825,8 +2882,8 @@ function renderViewPage(dir, withData, prep) {
   };
 }
 
-// 查看页只写给人看的话。
-test('查看页：不列内部参数名和内部标记；当日账本和三条是同一组数、带「约」、写明含不含产品；记录页三条与今天页同款分段画法', (root) => {
+// 健康面板只写给人看的话。
+test('健康面板：不列内部参数名和内部标记；当日账本和三条是同一组数、带「约」、写明含不含产品；记录页三条与今天页同款分段画法', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const D = '2026-12-03';
   const clock = { BWH_NOW: '2026-12-03T21:00:00+08:00' };
@@ -2855,7 +2912,7 @@ test('查看页：不列内部参数名和内部标记；当日账本和三条�
   const old = ok(servedArgs(dir, '浅蓝', at(D, 19)), clock).记录;
   ok(['correct', '--data-dir', dir, '--id', old.id, '--发生时间', at(D, 20), '--时间来源', '用户说明'], clock);
   ok(['day', 'complete', '--data-dir', dir, '--日期', D, '--完整', 'true'], clock);
-  // 上面最后一次写入（完整日确认）写完时查看页已经自动重建，没有另外运行 view
+  // 上面最后一次写入（完整日确认）写完时健康面板已经自动重建，没有另外运行 view
   const { data } = viewData(dir);
   const page = renderViewPage(dir);
   const day = page.day;
@@ -2874,7 +2931,7 @@ test('查看页：不列内部参数名和内部标记；当日账本和三条�
   for (const n of ['能量', '蛋白', '膳食纤维']) assert.ok(day.includes(n + ' 约 ' + shown(n)), '三条里的' + n + '要和账本同一个数');
   // 内部标记、内部说法、记录编号、参数名都不显示
   for (const s of ['产品·', '完整：', '未确认', '参数还是占位', '暂未覆盖', '已建议', '被替代', '已取消', '原编号', '产品服用', '饮食', sug.id, rep.id, undone.id, old.id]) {
-    assert.strictEqual(day.includes(s), false, '查看页不应当显示：「' + s + '」');
+    assert.strictEqual(day.includes(s), false, '健康面板不应当显示：「' + s + '」');
   }
   // 记录页不再有「建议」区块——「已经被新的建议取代 / 已经取消」两句说明随之只在摘要里
   assert.strictEqual(day.includes('这条建议已经被新的建议取代'), false, '记录页不再有建议块');
@@ -2896,12 +2953,12 @@ test('查看页：不列内部参数名和内部标记；当日账本和三条�
   assert.strictEqual(page.findAll((e) => /px-bar__mark/.test(e.className)).length, 0, '换到一餐的日子后没有线了');
 
   // 模板源文件里也不再有这些内部标记（周对比那一块不在首期页面里，不管）
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   for (const s of ['产品·', '完整：', '参数还是占位', '暂未覆盖：', '原编号', '被更正为 / 撤销记录']) {
-    assert.strictEqual(template.includes(s), false, 'templates/查看记录.html 里不应当再有：「' + s + '」');
+    assert.strictEqual(template.includes(s), false, 'templates/健康面板.html 里不应当再有：「' + s + '」');
   }
 
-  // 目标还定不下来（没有档案）：三条那一块只说一句，不列内部参数名（记完这一餐查看页已经自动生成）。
+  // 目标还定不下来（没有档案）：三条那一块只说一句，不列内部参数名（记完这一餐健康面板已经自动生成）。
   // 两条正餐才走到三条这一块——只记一餐时整块让位给「不到两餐」那句（上面已验）
   const dir2 = path.join(root, '没有档案');
   ok(mealArgs(dir2, '早餐', '测试餐', [300, 10, 40, 5, 2], ['--发生时间', at(D, 8), '--时间来源', '用户说明']));
@@ -2909,7 +2966,7 @@ test('查看页：不列内部参数名和内部标记；当日账本和三条�
   const page2 = renderViewPage(dir2);
   assert.ok(page2.day.includes('部分目标还没设定，这三条暂时画不出来'));
   for (const s of ['暂未覆盖', '参数还是占位', '活动档', '目标方向']) {
-    assert.strictEqual(page2.day.includes(s), false, '目标定不下来时，查看页不应当显示：「' + s + '」');
+    assert.strictEqual(page2.day.includes(s), false, '目标定不下来时，健康面板不应当显示：「' + s + '」');
   }
 });
 
@@ -2917,7 +2974,7 @@ test('查看页：不列内部参数名和内部标记；当日账本和三条�
 // 用到的数都是假数。默认数据目录不读不写：都在测试自己的临时目录里。
 const VIEW_LIB = require(path.join(SKILL_DIR, 'scripts', 'lib', 'view.js'));
 const REBUILD_LIB = require(path.join(SKILL_DIR, 'scripts', 'lib', 'rebuild.js'));
-const NOT_UPDATED = '查看页这次没更新，下次记录时会自动补上。';
+const NOT_UPDATED = '健康面板这次没更新，下次记录时会自动补上。';
 const D4 = '2026-12-04';
 const D3 = '2026-12-03';
 
@@ -2940,7 +2997,7 @@ function dataFileOf(dir) {
   return path.join(dir, ...h.VIEW_DATA_REL.split('/'));
 }
 
-test('写入后自动重建：每一种写入命令成功后，查看页和派生文件都已经是新的，不用另外运行 view', (root) => {
+test('写入后自动重建：每一种写入命令成功后，健康面板和派生文件都已经是新的，不用另外运行 view', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   // 数据目录还不存在：第一次写入会建目录，也照样重建。每一步换一个「现在」，用来认出数据文件是刚刚重建的
   const clock = (n) => ({ BWH_NOW: `${D4}T10:${String(n).padStart(2, '0')}:00+08:00` });
@@ -2983,9 +3040,9 @@ test('写入后自动重建：每一种写入命令成功后，查看页和派�
   steps.forEach((step, i) => {
     const res = ok(step.run(), clock(i));
     if (step.save) step.save(res);
-    assert.strictEqual(res.查看页已更新, true, `第 ${i + 1} 步写入成功，查看页应当已更新: ${JSON.stringify(res).slice(0, 200)}`);
-    assert.strictEqual(res.查看页, path.join(dir, '查看记录.html'));
-    assert.strictEqual(res.回复时加一句, undefined, '查看页更新了，就不带那句话');
+    assert.strictEqual(res.查看页已更新, true, `第 ${i + 1} 步写入成功，健康面板应当已更新: ${JSON.stringify(res).slice(0, 200)}`);
+    assert.strictEqual(res.查看页, path.join(dir, '健康面板.html'));
+    assert.strictEqual(res.回复时加一句, undefined, '健康面板更新了，就不带那句话');
     const { data } = viewData(dir);
     // 「计算基准时间」是所有记录里最晚的记录时间，也就是这一次写入的时刻：数据文件是刚刚重建的，不是上一次留下的
     assert.strictEqual(data.计算基准时间, clock(i).BWH_NOW, `第 ${i + 1} 步写完，数据文件应当是刚重建的`);
@@ -3001,20 +3058,20 @@ test('写入后自动重建：每一种写入命令成功后，查看页和派�
 
   // 写入时自动重建的结果，和手动兜底 view 的结果逐字一致：先删掉再生成也一样
   const snapDerived = readTree(path.join(dir, '派生'));
-  const snapHtml = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const snapHtml = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   assert.ok(Object.keys(snapDerived).includes('查看页数据.js'), '数据文件在 派生/ 里');
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
+  fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   const viewRes = ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-05T09:00:00+08:00' });
-  assert.strictEqual(viewRes.查看页, path.join(dir, '查看记录.html'));
+  assert.strictEqual(viewRes.查看页, path.join(dir, '健康面板.html'));
   assert.strictEqual(viewRes.查看页数据, dataFileOf(dir));
   assert.deepStrictEqual(readTree(path.join(dir, '派生')), snapDerived, 'view 重建的 派生/ 应当和写入时自动重建的逐字一致');
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), snapHtml, 'view 重建的查看页外壳应当和自动重建的逐字一致');
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), snapHtml, 'view 重建的健康面板外壳应当和自动重建的逐字一致');
   // view 和 init 不带「查看页已更新」这两个字段（它们不是记东西的命令）
   assert.strictEqual(viewRes.查看页已更新, undefined);
   assert.strictEqual(ok(['init', '--data-dir', dir]).查看页已更新, undefined);
-  // where 报出查看页在哪
-  assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '查看记录.html'));
+  // where 报出健康面板在哪
+  assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '健康面板.html'));
 
   // 「所有写数据的命令都自动重建」：help 里权限为「写」的命令，除了 init、view（它们不记东西），就是上面走过的这几种。
   // 以后新增写命令时，要在这里和上表各加一行
@@ -3025,7 +3082,44 @@ test('写入后自动重建：每一种写入命令成功后，查看页和派�
   assert.ok(help.说明.includes('查看页已更新') && help.说明.includes('回复时加一句'), 'help 的说明里写着自动重建和那两个字段');
 });
 
-test('写入后自动重建：补发昨天的一餐，昨天的账本和查看页是对的，今天的不受影响', (root) => {
+// 改名（2026-12-09）：老版本生成的外壳叫 查看记录.html。重建成功后删掉它，返回里带「改名提示」；只提示一次。
+test('改名：目录里留着老外壳 查看记录.html 时，下一次写入把它删掉、换成 健康面板.html，返回里带「改名提示」；第二次写入不再带；手动 view 也删', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(['init', '--data-dir', dir]); // 先建数据目录（数据目录定位要求目录里已有 VERSION 和 data/）
+  const legacy = path.join(dir, '查看记录.html');
+  fs.writeFileSync(legacy, '<!doctype html><html><body>老版本生成的页面</body></html>', 'utf8');
+  const { RENAMED_SENTENCE } = REBUILD_LIB;
+  assert.strictEqual(RENAMED_SENTENCE, '查看记录.html 已改名为健康面板.html。');
+  const res = ok(profileBaseArgs(dir));
+  assert.strictEqual(res.查看页已更新, true);
+  assert.strictEqual(res.改名提示, RENAMED_SENTENCE);
+  assert.strictEqual(fs.existsSync(legacy), false, '老外壳应当删掉');
+  assert.strictEqual(fs.existsSync(path.join(dir, '健康面板.html')), true);
+  assert.strictEqual(res.查看页, path.join(dir, '健康面板.html'));
+  // 第二次写入：老外壳已经不在，不再带改名提示
+  const res2 = ok(['profile', 'set', '--data-dir', dir, '--当前体重', '6', '--变更说明', '再写一次'], { BWH_NOW: '2026-12-04T10:05:00+08:00' });
+  assert.strictEqual(res2.查看页已更新, true);
+  assert.strictEqual(res2.改名提示, undefined);
+  assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '健康面板.html'));
+  // 手动 view 走同一段代码：把老外壳再放回去，view 一样删掉并提示
+  fs.writeFileSync(legacy, '<!doctype html><html><body>老版本生成的页面</body></html>', 'utf8');
+  const viewRes = ok(['view', '--data-dir', dir]);
+  assert.strictEqual(viewRes.改名提示, RENAMED_SENTENCE);
+  assert.strictEqual(fs.existsSync(legacy), false);
+});
+
+test('改名：老外壳的名字被一个目录占着（不是文件）时不动它、不带「改名提示」，重建照常成功', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  ok(['init', '--data-dir', dir]);
+  fs.mkdirSync(path.join(dir, '查看记录.html'), { recursive: true });
+  const res = ok(profileBaseArgs(dir));
+  assert.strictEqual(res.查看页已更新, true);
+  assert.strictEqual(res.改名提示, undefined);
+  assert.strictEqual(fs.statSync(path.join(dir, '查看记录.html')).isDirectory(), true);
+  assert.strictEqual(fs.existsSync(path.join(dir, '健康面板.html')), true);
+});
+
+test('写入后自动重建：补发昨天的一餐，昨天的账本和健康面板是对的，今天的不受影响', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: NOW };
   ok(profileBaseArgs(dir), now);
@@ -3063,7 +3157,7 @@ test('写入后自动重建：补发昨天的一餐，昨天的账本和查看�
   ok(['validate', '--data-dir', dir], later);
 });
 
-test('写入后自动重建：把一条记录从今天改到昨天，两天的账本和查看页都对；改回来也对', (root) => {
+test('写入后自动重建：把一条记录从今天改到昨天，两天的账本和健康面板都对；改回来也对', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: NOW };
   ok(profileBaseArgs(dir), now);
@@ -3221,23 +3315,23 @@ test('同一秒两次改档案：取后写的那一条，重复跑结果不变�
   ok(['validate', '--data-dir', dir3], at);
 });
 
-test('写入后自动重建：重建失败不影响记录——返回「查看页未更新」的标记和那句话，下一次写入自动补上；不留临时文件', (root) => {
+test('写入后自动重建：重建失败不影响记录——返回「健康面板未更新」的标记和那句话，下一次写入自动补上；不留临时文件', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const dataFile = dataFileOf(dir);
   const now = { BWH_NOW: NOW };
   const meal = (slot, name, hhmm) => ok(mealArgs(dir, slot, name, [3, 1, 1, 1, 1], ['--发生时间', D4 + 'T' + hhmm + ':00+08:00', '--时间来源', '用户说明']), now);
   ok(['init', '--data-dir', dir]);
 
-  // (a) 还没有查看页时重建失败：数据文件的位置被一个目录占着（当作被占用、目录只读）
+  // (a) 还没有健康面板时重建失败：数据文件的位置被一个目录占着（当作被占用、目录只读）
   fs.mkdirSync(dataFile);
   const p = ok(profileBaseArgs(dir), now);
   assert.strictEqual(p.查看页已更新, false, '重建失败时标记是 false');
   assert.strictEqual(p.回复时加一句, NOT_UPDATED);
   assert.ok(typeof p.查看页未更新原因 === 'string' && p.查看页未更新原因.includes('查看页数据.js'), '原因里说得出哪个文件写不进：' + p.查看页未更新原因);
-  assert.strictEqual(p.查看页, null, '查看页还没有生成（外壳最后一个写，前面的没写成就不写它）');
+  assert.strictEqual(p.查看页, null, '健康面板还没有生成（外壳最后一个写，前面的没写成就不写它）');
   // 记录已经写入，数据完好
   assert.strictEqual(ok(['profile', 'get', '--data-dir', dir], now).档案.昵称, '测试甲');
-  assert.strictEqual(fs.existsSync(path.join(dir, '查看记录.html')), false);
+  assert.strictEqual(fs.existsSync(path.join(dir, '健康面板.html')), false);
   assert.deepStrictEqual(tempFiles(dir), [], '失败时不留临时文件');
   ok(['validate', '--data-dir', dir]);
 
@@ -3246,27 +3340,27 @@ test('写入后自动重建：重建失败不影响记录——返回「查看�
   const m1 = meal('午餐', '补上的一餐', '12:00');
   assert.strictEqual(m1.查看页已更新, true);
   assert.strictEqual(m1.回复时加一句, undefined);
-  assert.strictEqual(m1.查看页, path.join(dir, '查看记录.html'));
+  assert.strictEqual(m1.查看页, path.join(dir, '健康面板.html'));
   let data = viewData(dir).data;
   assert.strictEqual(data.档案.昵称, '测试甲');
   assert.deepStrictEqual(data.账本[D4].已摄入.各餐.map((x) => x.识别), ['补上的一餐']);
   assert.deepStrictEqual(tempFiles(dir), []);
 
-  // (c) 已有查看页时重建在半路失败（目标.json 的位置被占）：查看页还是上一次的完整数据，记录照常写入
+  // (c) 已有健康面板时重建在半路失败（目标.json 的位置被占）：健康面板还是上一次的完整数据，记录照常写入
   const goalFile = path.join(dir, '派生', '目标.json');
   const goodJs = fs.readFileSync(dataFile, 'utf8');
-  const goodHtml = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const goodHtml = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   fs.rmSync(goalFile);
   fs.mkdirSync(goalFile);
   const m2 = meal('晚餐', '重建失败时记的晚餐', '18:00');
   assert.strictEqual(m2.查看页已更新, false);
   assert.strictEqual(m2.回复时加一句, NOT_UPDATED);
-  assert.strictEqual(m2.查看页, path.join(dir, '查看记录.html'), '查看页还在');
+  assert.strictEqual(m2.查看页, path.join(dir, '健康面板.html'), '健康面板还在');
   assert.ok(m2.查看页未更新原因.includes('目标.json'), m2.查看页未更新原因);
   assert.strictEqual(m2.记录.识别, '重建失败时记的晚餐', '记录照常写入');
   assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食'], now).条数, 2);
   assert.strictEqual(fs.readFileSync(dataFile, 'utf8'), goodJs, '数据文件没动：不会读到写了一半的文件');
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), goodHtml);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), goodHtml);
   assert.ok(renderViewPage(dir).day.includes('补上的一餐') && !renderViewPage(dir).day.includes('重建失败时记的晚餐'), '页面还是上一次的完整数据');
   assert.deepStrictEqual(tempFiles(dir), []);
   ok(['validate', '--data-dir', dir]);
@@ -3278,17 +3372,17 @@ test('写入后自动重建：重建失败不影响记录——返回「查看�
   const m3 = meal('早餐', '又一次失败时记的早餐', '07:00');
   assert.strictEqual(m3.查看页已更新, false);
   assert.strictEqual(m3.回复时加一句, NOT_UPDATED);
-  assert.strictEqual(m3.查看页, path.join(dir, '查看记录.html'));
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), goodHtml, '外壳不换：换了就成了打不开的页面');
+  assert.strictEqual(m3.查看页, path.join(dir, '健康面板.html'));
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), goodHtml, '外壳不换：换了就成了打不开的页面');
   assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '饮食'], now).条数, 3);
   assert.deepStrictEqual(tempFiles(dir), []);
 
   // (e) 同样的情况下手动兜底 view：报 view_rebuild_failed，说得出原因，数据文件不动
   const rawBefore = readTree(path.join(dir, 'data'));
   const err = fail(['view', '--data-dir', dir], 'view_rebuild_failed', now);
-  assert.ok(err.message.includes('查看页没有重新生成') && err.message.includes('查看页数据.js'), err.message);
+  assert.ok(err.message.includes('健康面板没有重新生成') && err.message.includes('查看页数据.js'), err.message);
   assert.deepStrictEqual(readTree(path.join(dir, 'data')), rawBefore, 'view 失败不碰 data/');
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), goodHtml);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), goodHtml);
 
   // (f) 障碍拿掉，下一次写入全部补上：三条记录都在，和手动 view 的结果逐字一致
   fs.rmdirSync(dataFile);
@@ -3298,12 +3392,12 @@ test('写入后自动重建：重建失败不影响记录——返回「查看�
   data = viewData(dir).data;
   assert.deepStrictEqual(data.账本[D4].已摄入.各餐.map((x) => x.识别), ['又一次失败时记的早餐', '补上的一餐', '障碍拿掉以后记的加餐', '重建失败时记的晚餐']);
   const snapDerived = readTree(path.join(dir, '派生'));
-  const snapHtml = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const snapHtml = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   ok(['validate', '--data-dir', dir], now);
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
   ok(['view', '--data-dir', dir], now);
   assert.deepStrictEqual(readTree(path.join(dir, '派生')), snapDerived, '补上的结果和手动 view 逐字一致');
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), snapHtml);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), snapHtml);
 
   // (g) 上次写到一半留下的临时文件，下次重建时清掉；刚放下的不碰（可能是另一个进程正在写）
   const stale = path.join(dir, '派生', '目标.json.bwh-tmp-9999-1');
@@ -3326,7 +3420,7 @@ test('写入后自动重建：派生文件、查看页数据、外壳被删掉�
   meal('午餐', '第一餐', '12:00');
   // 改坏：数据文件只剩半截；外壳换成老写法（数据嵌在页面里）的页面；账本文件清空；摘要删掉；再放一个多余的旧文件
   fs.writeFileSync(dataFileOf(dir), 'window.BWH_VIEW_DATA = {"日期列表":["坏');
-  fs.writeFileSync(path.join(dir, '查看记录.html'), '<!doctype html><html><body>老写法的页面</body></html>');
+  fs.writeFileSync(path.join(dir, '健康面板.html'), '<!doctype html><html><body>老写法的页面</body></html>');
   fs.writeFileSync(path.join(dir, '派生', '账本', D4 + '.json'), '');
   fs.rmSync(path.join(dir, '派生', '摘要', D4 + '.md'));
   fs.writeFileSync(path.join(dir, '派生', '账本', '1999-01-01.json'), '{}');
@@ -3338,20 +3432,20 @@ test('写入后自动重建：派生文件、查看页数据、外壳被删掉�
   assert.strictEqual(fs.existsSync(path.join(dir, '派生', '账本', '1999-01-01.json')), false, '多余的旧文件被清掉');
   assert.ok(fs.existsSync(path.join(dir, '派生', '摘要', D4 + '.md')));
   const snapDerived = readTree(path.join(dir, '派生'));
-  const snapHtml = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const snapHtml = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   assert.ok(snapHtml.includes('<script src="派生/查看页数据.js" charset="utf-8"></script>'), '外壳换成了新写法');
 
   // 全部删掉，用手动兜底 view 生成：和写入时恢复的结果逐字一致
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
+  fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-05T09:00:00+08:00' });
   assert.deepStrictEqual(readTree(path.join(dir, '派生')), snapDerived);
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), snapHtml);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), snapHtml);
   assert.deepStrictEqual(tempFiles(dir), []);
   ok(['validate', '--data-dir', dir], now);
 });
 
-test('查看页的外壳和数据文件：外壳用 <script src> 载入数据文件，不用 fetch；数据文件是能直接执行的脚本，< 和换行符都转义；读不到数据时页头有一句提示', (root) => {
+test('健康面板的外壳和数据文件：外壳用 <script src> 载入数据文件，不用 fetch；数据文件是能直接执行的脚本，< 和换行符都转义；读不到数据时页头有一句提示', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: NOW };
   ok(profileBaseArgs(dir), now);
@@ -3372,7 +3466,7 @@ test('查看页的外壳和数据文件：外壳用 <script src> 载入数据文
   assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '外壳不引外链资源');
   assert.strictEqual(EXTERNAL_REF_RE.test(js), false, '数据文件不引外链资源');
   // 外壳 = 模板（周对比整块已从模板删掉；模板里没有那行 <script src> 时重建会报错）
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   assert.strictEqual(html, template);
   assert.strictEqual(html.includes('周对比'), false);
   assert.throws(() => VIEW_LIB.renderShell(template.replace('<script src="派生/查看页数据.js" charset="utf-8"></script>', '')), /载入数据文件的那一行/);
@@ -3425,7 +3519,7 @@ test('写入后自动重建的 Windows 环境：中文路径（带空格和全�
     const text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, (name === '饮食.jsonl' ? String.fromCharCode(0xfeff) : '') + text.replace(/\r?\n/g, '\r\n'), 'utf8');
   }
-  fs.writeFileSync(path.join(dir, '查看记录.html'), fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
+  fs.writeFileSync(path.join(dir, '健康面板.html'), fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
   // 照常记一条：读取不受影响（两条餐都在），查看页已更新
   const res = ok(mealArgs(dir, '晚餐', '存成 CRLF 以后记的一餐', [4, 1, 1, 1, 1], ['--发生时间', D4 + 'T18:00:00+08:00', '--时间来源', '用户说明']), now);
   assert.strictEqual(res.查看页已更新, true, JSON.stringify(res));
@@ -3439,13 +3533,13 @@ test('写入后自动重建的 Windows 环境：中文路径（带空格和全�
   assert.strictEqual(js.endsWith('\n'), true, '数据文件末尾一个换行');
   assert.strictEqual(js.split('\r').length, 1);
   // 外壳被改过（换行变成 CRLF）时，重建把它换回模板的内容：外壳归脚本管，数据目录里的那份永远是模板的样子
-  assert.strictEqual(html, readSkill('templates/查看记录.html'), '外壳应当换回模板的内容');
+  assert.strictEqual(html, readSkill('templates/健康面板.html'), '外壳应当换回模板的内容');
   assert.deepStrictEqual(tempFiles(dir), [], '不留临时文件');
   // 手动 view：和自动重建逐字一致
   const files = viewData(dir);
   const ledgers = readTree(path.join(dir, '派生'));
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
+  fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   const view = ok(['view', '--data-dir', dir], now);
   assert.strictEqual(view.查看页已更新, undefined, 'view 自己不带「查看页已更新」这个标记（它就是重建）');
   assert.deepStrictEqual({ html: viewData(dir).html, js: viewData(dir).js }, { html: files.html, js: files.js });
@@ -3501,7 +3595,7 @@ test('两条写入命令同时跑（一次发来多张卡时）：重建写到�
 
 // 饮食记录带一个「自检」字段。
 // 自检是助手识别时自己做的核对（折算能量、和估的比、对不上重新评估一次），脚本只存不算。
-// 这里盯四件事：存得下、读得出；缺 --自检-触发第二次 不写（每次必传），以前的记录没有这个字段照常能读；只存不算（估算、账本、查看页都不受它影响）；写法不对不写。
+// 这里盯四件事：存得下、读得出；缺 --自检-触发第二次 不写（每次必传），以前的记录没有这个字段照常能读；只存不算（估算、账本、健康面板都不受它影响）；写法不对不写。
 test('识别自检：`--自检-…` 存得下、读得出；缺 `--自检-触发第二次` 不写、报 schema_invalid，以前的记录没有自检照常能读；只存不算；写法不对不写', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: NOW };
@@ -3538,14 +3632,14 @@ test('识别自检：`--自检-…` 存得下、读得出；缺 `--自检-触发
   assert.deepStrictEqual(rows.map((r) => r.自检), [{ 触发第二次: false }, selfCheck]);
   ok(['validate', '--data-dir', dir], now);
 
-  // 只存不算：账本和查看页只用「估算」，不读自检。两餐的能量是 4 + 5，自检里的 9 没有被加进去
+  // 只存不算：账本和健康面板只用「估算」，不读自检。两餐的能量是 4 + 5，自检里的 9 没有被加进去
   const book = ok(['ledger', '--data-dir', dir, '--日期', D4], now);
   assert.strictEqual(book.已摄入.合计.能量, 9);
   assert.strictEqual(book.已摄入.合计.蛋白, 2);
   const data = viewData(dir).data;
   assert.strictEqual(data.账本[D4].已摄入.合计.能量, 9);
   for (const m of [...book.已摄入.各餐, ...data.账本[D4].已摄入.各餐]) assert.strictEqual(has(m, '自检'), false);
-  for (const text of [JSON.stringify(book), JSON.stringify(data)]) assert.strictEqual(text.includes('触发第二次'), false, '账本和查看页的数据里不该出现自检');
+  for (const text of [JSON.stringify(book), JSON.stringify(data)]) assert.strictEqual(text.includes('触发第二次'), false, '账本和健康面板的数据里不该出现自检');
 
   // 更正这一餐的能量：更正后的记录原样带着原来的自检；correct 不收这几个参数
   const fixed = ok(['correct', '--data-dir', dir, '--id', rechecked.记录.id, '--能量', '6'], now);
@@ -3626,7 +3720,7 @@ test('识别自检的两个附加字段：「第二次仍没对上」的标记�
   assert.strictEqual(book.已摄入.合计.蛋白, 2);
   const summary = fs.readFileSync(path.join(dir, '派生', '摘要', D4 + '.md'), 'utf8');
   for (const text of [JSON.stringify(book), JSON.stringify(viewData(dir).data), summary]) {
-    for (const s of ['触发第二次', '第二次仍没对上', '看漏了']) assert.strictEqual(text.includes(s), false, '账本、查看页、摘要里不该出现自检：「' + s + '」');
+    for (const s of ['触发第二次', '第二次仍没对上', '看漏了']) assert.strictEqual(text.includes(s), false, '账本、健康面板、摘要里不该出现自检：「' + s + '」');
   }
 
   // 更正：自检原样带过去（标记和原因都跟着走）；correct 不收这几个参数
@@ -3730,9 +3824,9 @@ test('更正以后原记录还在、读取以更正后的为准：重演那一�
   ok(['validate', '--data-dir', dir], nextDay);
 });
 
-// 查看页和摘要文件的两个小要求（照片显示、摘要只写给人看的话）早就修好了。这里盯修完的样子：
+// 健康面板和摘要文件的两个小要求（照片显示、摘要只写给人看的话）早就修好了。这里盯修完的样子：
 // 产品卡的照片显示出来；页头的「数据截止」写到分钟；表格宽过屏幕时在自己那一块里滑动；摘要和页面同一个口径，不列内部标签、不带小数尾巴。
-test('查看页和摘要文件：产品卡的照片显示出来，页头「数据截止」写到分钟，每张表都能在自己那一块里滑动；摘要只写给人看的话', (root) => {
+test('健康面板和摘要文件：产品卡的照片显示出来，页头「数据截止」写到分钟，每张表都能在自己那一块里滑动；摘要只写给人看的话', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const D = '2026-12-03';
   const clock = { BWH_NOW: D + 'T21:04:00+08:00' };
@@ -3776,12 +3870,12 @@ test('查看页和摘要文件：产品卡的照片显示出来，页头「数�
   assert.strictEqual(/约 -?\d+\.\d{3,}/.test(page.day), false, '页面上不留小数尾巴');
 
   // 模板源文件：防撑宽的两条样式在；不引外链；数据文件还是用 <script src> 载入
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   for (const s of ['.table-wrap { overflow-x: auto; }', '#content { min-width: 0; }', '<script src="派生/查看页数据.js" charset="utf-8"></script>']) {
-    assert.ok(template.includes(s), 'templates/查看记录.html 里应当有：「' + s + '」');
+    assert.ok(template.includes(s), 'templates/健康面板.html 里应当有：「' + s + '」');
   }
-  assert.strictEqual(EXTERNAL_REF_RE.test(template), false, '查看页模板不得包含外链资源');
-  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '数据目录里的查看页不得包含外链资源');
+  assert.strictEqual(EXTERNAL_REF_RE.test(template), false, '健康面板模板不得包含外链资源');
+  assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '数据目录里的健康面板不得包含外链资源');
 
   // 摘要文件（派生/摘要/日期.md）：和页面同一个口径
   const summary = fs.readFileSync(path.join(dir, '派生', '摘要', D + '.md'), 'utf8');
@@ -3867,7 +3961,7 @@ test('同一批照片换三种发送顺序：条数、归餐、份数、当日�
     assert.deepStrictEqual(book.产品.已服用, { 深蓝: 3, 浅蓝: 4 }, label);
     assert.deepStrictEqual(book.产品合计份数, { 深蓝: 3, 浅蓝: 4 }, label);
     const view = viewData(dir);
-    // 查看页产品行不再带「算在 / 只计入全天」，核对产品、份数和顺序
+    // 健康面板产品行不再带「算在 / 只计入全天」，核对产品、份数和顺序
     assert.deepStrictEqual(view.data.产品服用[D].map((p) => [p.产品, p.份数]), [
       ['浅蓝', 1], ['浅蓝', 1], ['浅蓝', 1], ['浅蓝', 1],
       ['深蓝', 1], ['深蓝', 1], ['深蓝', 1]
@@ -3893,7 +3987,7 @@ test('同一批照片换三种发送顺序：条数、归餐、份数、当日�
 // 中文路径、带空格路径、Windows（CRLF 环境）下读写正常。
 // ⑨ 和上面「Windows 环境」那一条测的是数据文件是 CRLF；这里测两件还没覆盖到的：
 //   1. 插件自己的文件是 CRLF（在会自动转换行符的环境里检出，或被别的软件存过）：把技能目录整份拷到临时目录、文本文件全改成 CRLF，
-//      用拷贝里的 bw.js 把建档、记餐（带照片）、记产品、更正、生成查看页、校验各走一遍，结果和仓库里的脚本一样；
+//      用拷贝里的 bw.js 把建档、记餐（带照片）、记产品、更正、生成健康面板、校验各走一遍，结果和仓库里的脚本一样；
 //   2. 手工造一个 CRLF 行结尾的饮食记录文件：读得出、数得对、校验得过，以后在后面接着写也没问题。
 // 数据目录放在含中文和空格的路径下。三套测试整体挪到中文路径下跑，见 helpers.js 的 BWH_TEST_TMP。
 test('插件自己的文件是 CRLF 时照常读写；手工造的 CRLF 饮食记录文件读得出、校验得过、以后接着写也没问题', (root) => {
@@ -5254,7 +5348,7 @@ test('体重卡附加：更正、撤销照常——改体重必须带单位；�
   assert.strictEqual(w.每日值.find((d) => d.日期 === '2026-12-08'), undefined, '撤销后当天没有每日值');
 });
 
-test('体重卡：删掉派生重建，派生/体重.json 逐字节一致；查看页体重区块随记录走', (root) => {
+test('体重卡：删掉派生重建，派生/体重.json 逐字节一致；健康面板体重区块随记录走', (root) => {
   const dir = path.join(root, '重建一致');
   weightProfile(dir);
   ok(WP(dir, 74, '2026-12-02'));
@@ -5268,7 +5362,7 @@ test('体重卡：删掉派生重建，派生/体重.json 逐字节一致；查�
   const data = viewFiles(dir).data;
   assert.strictEqual(data.体重.派生.每日值.length, 3, '建档点 + 12-02（两条取最早）+ 12-03');
   assert.strictEqual(data.体重.派生.每日值[1].体重, 74);
-  assert.strictEqual(data.体重.记录['2026-12-02'].length, 2, '查看页当天记录两条都列');
+  assert.strictEqual(data.体重.记录['2026-12-02'].length, 2, '健康面板当天记录两条都列');
   assert.strictEqual(data.体重.记录['2026-12-02'][1].体脂率, 24);
 });
 
@@ -5681,7 +5775,7 @@ test('近 7 天：完整日按「够两餐」算（和确认全天分开）；�
   assert.ok(page2.ids['week-sum-sub'].textContent === '', '没有分析时副行空着');
 });
 
-test('查看页四页：今天页的状态词、接下来怎么吃、多样性格子、成就都照数据显示；记录页保留明细和「接下来怎么吃」的落盘记录；体重页在没有记录时说一句', (root) => {
+test('健康面板四页：今天页的状态词、接下来怎么吃、多样性格子、成就都照数据显示；记录页保留明细和「接下来怎么吃」的落盘记录；体重页在没有记录时说一句', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const D = '2026-12-03';
   const P = PANEL_LIB.DINNER_ADVICE_LINES;
@@ -5771,7 +5865,7 @@ test('文档与配置：速查、细则、产品卡、README、帮助、schema�
   assert.strictEqual(calc.面板.折干豆每格克数, 25);
   assert.strictEqual(calc.面板.近7天页启用, false);
   assert.strictEqual(calc.纤维.无便秘提示上端, 30);
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   for (const s of ['接下来怎么吃', '今天还剩：', '近 7 天', 'c-unconf', 'c-tbd', 'spriteValidate', 'Fusion Pixel 12px Proportional SC', '多样性每格', '这一天的三条', '不到两餐，这一天不画三条。', '明天怎么调整', '/*BWH:INLINE:PAGE_SPRITES:START*/']) {
     assert.ok(template.includes(s), '模板里缺少：「' + s + '」');
   }
@@ -6056,15 +6150,15 @@ test('文档与配置：速查没有旧句式、有新口径；营养卡、产�
   assert.ok(viewLib.includes('已由晚餐后的全天建议接手'), '摘要里保留已被替换的说明');
 });
 
-// ---------- 查看页对齐演示页（自动测试） ----------
+// ---------- 健康面板对齐演示页（自动测试） ----------
 // 用手工造的数据目录（外壳 = 现行模板，数据文件照 view.js 产出的形状手写）：几何、颜色类、格子排序这些
 // 精确到像素/类名的断言，走真实写入命令凑不出刚好 0.72/0.85 这样的数，造数直给。
 
-test('查看页：能量条填充和竖线按 u 取整、饮食建议行新旧两种形状、记录格按时间排一条一格末尾两个空格、单餐建议进悬停', (root) => {
+test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新旧两种形状、记录格按时间排一条一格末尾两个空格、单餐建议进悬停', (root) => {
   const D = '2026-12-08';
   const dir = path.join(root, '对齐演示数据');
   fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  fs.writeFileSync(path.join(dir, '健康面板.html'), readSkill('templates/健康面板.html'));
   const put = (d) => fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
   const meal = (id, 时间, 餐次, 识别, est, extra) => Object.assign({
     id, 发生时间: D + 'T' + 时间 + ':00+08:00', 餐次, 餐次说法: 餐次, 识别,
@@ -6226,7 +6320,7 @@ test('查看页：能量条填充和竖线按 u 取整、饮食建议行新旧�
   assert.ok(bfTitle2 && bfTitle2._parent.hidden === true, '没有体脂数据时体脂小图整块不显示');
 
   // —— 页面里不出现演示专用字样和被否掉的精灵（bed / jarNavy / bottleSky）——
-  const tpl = readSkill('templates/查看记录.html');
+  const tpl = readSkill('templates/健康面板.html');
   assert.strictEqual(/演示数据|模拟：/.test(tpl), false, '模板里没有演示专用字样');
   assert.strictEqual(/SPRITES\.(bed|jarNavy|bottleSky)\b/.test(tpl), false, '不画包装罐瓶和睡前床');
   // 防回归（截图目检发现）：标签页函数不能叫 show——和「暂未覆盖」字符串助手 show(v) 同名时，
@@ -6304,7 +6398,7 @@ test('分段槽的画法：三根线位置 0.8W×a / 0.8W×b / 0.8W−1u 末根 
   const D = '2026-12-08';
   const dir = path.join(root, '分段几何');
   fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  fs.writeFileSync(path.join(dir, '健康面板.html'), readSkill('templates/健康面板.html'));
   const 条 = (o) => Object.assign({ 填充: null, 线: null, 段: null, 词: null, 色: 'low', 超出: false, 说明: null }, o);
   const data = {
     计算基准时间: D + 'T21:04:00+08:00',
@@ -6362,7 +6456,7 @@ test('分段槽的画法：三根线位置 0.8W×a / 0.8W×b / 0.8W−1u 末根 
   assert.strictEqual(barOf('bar-fiber').querySelector('.px-bar__over').style.width, '40px', '纤维过线后的部分画在线外区，是好事');
 
   // 端帽不压轨道（静态）：网格间距 3u + 端帽右边距 1u = 4u；覆盖规则要排在旧的「压住 −6u」规则后面（同优先级靠后赢）
-  const tpl = readSkill('templates/查看记录.html');
+  const tpl = readSkill('templates/健康面板.html');
   const capFix = tpl.indexOf('.px-bar__cap { margin-right: var(--px); }');
   const capOld = tpl.indexOf("margin-right: calc(var(--px) * -6)");
   assert.ok(capFix > 0, '模板里写着端帽右边距 1u');
@@ -6395,7 +6489,7 @@ test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、�
   assert.strictEqual(L.BAR_NOTES.纤维, '膳食纤维一条线：推荐量。没到是还没够，到了就够了。');
   // 文档、页面、CLI 一行里都不许「底线」挨着蛋白/纤维（防止旧叫法回潮；能量相关的「底线」不受限）
   const files = ['references/记一餐速查.md', 'project/营养卡.md', 'project/产品卡.md', 'SKILL.md',
-    'scripts/bw.js', 'scripts/README.md', 'templates/查看记录.html'];
+    'scripts/bw.js', 'scripts/README.md', 'templates/健康面板.html'];
   for (const f of files) {
     const lines = readSkill(f).split('\n');
     lines.forEach((line, i) => {
@@ -6404,7 +6498,7 @@ test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、�
     });
   }
   // 页面上不出现「便秘」「排便」（不规律的判断只在档案里，面板不提）
-  const tpl = readSkill('templates/查看记录.html');
+  const tpl = readSkill('templates/健康面板.html');
   assert.strictEqual(tpl.includes('便秘'), false, '页面上没有「便秘」');
   assert.strictEqual(tpl.includes('排便'), false, '页面上没有「排便」');
   // 近 7 天的新色格：c-e-slow（过减重线）、c-p-over（蛋白超上限）在（page.css 经内联注入模板）。
@@ -6429,7 +6523,7 @@ test('记录页三条与今天页同款分段画法（zone3/fill/over/端帽/线
   const D = '2026-12-08';
   const dir = path.join(root, '裁定续');
   fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  fs.writeFileSync(path.join(dir, '健康面板.html'), readSkill('templates/健康面板.html'));
   const put = (d) => fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
   put({
     计算基准时间: D + 'T21:00:00+08:00',
@@ -6524,7 +6618,7 @@ test('旧数据兼容——记录页三条按旧竖线画；近 7 天旧 floor �
   const D = '2026-12-08';
   const dir = path.join(root, '裁定续旧数据');
   fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  fs.writeFileSync(path.join(dir, '健康面板.html'), readSkill('templates/健康面板.html'));
   const put = (d) => fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
   put({
     计算基准时间: D + 'T21:00:00+08:00',
@@ -6582,7 +6676,7 @@ test('旧数据兼容——记录页三条按旧竖线画；近 7 天旧 floor �
 });
 
 // 依据句叫法 + 重建后三条逐字节一致
-test('单餐建议挂到那一餐：建议记录带 关联记录、查看页按餐记录 id 归位；更正这一餐建议撤回；全天建议关联为空、依据说「目标 / 推荐量」；删派生重建三条逐字节一致', (root) => {
+test('单餐建议挂到那一餐：建议记录带 关联记录、健康面板按餐记录 id 归位；更正这一餐建议撤回；全天建议关联为空、依据说「目标 / 推荐量」；删派生重建三条逐字节一致', (root) => {
   const D = '2026-12-03';
   const dir = path.join(root, '关联');
   ok(mealTriggerProfileArgs(dir, false), { BWH_NOW: D + 'T07:00:00+08:00' });
@@ -6862,7 +6956,7 @@ test('记录页：顺序 各餐→产品→当日账本→体重→历史；「�
 
 // 素材包
 test('素材包：页面精灵来自内联的 page-sprites、每个都过 validate、bed/jarNavy/bottleSky 不存在', () => {
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   const region = (name) => {
     const m = template.match(new RegExp('/\\*BWH:INLINE:' + name + ':START\\*/([\\s\\S]*?)\\/\\*BWH:INLINE:' + name + ':END\\*/'));
     assert.ok(m, '内联区 ' + name + ' 在模板里');
@@ -6889,7 +6983,7 @@ test('素材包：页面精灵来自内联的 page-sprites、每个都过 valida
 // 合成数据共用：写外壳 + 数据文件（形状照 view.js 的产出，数值是假数）
 function putViewData(dir, d) {
   fs.mkdirSync(path.join(dir, '派生'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '查看记录.html'), readSkill('templates/查看记录.html'));
+  fs.writeFileSync(path.join(dir, '健康面板.html'), readSkill('templates/健康面板.html'));
   fs.writeFileSync(path.join(dir, '派生', '查看页数据.js'), '// 测试数据\nwindow.BWH_VIEW_DATA = ' + JSON.stringify(d) + ';\n', 'utf8');
 }
 function makeViewData() {
@@ -6954,19 +7048,19 @@ test('标签点击：逐个点六个标签，对应的 .screen 显示、其余�
 });
 
 // 删掉派生重建，逐字节一致（数据里带「分析」和「够两餐」，不带「周对比」「建议」）
-test('重建：删掉派生和查看页再重建，逐字节一致；数据里带「分析」和「够两餐」，不带「周对比」「建议」', (root) => {
+test('重建：删掉派生和健康面板再重建，逐字节一致；数据里带「分析」和「够两餐」，不带「周对比」「建议」', (root) => {
   const dir = path.join(root, '重建');
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: '2026-12-02T08:00:00+08:00' });
   ok(mealArgs(dir, '早餐', '二号早餐', ['300', '10', '40', '5', '2'], ['--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-02T08:05:00+08:00' });
   // 前 6 天没有完整日 → 分析只写「打卡」一块
   ok(['plan', 'add', '--data-dir', dir, '--打卡', '先从每餐都记起来'], { BWH_NOW: '2026-12-02T21:00:00+08:00' });
   const snapD = readTree(path.join(dir, '派生'));
-  const snapH = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const snapH = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
+  fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T09:00:00+08:00' });
   assert.deepStrictEqual(readTree(path.join(dir, '派生')), snapD, '重建的派生/ 逐字一致');
-  assert.strictEqual(fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8'), snapH, '重建的外壳逐字一致');
+  assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), snapH, '重建的外壳逐字一致');
   const data = viewData(dir).data;
   assert.ok(data.分析 && data.分析.块, '「分析」在查看页数据里');
   assert.ok(data.近7天.各日.every((r) => typeof r.够两餐 === 'boolean'), '近 7 天每行带「够两餐」');
@@ -6976,7 +7070,7 @@ test('重建：删掉派生和查看页再重建，逐字节一致；数据里�
 
 // ============================================================================
 // 头像包。
-// 验收：1 新建档案自动有头像、同一首条 id 复现；2 说一句能换；3 查看页显示与优先级；
+// 验收：1 新建档案自动有头像、同一首条 id 复现；2 说一句能换；3 健康面板显示与优先级；
 // 4 老档案没字段正常显示、非法 id 回落；5 avatars.js 12 个精灵 BWHPixel.validate 全过；6 全部测试 + plugin validate --strict。
 // 另：suggest status 的人工入口禁止写「已被替换」，补了测试。
 // ============================================================================
@@ -7004,7 +7098,7 @@ function putLegacyProfile(dir, id, iso, weight, height) {
 }
 
 test('头像素材包：AVATARS_JS 紧跟 SPRITES_JS、12 个 id 与 schema 同序、BWHPixel.validate 全过、pickDefault/resolve 照规则', () => {
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   const region = (name) => {
     const m = template.match(new RegExp('/\\*BWH:INLINE:' + name + ':START\\*/([\\s\\S]*?)\\/\\*BWH:INLINE:' + name + ':END\\*/'));
     assert.ok(m, '内联区 ' + name + ' 在模板里');
@@ -7040,7 +7134,7 @@ test('头像素材包：AVATARS_JS 紧跟 SPRITES_JS、12 个 id 与 schema 同�
 
 test('defaultAvatarId：与头像包 pickDefault 同一个算法；id 只从 schema 枚举拿；枚举缺失返回 undefined 不报错', () => {
   const writeLib = require(path.join(SKILL_DIR, 'scripts', 'lib', 'write.js'));
-  const template = readSkill('templates/查看记录.html');
+  const template = readSkill('templates/健康面板.html');
   const sandbox = { window: {}, console };
   vm.createContext(sandbox);
   const region = (name) => template.match(new RegExp('/\\*BWH:INLINE:' + name + ':START\\*/([\\s\\S]*?)\\/\\*BWH:INLINE:' + name + ':END\\*/'))[1];
@@ -7153,7 +7247,7 @@ test('查看页数据与外壳：数据带「头像」「首条档案记录」�
 });
 
 test('头像存储接口：按用户分开的键、读写清、localStorage 坏了照常降级', () => {
-  const html = readSkill('templates/查看记录.html');
+  const html = readSkill('templates/健康面板.html');
   const code = html.match(/\/\*BWH:AVATAR_STORE_JS:START\*\/([\s\S]*?)\/\*BWH:AVATAR_STORE_JS:END\*\//)[1];
   const mkLs = (initial) => {
     const data = new Map(initial || []);

@@ -16,7 +16,7 @@ const SKILL_DIR = path.join(REPO_ROOT, 'plugins', 'bwh-blueweight', 'skills', 'b
 const BW = path.join(SKILL_DIR, 'scripts', 'bw.js');
 // 测试里固定的「现在」
 const NOW = '2026-12-04T10:00:00+08:00';
-// 查看页分两个文件：外壳 查看记录.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
+// 健康面板分两个文件：外壳 健康面板.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
 const VIEW_DATA_REL = '派生/查看页数据.js';
 
 function runBw(args, envExtra) {
@@ -111,9 +111,9 @@ function readSkill(rel) {
   return fs.readFileSync(path.join(SKILL_DIR, rel), 'utf8');
 }
 
-// 读出查看页的外壳、数据文件，和数据文件里的数据
+// 读出健康面板的外壳、数据文件，和数据文件里的数据
 function viewFiles(dir) {
-  const html = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const html = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   const js = fs.readFileSync(path.join(dir, ...VIEW_DATA_REL.split('/')), 'utf8');
   return { html, js, data: parseViewData(js) };
 }

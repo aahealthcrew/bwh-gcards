@@ -162,7 +162,7 @@ test('同一批记录换不同写入顺序，当日账本相同', (root) => {
   assert.deepStrictEqual(lA.已摄入.合计, { 能量: 9, 蛋白: 6, 碳水: 5, 脂肪: 3, 膳食纤维: 4 });
 });
 
-test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报、补剂停用、派生重建、查看页与 week 一致', (root) => {
+test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报、补剂停用、派生重建、健康面板与 week 一致', (root) => {
   const dir = path.join(root, 'BWH健康记录_派生测试');
   const img = path.join(root, '餐食.jpg');
   fs.writeFileSync(img, makeJpeg('2026:12:01 12:00:00', 'view-1'));
@@ -252,12 +252,12 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(mo.完整天数, 2);
   assert.strictEqual(mo.合计.能量, 10);
 
-  // 生成派生文件和查看页。上面每一步写入都已自动重建过；这里用手动兜底 view 再生成一次。
-  // 周对比不再进查看页（BWH_SHOW_WEEK 环境变量已删，外壳里没有那一块，数据里也没有这个键）；派生/周报/ 仍照旧生成
+  // 生成派生文件和健康面板。上面每一步写入都已自动重建过；这里用手动兜底 view 再生成一次。
+  // 周对比不再进健康面板（BWH_SHOW_WEEK 环境变量已删，外壳里没有那一块，数据里也没有这个键）；派生/周报/ 仍照旧生成
   ok(['view', '--data-dir', dir]);
   const first = h.viewFiles(dir);
   // 外链按「真正的资源引用」查（pixel.css 注释里的 CDN 网址是纯文本，不算资源引用）
-  assert.strictEqual(/((src|href)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|@import\s+["']?https?:)/i.test(first.html), false, '离线查看页不得包含外链资源引用');
+  assert.strictEqual(/((src|href)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|@import\s+["']?https?:)/i.test(first.html), false, '离线健康面板不得包含外链资源引用');
   const embedded = first.data;
   assert.strictEqual(embedded.账本['2026-12-01'].已摄入.各餐[0].识别, '鸡肉</script>米饭');
   assert.strictEqual(first.html.includes('weeks-section'), false, '外壳里不再有周对比那一块');
@@ -267,7 +267,7 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   const weekFile = JSON.parse(fs.readFileSync(path.join(dir, '派生', '周报', wk.起 + '_' + wk.止 + '.json'), 'utf8'));
   assert.deepStrictEqual(weekFile, wk);
 
-  // 放一个多余旧文件，再删掉派生/和查看页，重新生成，完全一致
+  // 放一个多余旧文件，再删掉派生/和健康面板，重新生成，完全一致
   const snapDerived1 = readTree(path.join(dir, '派生'));
   const snapHtml1 = first.html;
   fs.writeFileSync(path.join(dir, '派生', '账本', '1999-01-01.json'), '{}', 'utf8');
@@ -277,13 +277,13 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(ok(['week', '--data-dir', dir, '--日期', '2026-12-03']).合计.能量, 10);
 
   fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
-  fs.rmSync(path.join(dir, '查看记录.html'), { force: true });
+  fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   // 换一个 BWH_NOW 再次运行 view，结果仍然应当一模一样（不依赖系统当前时钟）
   ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:59:59+08:00' });
   const snapDerived2 = readTree(path.join(dir, '派生'));
-  const snapHtml2 = fs.readFileSync(path.join(dir, '查看记录.html'), 'utf8');
+  const snapHtml2 = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   assert.deepStrictEqual(snapDerived2, snapDerived1, '重建后的派生/ 应当和删除前逐字一致');
-  assert.strictEqual(snapHtml2, snapHtml1, '重建后的查看记录.html 应当和删除前逐字一致');
+  assert.strictEqual(snapHtml2, snapHtml1, '重建后的健康面板.html 应当和删除前逐字一致');
   ok(['validate', '--data-dir', dir]);
 });
 

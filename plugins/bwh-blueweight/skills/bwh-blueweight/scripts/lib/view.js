@@ -2,7 +2,7 @@
 // 查看页的数据和外壳：只从 data/ 算，删掉或改坏了都能原样重建。落盘在 lib/rebuild.js（写入命令成功以后、bw view 都调用它）。
 // 每次全部重新算，所以同一个数据目录每次得到的文件完全一样。
 // 页面分两个文件：
-//   查看记录.html       外壳，基本不变，用 <script src> 载入数据文件；
+//   健康面板.html       外壳（2026-12-09 起由 查看记录.html 改名），基本不变，用 <script src> 载入数据文件；
 //   派生/查看页数据.js  数据文件，每次重建都换新的。不用 fetch 读 JSON（file:// 下浏览器一般不允许）。
 // 分期：首期的查看页是「按日期浏览照片、记录、产品打卡」和「当日账本」「今天的三条」。
 // 每次写入都重建 派生/（目标.json、账本/、摘要/、周报/）和查看页。周报（派生/周报）是第二期的内容，照旧生成；
@@ -412,7 +412,7 @@ function summaryMarkdown(day, suggestions, servings, weightsArg) {
 // 查看页外壳的内容：模板原样。周对比那一块已随记录页改版从外壳里删掉（派生/周报照旧生成，第二期数据层不动）。
 // 模板里必须有用 <script src> 载入数据文件的那一行。
 function renderShell(template) {
-  if (!template.includes(DATA_SCRIPT_TAG)) throw new DataError('template_broken', 'templates/查看记录.html 里找不到载入数据文件的那一行（' + DATA_SCRIPT_TAG + '）', null);
+  if (!template.includes(DATA_SCRIPT_TAG)) throw new DataError('template_broken', 'templates/健康面板.html 里找不到载入数据文件的那一行（' + DATA_SCRIPT_TAG + '）', null);
   return template;
 }
 
