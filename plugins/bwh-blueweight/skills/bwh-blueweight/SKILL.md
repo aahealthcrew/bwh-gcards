@@ -1,12 +1,15 @@
 ---
 name: bwh-blueweight
-description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题，或者要称重、记体重、记录体重体脂率腰围时使用。
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Skill(bwh-blueweight:bwh-meal), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *)
+description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题，或者要称重、记体重、记录体重体脂率腰围，或者拍饭、发来食物照片（含 Ctrl+V 贴图）、拍来营养卡、要用文字记一餐（早餐、午餐、晚餐、加餐、零食、奶茶）时使用。
+effort: medium
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *)
 ---
 
 # bwh-blueweight
 
 BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用于所有人。用户拍卡片，本技能按卡片执行记录、评估和反馈。
+
+**记一餐分流（最先看）**：用户拍饭、发食物照片（含 Ctrl+V 贴图）、拍来营养卡要记一餐，或者用文字说要记一餐——只读 `references/记一餐速查.md` 这一份，照它做，不加载其他 references；速查里列的情况才读 `project/营养卡.md`。同一餐已经在记的接着记完就行，不重读这一份。建档、看当天吃得怎么样、产品打卡、给建议、更正记录不走这一步，按下面的卡片表和各卡细则做。
 
 各张卡是否开放见下面「按卡处理」的表。**状态是「已开放」的卡按对应细则执行；状态是「未开放」的卡：不读细则，不写入数据（也不写进助手自己的记忆），也不用模型自己的知识给健康建议或数值**，只回复：「这项功能还在开发中，暂未覆盖：这张卡记的内容还记不了。饮食记录和深蓝、浅蓝的打卡不受影响，照常用就行。」启动卡例外，回复：「BlueWeight 已经装好了。拍一下身份卡，我们开始建档吧；深蓝卡、浅蓝卡也可以直接拍卡打卡，其他卡片还在开发中。」
 
@@ -18,15 +21,13 @@ BWH 健康卡片（BlueWeight）的技能，子项目代码 BLUEWEIGHT，适用�
 
 ## 按卡处理
 
-细则在 `project/` 下：**状态是「已开放」的卡才读，拍到哪张卡，再读那张卡的文件**，别的不用读。**营养卡记一餐（带饭菜照片，或者用文字说记一餐）只读速查 `project/营养卡速查.md` 这一份**，速查里列的情况才读细则；记录时不读 `scripts/`、schema、`config/`。
-
-**记一餐优先走记一餐技能**（它把推理强度降到 medium、出得快）：本对话要开始记一餐时，先用 Skill 工具调用 `bwh-blueweight:bwh-meal`，照它指的速查做；同一餐已经在记的接着记完就行，不用再调一次。建档、看当天吃得怎么样、产品打卡、给建议仍按本文件和各卡细则做，不走那个技能。
+细则在 `project/` 下：**状态是「已开放」的卡才读，拍到哪张卡，再读那张卡的文件**，别的不用读。**营养卡记一餐（拍饭、食物照片，或者用文字说记一餐）只读 `references/记一餐速查.md` 这一份**，速查里列的情况才读细则；记录时不读 `scripts/`、schema、`config/`。
 
 | 卡 | 状态 | `bw` 命令 | 细则 |
 |---|---|---|---|
 | 启动卡 | 未开放 | `profile get` | `project/启动卡.md` |
 | 身份卡 | 已开放 | `where`、`rules add`、`profile get`、`profile set` | `project/身份卡.md` |
-| 营养卡 | 已开放 | `meal add`、`day complete`、`ledger`、`suggest add`、`check-ul`、`plan`、`plan add` | `project/营养卡速查.md`（记一餐只读这一份）、`project/营养卡.md`（速查里列的情况才读） |
+| 营养卡 | 已开放 | `meal add`、`day complete`、`ledger`、`suggest add`、`check-ul`、`plan`、`plan add` | `references/记一餐速查.md`（记一餐只读这一份）、`project/营养卡.md`（速查里列的情况才读） |
 | 深蓝卡、浅蓝卡 | 已开放 | `profile get`、`product add`、`list`、`correct` | `project/产品卡.md` |
 | 体重卡 | 已开放 | `weight add`、`list`、`correct` | `project/体重卡.md` |
 | 药物卡 | 未开放（第二期实现） | 不写入 | `project/药物卡.md` |
@@ -70,12 +71,12 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" <子命令> --�
 - 参数一律 `--参数名 值`，值里有空格或特殊字符用单引号包住。不要传 JSON。
 - 上面写法里的 `${CLAUDE_PLUGIN_ROOT}` 指插件根目录：写命令时换成真实路径——你读这份文件用的路径里 `skills/` 前面的那一段。不照抄这个字面：原样发出去权限检查过不了，命令会失败，还得多跑一次。
 - 输出一行 JSON：成功 `{"ok": true, "data": ...}`，失败 `{"ok": false, "error": {"code": "...", "message": "..."}}`。
-- 各卡的参数写在卡的细则里。细则里写到的命令（包括 `where`、`list`、`get`、`correct`）照细则里的写法直接用，不用再查；细则里没写的子命令才查 `scripts/README.md`，或运行 `help`。营养卡记一餐是例外：命令格式以速查 `project/营养卡速查.md` 为准，照里面的样例一次拼好；报错了按报错改一次重试，第二次仍失败，告诉用户并停，不读代码。
+- 各卡的参数写在卡的细则里。细则里写到的命令（包括 `where`、`list`、`get`、`correct`）照细则里的写法直接用，不用再查；细则里没写的子命令才查 `scripts/README.md`，或运行 `help`。营养卡记一餐是例外：命令格式以 `references/记一餐速查.md` 为准，照里面的样例一次拼好；报错了按报错改一次重试，第二次仍失败，告诉用户并停，不读代码。
 
 ## 不用读的文件
 
 `config/schema.json`、`params.json`、`ul.json`、`settings.json` 是给脚本用的；`templates/查看记录.html` 是查看页的外壳模板，脚本重建查看页时用（用户数据目录里的 `查看记录.html` 是外壳，数据在同目录的 `派生/查看页数据.js`，两个文件要放在一起）；`knowledge/` 还是空的。`core/` 是旧版内核，内核升级前只作参考，和 `project/` 冲突时以 `project/` 为准。
 
-**记一餐时不读 `scripts/`**（脚本和 `scripts/README.md` 都不读），也不读 schema、`config/`：命令格式以速查 `project/营养卡速查.md` 为准；写入命令的返回里带着回复要用的内容（这一餐的合计、类别份数、缺的类别、槽的状态，还有拼好的逐行「回复稿」），报错里带着怎么改。
+**记一餐时不读 `scripts/`**（脚本和 `scripts/README.md` 都不读），也不读 schema、`config/`：命令格式以 `references/记一餐速查.md` 为准；写入命令的返回里带着回复要用的内容（这一餐的合计、类别份数、缺的类别、槽的状态，还有拼好的逐行「回复稿」），报错里带着怎么改。
 
 细则里若提到出处文档，都不在插件里：不用去找，不用去读；要照做的规则都写在细则里了。

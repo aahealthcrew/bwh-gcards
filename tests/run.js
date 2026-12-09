@@ -2258,15 +2258,15 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
 test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件、细则里写的参数名、help 里的分期', (root) => {
   const skill = readSkill('SKILL.md');
 
-  // frontmatter：实测定下的写法，不改。多一条 Skill(…)：记一餐优先走记一餐技能
+  // frontmatter：实测定下的写法，不改。effort: medium 是记一餐并回主技能后沿用的档位（原记一餐技能的档位，09f）
   const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skill);
   assert.ok(fm, 'SKILL.md 开头应当有 frontmatter');
   assert.ok(/(?:^|\n)name: bwh-blueweight\r?\n/.test(fm[1]));
+  assert.ok(/(?:^|\n)effort: medium\r?\n/.test(fm[1]), 'SKILL.md 的 effort 应当是 medium（记一餐沿用拆分前的推理档位）');
   const tools = /(?:^|\n)allowed-tools:[ \t]*(.+)/.exec(fm[1])[1].trim().split(/,[ \t]*(?=(?:Read|Skill|Bash|PowerShell)\()/);
   const p = '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js';
   assert.deepStrictEqual(tools, [
     'Read(${CLAUDE_PLUGIN_ROOT}/**)',
-    'Skill(bwh-blueweight:bwh-meal)',
     `Bash(node "${p}" *)`,
     `Bash(node ${p} *)`,
     `Bash(node '${p}' *)`,
@@ -2295,11 +2295,11 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const cards = JSON.parse(readSkill('config/cards.json')).cards;
   const tableText = skill.split(/\r?\n/).filter((line) => line.startsWith('| ') && !line.startsWith('| 卡 ') && !line.startsWith('|---')).join('\n');
   for (const c of cards) assert.ok(tableText.includes(c.name), 'SKILL.md 的卡片表里缺少 ' + c.name);
-  const listed = [...skill.matchAll(/`(project\/[^`]+\.md)`/g)].map((m) => m[1]);
+  const listed = [...skill.matchAll(/`((?:project|references)\/[^`]+\.md)`/g)].map((m) => m[1]).filter((f) => f !== 'references/近7天分析框架.md');
   const rows = skill.split(/\r?\n/).filter((line) => /^\| (?!卡 \||---)/.test(line));
-  // 卡片表每一格列出的细则文件。营养卡一格列两份：速查和细则
-  const tableFiles = rows.flatMap((row) => [...row.matchAll(/`(project\/[^`]+\.md)`/g)].map((m) => m[1]));
-  // 运动记录卡没有细则；深蓝卡、浅蓝卡共用一份；营养卡多一份速查。所以是卡数减 1。
+  // 卡片表每一格列出的细则文件。营养卡一格列两份：速查（在 references/）和细则
+  const tableFiles = rows.flatMap((row) => [...row.matchAll(/`((?:project|references)\/[^`]+\.md)`/g)].map((m) => m[1]));
+  // 运动记录卡没有细则；深蓝卡、浅蓝卡共用一份；营养卡多一份速查（references/记一餐速查.md）。所以是卡数减 1。
   assert.strictEqual(new Set(tableFiles).size, cards.length - 1, 'SKILL.md 的卡片表里，细则文件的份数不对');
   // 入口里（表格和正文）提到的细则文件，就是卡片表里列的这几份，不多不少
   assert.deepStrictEqual([...new Set(listed)].sort(), [...new Set(tableFiles)].sort(), 'SKILL.md 正文里提到的细则文件和卡片表里列的对不上');
@@ -2312,7 +2312,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     const cells = row.split('|').slice(1, -1).map((s) => s.trim());
     assert.strictEqual(cells.length, 4, '卡片表应当是 4 列：' + row);
     // 一格里可以列几份文件，每一份的状态都查
-    for (const file of [...cells[3].matchAll(/`(project\/[^`]+\.md)`/g)].map((m) => m[1])) {
+    for (const file of [...cells[3].matchAll(/`((?:project|references)\/[^`]+\.md)`/g)].map((m) => m[1])) {
       const statusLine = readSkill(file).split(/\r?\n/).find((line) => line.includes('**状态：'));
       assert.ok(statusLine, file + ' 开头应当有一行「状态：」');
       assert.strictEqual(
@@ -2323,7 +2323,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     }
   }
   // 编号只写在 cards.json 里，入口和细则都不重复
-  for (const rel of ['SKILL.md', ...fs.readdirSync(path.join(SKILL_DIR, 'project')).map((n) => 'project/' + n)]) {
+  for (const rel of ['SKILL.md', ...fs.readdirSync(path.join(SKILL_DIR, 'project')).map((n) => 'project/' + n), ...fs.readdirSync(path.join(SKILL_DIR, 'references')).map((n) => 'references/' + n)]) {
     assert.strictEqual(/BWH-BLUEWEIGHT-0\d/.test(readSkill(rel).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')), false, rel + ' 里重复写了卡片编号');
   }
 
@@ -2332,8 +2332,8 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const files = [
     { file: 'project/身份卡.md', commands: [['profile', 'set']] },
     { file: 'project/营养卡.md', commands: [['meal', 'add'], ['day', 'complete'], ['correct'], ['suggest', 'add'], ['ledger'], ['check-ul']] },
-    // 记一餐只读速查，速查里写到的参数更要都是真的；速查里还有 meal precheck（预检）
-    { file: 'project/营养卡速查.md', commands: [['meal', 'add'], ['meal', 'precheck'], ['ledger']] },
+    // 记一餐只读速查（已移到 references/记一餐速查.md），速查里写到的参数更要都是真的；速查里还有 meal precheck（预检）
+    { file: 'references/记一餐速查.md', commands: [['meal', 'add'], ['meal', 'precheck'], ['ledger']] },
     { file: 'project/产品卡.md', commands: [['product', 'add'], ['correct'], ['list']] }
   ];
   for (const { file, commands } of files) {
@@ -2632,13 +2632,13 @@ test('入口和细则里写明：查看页在写入后自动更新，不单独�
     assert.strictEqual(/bw view/.test(text), false, rel + ' 里不应当出现命令写法 bw view');
   }
   // 记一餐只读速查，所以速查里也有这一句，也不出现 bw view
-  const quick = readSkill('project/营养卡速查.md');
+  const quick = readSkill('references/记一餐速查.md');
   for (const s of ['「' + sentence + '」', '`查看页已更新` 是 `false`', '回复照常', '在「提醒」处加一句', '不重试、不运行别的命令']) {
-    assert.ok(quick.includes(s), 'project/营养卡速查.md 里缺少：「' + s + '」');
+    assert.ok(quick.includes(s), 'references/记一餐速查.md 里缺少：「' + s + '」');
   }
-  assert.strictEqual(quick.split(sentence).length, 2, 'project/营养卡速查.md 里「查看页这次没更新」那一句应当恰好出现一次');
-  assert.strictEqual(quick.includes('`view`'), false, 'project/营养卡速查.md 不应当提到 view');
-  assert.strictEqual(/bw view/.test(quick), false, 'project/营养卡速查.md 里不应当出现命令写法 bw view');
+  assert.strictEqual(quick.split(sentence).length, 2, 'references/记一餐速查.md 里「查看页这次没更新」那一句应当恰好出现一次');
+  assert.strictEqual(quick.includes('`view`'), false, 'references/记一餐速查.md 不应当提到 view');
+  assert.strictEqual(/bw view/.test(quick), false, 'references/记一餐速查.md 里不应当出现命令写法 bw view');
 });
 
 // 不开浏览器：用最小的假 DOM 把外壳里的几个脚本按顺序各跑一遍（数据文件、精灵包、PixelUI、页面补充精灵、页面脚本，和浏览器里一样），
@@ -3907,7 +3907,7 @@ function pageRenderedText(dir) {
   return renderViewPage(dir).day;
 }
 
-// ---------- 记一餐快捷做法（bwh-meal）----------
+// ---------- 记一餐快捷做法（references/记一餐速查.md；原记一餐技能已并进主技能）----------
 // 一条命令写完一餐：速查能照抄、报错能照着改、成功的返回里带回复要用的内容。
 // 识别规则（识别步骤、自检原文、约 15% 的触发线、最多两次）不改，由下面的静态检查盯着。这一段的数都是假数。
 
@@ -3935,7 +3935,7 @@ function shellSplit(line) {
 
 // 速查里 ```bash 代码块里的命令
 function quickSamples() {
-  return [...readSkill('project/营养卡速查.md').matchAll(/```bash\r?\n(node [^\r\n]+)\r?\n```/g)].map((m) => m[1]);
+  return [...readSkill('references/记一餐速查.md').matchAll(/```bash\r?\n(node [^\r\n]+)\r?\n```/g)].map((m) => m[1]);
 }
 
 // 速查里「from」那一行往后的第一张表：[[名字, [值…]], …]。跳过表头；名字里的反引号去掉，值按「 / 」拆开
@@ -3970,8 +3970,8 @@ function findGitBash() {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
-test('营养卡速查：入口指向它；要写的句子都在；自检原文和细则一字不差；枚举值和 schema 一致；识别步骤是 12 步的合并做法（4 步）加一轮追问并预检', (root) => {
-  const quick = readSkill('project/营养卡速查.md');
+test('记一餐速查：入口指向它；要写的句子都在；自检原文和细则一字不差；枚举值和 schema 一致；识别步骤是 12 步的合并做法（4 步）加一轮追问并预检', (root) => {
+  const quick = readSkill('references/记一餐速查.md');
   const skill = readSkill('SKILL.md');
   const nutrition = readSkill('project/营养卡.md');
   const lines = (text) => text.split(/\r?\n/);
@@ -3981,8 +3981,8 @@ test('营养卡速查：入口指向它；要写的句子都在；自检原文�
   const statusLine = lines(quick).find((l) => l.includes('**状态：'));
   assert.ok(statusLine && statusLine.includes('已开放'), '速查开头应当有一行「状态：已开放」');
   const row = lines(skill).find((l) => l.startsWith('| 营养卡 |'));
-  assert.ok(row && row.includes('`project/营养卡速查.md`') && row.includes('`project/营养卡.md`'), '入口卡片表的营养卡一行应当列出速查和细则');
-  for (const s of ['营养卡记一餐（带饭菜照片，或者用文字说记一餐）只读速查 `project/营养卡速查.md` 这一份', '**记一餐时不读 `scripts/`**', '命令格式以速查 `project/营养卡速查.md` 为准']) need(skill, s, 'SKILL.md');
+  assert.ok(row && row.includes('`references/记一餐速查.md`') && row.includes('`project/营养卡.md`'), '入口卡片表的营养卡一行应当列出速查和细则');
+  for (const s of ['**记一餐分流（最先看）**', '只读 `references/记一餐速查.md` 这一份，照它做，不加载其他 references', '**营养卡记一餐（拍饭、食物照片，或者用文字说记一餐）只读 `references/记一餐速查.md` 这一份**', '**记一餐时不读 `scripts/`**', '命令格式以 `references/记一餐速查.md` 为准']) need(skill, s, 'SKILL.md');
 
   // 要写进速查的句子
   for (const s of [
@@ -4072,14 +4072,24 @@ test('营养卡速查：入口指向它；要写的句子都在；自检原文�
   // 单餐/全天建议由脚本拼成「回复稿」整段照抄（速查「怎么回复」已重写，不再让模型从「单子」自己拼），
   // 「照返回里「单子」的「条件句」原话说」「不要自己判断要不要推荐产品」两条随旧写法删掉，换成新写法对应的句子
   for (const s of ['照抄 `回复稿`', '不改写、不删段、不调换顺序', '不说触发线的数', '不另加饮食建议或产品建议']) need(quick, s, '速查');
-  // 记一餐技能：effort medium；指向速查；也要教占位替换
-  const mealSkill = readSkill('../bwh-meal/SKILL.md');
-  const mealFm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(mealSkill);
-  assert.ok(mealFm, 'bwh-meal/SKILL.md 开头应当有 frontmatter');
-  assert.ok(/(?:^|\n)name: bwh-meal\r?\n/.test(mealFm[1]), 'bwh-meal 的技能名应当是 bwh-meal');
-  assert.ok(/(?:^|\n)effort: medium\r?\n/.test(mealFm[1]), 'bwh-meal 的 effort 应当是 medium');
-  assert.ok(mealSkill.includes('skills/bwh-blueweight/project/营养卡速查.md'), 'bwh-meal 要指到速查那份文件');
-  assert.ok(mealSkill.includes('不照抄字面'), 'bwh-meal 也要教 ${CLAUDE_PLUGIN_ROOT} 的替换');
+  // 记一餐已并进主技能（09f）：bwh-meal 技能删除、速查移到 references/；effort: medium 沿用；
+  // description 带记一餐触发词；分流写在正文开头。不再有单独的技能交接（原来的 Skill 工具调用省掉，记一餐少一次调用）
+  assert.strictEqual(fs.existsSync(path.join(SKILL_DIR, '..', 'bwh-meal')), false, 'skills/bwh-meal/ 应当已经删除');
+  assert.strictEqual(fs.existsSync(path.join(SKILL_DIR, 'project', '营养卡速查.md')), false, 'project/营养卡速查.md 应当已移到 references/记一餐速查.md');
+  assert.ok(fs.existsSync(path.join(SKILL_DIR, 'references', '记一餐速查.md')), 'references/记一餐速查.md 应当存在');
+  const skillFm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skill);
+  assert.ok(/(?:^|\n)effort: medium\r?\n/.test(skillFm[1]), '主技能的 effort 应当是 medium（记一餐沿用拆分前的推理档位）');
+  const desc = /(?:^|\n)description:[ \t]*(.+)/.exec(skillFm[1])[1];
+  for (const s of ['拍饭', '食物照片', '营养卡', '记一餐']) assert.ok(desc.includes(s), 'SKILL.md 的 description 里缺少记一餐触发词：「' + s + '」');
+  for (const s of ['**记一餐分流（最先看）**', '不加载其他 references', '建档、看当天吃得怎么样、产品打卡、给建议、更正记录不走这一步']) need(skill, s, 'SKILL.md');
+  // 全插件不再出现 bwh-meal（技能已合并；防止旧引用残留在文档、脚本或配置里）
+  const walkFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(d, e.name);
+    return e.isDirectory() ? walkFiles(p) : [p];
+  });
+  for (const p of walkFiles(path.join(SKILL_DIR, '..', '..'))) {
+    assert.strictEqual(fs.readFileSync(p, 'utf8').includes('bwh-meal'), false, '插件里不应再出现 bwh-meal：' + p);
+  }
 
   // 枚举值和 schema 一致
   const schema = JSON.parse(readSkill('config/schema.json'));
@@ -4331,7 +4341,7 @@ test('静态检查：触发说明覆盖用药话题；用药决策不给倾向�
   const skill = readSkill('SKILL.md');
   const identity = readSkill('project/身份卡.md');
   const nutrition = readSkill('project/营养卡.md');
-  const quick = readSkill('project/营养卡速查.md');
+  const quick = readSkill('references/记一餐速查.md');
   const need = (text, s, where) => assert.ok(text.includes(s), where + ' 里缺少：「' + s + '」');
 
   // 技能的触发说明要覆盖用药话题，这类消息也能加载技能，免责语才说得出口
@@ -5224,7 +5234,7 @@ test('体重卡细则与入口：体重卡细则写明回复口径和禁语；SK
   // SKILL.md 卡片表、project/README、参数速查
   assert.ok(readSkill('SKILL.md').includes('| 体重卡 | 已开放 | `weight add`'), 'SKILL.md 卡片表有体重卡一行');
   assert.ok(readSkill('project/README.md').includes('`体重卡.md`'), 'project/README.md 列了体重卡细则');
-  assert.ok(readSkill('project/营养卡速查.md').includes('体重卡'), '速查的照片类别里有体重卡');
+  assert.ok(readSkill('references/记一餐速查.md').includes('体重卡'), '速查的照片类别里有体重卡');
 });
 
 // ---------- 健康面板 ----------
@@ -5665,7 +5675,7 @@ test('查看页四页：今天页的状态词、接下来怎么吃、多样性�
 });
 
 test('文档与配置：速查、细则、产品卡、README、帮助、schema、calc、模板都写住了新东西', (root) => {
-  const quick = readSkill('project/营养卡速查.md');
+  const quick = readSkill('references/记一餐速查.md');
   // 速查「怎么回复」换成「照抄 回复稿」，不再念「今天还剩：」（回复稿里没有这一句）
   for (const s of ['--多样性-绿叶克数', '--折干豆克数', '--折算来源', '膳食指南互换 / 食物成分表 / 蛋白折算 / 模型估计', '全天建议', '照抄 `回复稿`', '不给明天的建议', '认不出、估不稳就不传，不猜']) {
     assert.ok(quick.includes(s), '速查里缺少：「' + s + '」');
@@ -5952,7 +5962,7 @@ test('档案缺信息时：单餐线蛋白不判纤维照判（照旧）；全�
 });
 
 test('文档与配置：速查没有旧句式、有新口径；营养卡、产品卡、README、帮助、schema、calc、模板写住了新改动', (root) => {
-  const quick = readSkill('project/营养卡速查.md');
+  const quick = readSkill('references/记一餐速查.md');
   assert.strictEqual(quick.includes('如果今天还没喝'), false, '速查里不再有旧条件句');
   assert.strictEqual(quick.includes('先问一句是不是今天全部'), false, '速查里不再有「先问是不是今天全部」');
   for (const s of ['不先问今天喝没喝过', '只有用户自己说「今天就这些了」才走完整日确认', '先说这一餐的状态', '已被替换']) {
@@ -6320,7 +6330,7 @@ test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、�
   assert.strictEqual(L.BAR_NOTES.蛋白, '蛋白两条线：细线是目标，粗线是上限。到细线就到目标了，过了粗线说一声「超过上限了」。');
   assert.strictEqual(L.BAR_NOTES.纤维, '膳食纤维一条线：推荐量。没到是还没够，到了就够了。');
   // 文档、页面、CLI 一行里都不许「底线」挨着蛋白/纤维（防止旧叫法回潮；能量相关的「底线」不受限）
-  const files = ['project/营养卡速查.md', 'project/营养卡.md', 'project/产品卡.md', 'SKILL.md',
+  const files = ['references/记一餐速查.md', 'project/营养卡.md', 'project/产品卡.md', 'SKILL.md',
     'scripts/bw.js', 'scripts/README.md', 'templates/查看记录.html'];
   for (const f of files) {
     const lines = readSkill(f).split('\n');

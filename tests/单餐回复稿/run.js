@@ -359,7 +359,7 @@ test('写法：非晚餐正文 ≤ 8 行；段落顺序与营养素顺序固定�
 
 // ---------- 15：速查文本 ----------
 test('速查文本：有「照抄 回复稿」那段；没有「没有建议就不提产品」；产品卡同步；帮助文本提到回复稿', (root) => {
-  const 速查 = readSkill('project/营养卡速查.md');
+  const 速查 = readSkill('references/记一餐速查.md');
   assert.ok(速查.includes('照抄 `回复稿`'), '速查有照抄回复稿');
   assert.ok(速查.includes('不改写、不删段、不调换顺序'), '速查有照抄规则全文');
   assert.ok(!速查.includes('没有建议就不提产品'), '旧句子删掉了');
