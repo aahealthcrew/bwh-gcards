@@ -129,8 +129,24 @@ function resolveCommand(pos) {
 }
 
 function emit(obj, code) {
-  process.stdout.write(JSON.stringify(obj) + '\n');
+  const line = JSON.stringify(obj) + '\n';
+  process.stdout.write(line);
   process.exitCode = code;
+  flushPendingLog(Buffer.byteLength(line, 'utf8'));
+}
+
+// 待写的调用日志行：main 的 finally 里备好（见下），等命令的输出真正写完再落盘——
+// 「输出字节」一栏（说明 3.2）记的是 stdout 的字节数，输出前拿不到。
+let pendingLog = null;
+
+function flushPendingLog(outBytes) {
+  const p = pendingLog;
+  pendingLog = null;
+  if (!p) return;
+  try {
+    p.record.输出字节 = outBytes;
+    if (fs.existsSync(p.logDir) || p.allowCreate) log.append(p.logDir, p.record);
+  } catch (e) { /* 写日志失败绝不影响命令结果 */ }
 }
 
 // ———— 调用日志（说明 3.2） ————
@@ -300,9 +316,9 @@ function main() {
       // 只读命令不在一个还不存在的目录里建 日志/（「只读不建目录」照旧）；写命令在已经有数据的地方照旧落日志。
       // 例外：写命令因为没有当前用户被挡下（ctx.dataDir 是 null）时，根目录可能还不存在——这时不建目录、不落日志，
       // 否则一次失败的写入会顺手建出数据根目录，违背「不建目录」。
-      const ld = logDirFor(ctx, cmd.name, data);
-      if (fs.existsSync(ld) || (def.权限 === '写' && ctx.dataDir)) log.append(ld, out);
-    } catch (e) { /* 写日志失败绝不影响命令结果 */ }
+      // 行本身先挂到 pendingLog，等 emit 把输出写完再落盘（flushPendingLog 里补 输出字节）。
+      pendingLog = { record: out, logDir: logDirFor(ctx, cmd.name, data), allowCreate: def.权限 === '写' && !!ctx.dataDir };
+    } catch (e) { pendingLog = null; /* 备日志失败绝不影响命令结果 */ }
   }
   // 写入成功才走到这里（写入失败在 def.run 里抛错）。重建失败不往外抛，只在返回里标出来：记录已经写进 data/。
   // 「用户」以命令自己的返回为准（export --用户 / user delete 指的不是当前用户），命令没给才补当前用户。

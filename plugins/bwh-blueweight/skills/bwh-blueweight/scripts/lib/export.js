@@ -106,6 +106,32 @@ function desensitize(p) {
   return p;
 }
 
+// 字符串里的本机路径脱敏：主目录（反斜杠、正斜杠两种写法）一律换成 ~。
+// 规范 §3.3：包里所有本机路径都要换。调用日志的「参数」是原始 argv，可能带着绝对路径；
+// validate.json 里有数据目录。这两处都在打包时在这里洗一遍。
+// data/ 记录层不洗：逐字节照抄，记录里本来就只存相对路径。
+function desensitizeStr(s) {
+  const home = os.homedir();
+  let out = s;
+  if (home && home.length > 3) {
+    out = out.split(home).join('~');
+    const fwd = home.replace(/\\/g, '/');
+    if (fwd !== home) out = out.split(fwd).join('~');
+  }
+  return out;
+}
+
+function sanitizeDeep(v) {
+  if (typeof v === 'string') return desensitizeStr(v);
+  if (Array.isArray(v)) return v.map(sanitizeDeep);
+  if (v && typeof v === 'object') {
+    const o = {};
+    for (const k of Object.keys(v)) o[k] = sanitizeDeep(v[k]);
+    return o;
+  }
+  return v;
+}
+
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -143,65 +169,73 @@ function defaultStart(todayStr) {
 }
 
 // ———— 记录层挑行 ————
-// 每个 data 文件：原始行逐字节照抄。档案.jsonl 全量；其余按记录日期落在范围内；
-// 解析不了的行判断不了日期，全部带上（manifest 单独计数）；
+// 按原始文本逐行挑（规范 4.2「原始行逐字节照抄，只是挑行」）：
+// 不先 parse 再重新序列化——运行时写进去的行两种做法等价，手改过的行只有原始行才能照抄。
+// 档案.jsonl 全量；其余按记录日期落在范围内；
+// 解析不了的行（不是 JSON、或判断不了日期）全部带上，manifest 单独计数；
 // 更正（更正自）/撤销（撤销的记录）指向的范围外原记录补带，列在 manifest 的 补带 里。
 function sliceDataFile(userDir, file, range) {
-  const res = store.readFile(path.join(userDir, 'data', file));
-  const kept = [];
-  const keptIds = new Set();
-  const badLines = [];
-  const extras = [];
-  let inRangeCount = 0;
-  let 最早 = null;
-  let 最晚 = null;
+  const empty = { text: '', bytes: 0, 条数: 0, 最早: null, 最晚: null, 坏行数: 0, 补带: [] };
+  let text = null;
+  try {
+    text = fs.readFileSync(path.join(userDir, 'data', file), 'utf8');
+  } catch (e) {
+    return empty;
+  }
+  const lines = text.split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
   const isProfile = file === '档案.jsonl';
   const isAnalysis = file === analysis.ANALYSIS_FILE;
-  res.records.forEach((r, i) => {
-    const line = rawLine(res, i);
+  const kept = [];
+  const ids = new Set(); // 带进包里的行（含坏行、档案行）的 id
+  const rawById = new Map(); // 本文件里所有能解析出行 id 的原始行——补带要从这里取范围外的原记录
+  const extras = [];
+  let inRangeCount = 0;
+  let badLines = 0;
+  let 最早 = null;
+  let 最晚 = null;
+  for (const line of lines) {
+    let r = null;
+    try { r = JSON.parse(line); } catch (e) { r = null; }
+    if (r && typeof r.id === 'string') rawById.set(r.id, line); // 所有能解析的行都登记（范围外的也要能被补带取到）
     if (isProfile) {
       kept.push(line);
-      if (typeof r.id === 'string') keptIds.add(r.id);
+      if (r && typeof r.id === 'string') ids.add(r.id);
       inRangeCount += 1;
-      return;
+      continue;
     }
     let day = null;
-    try {
-      day = isAnalysis ? String(r.写于 || '').slice(0, 10) : recordDay(r);
-    } catch (e) { day = null; }
+    if (r) {
+      try { day = isAnalysis ? String(r.写于 || '').slice(0, 10) : recordDay(r); } catch (e) { day = null; }
+    }
     if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-      badLines.push(line); // 判断不了日期：全部带上
-      if (typeof r.id === 'string') keptIds.add(r.id);
-      return;
+      kept.push(line); // 解析不了 / 判断不了日期：全部带上
+      badLines += 1;
+      if (r && typeof r.id === 'string') ids.add(r.id);
+      continue;
     }
     if (day >= range.起 && day <= range.止) {
       kept.push(line);
       inRangeCount += 1;
-      if (typeof r.id === 'string') keptIds.add(r.id);
+      if (r && typeof r.id === 'string') ids.add(r.id);
       if (最早 === null || day < 最早) 最早 = day;
       if (最晚 === null || day > 最晚) 最晚 = day;
     }
-  });
-  // 更正链 / 撤销链补带：指向的记录不在包里时，把原记录那一行也带上
-  for (const r of res.records) {
+  }
+  // 更正链 / 撤销链补带：范围内（带上的）记录指向的记录不在包里时，把原记录那一行也带上
+  for (const line of kept) {
+    let r = null;
+    try { r = JSON.parse(line); } catch (e) { continue; }
     const ref = typeof r.更正自 === 'string' ? r.更正自 : typeof r.撤销的记录 === 'string' ? r.撤销的记录 : null;
-    if (!ref || keptIds.has(ref)) continue;
-    const target = res.records.find((x) => x && x.id === ref);
-    if (!target) continue;
-    const idx = res.records.indexOf(target);
-    const line = rawLine(res, idx);
-    kept.push(line);
-    keptIds.add(ref);
+    if (!ref || ids.has(ref)) continue;
+    const raw = rawById.get(ref);
+    if (!raw) continue;
+    kept.push(raw);
+    ids.add(ref);
     extras.push({ 文件: file, 补带id: ref, 原因: typeof r.更正自 === 'string' ? '更正链' : '撤销链' });
   }
-  const text = kept.join('');
-  return { text, bytes: Buffer.byteLength(text, 'utf8'), 条数: inRangeCount, 最早, 最晚, 坏行数: badLines.length, 补带: extras };
-}
-
-// 从 store.readFile 的 records 里取回原始行文本（和文件里逐字节一致：JSON.stringify 再 stringify 也是这个写法——
-// 写入时就是 JSON.stringify(r) + '\n'，这里照同样写法重建，等价于逐字节照抄）
-function rawLine(res, i) {
-  return JSON.stringify(res.records[i]) + '\n';
+  const out = kept.length ? kept.join('\n') + '\n' : '';
+  return { text: out, bytes: Buffer.byteLength(out, 'utf8'), 条数: inRangeCount, 最早, 最晚, 坏行数: badLines, 补带: extras };
 }
 
 function recordDay(r) {
@@ -240,11 +274,12 @@ function exportCmd(ctx, opts) {
     throw new DataError('data_dir_not_found', '这位用户的数据文件夹不存在：' + desensitize(userDir), null);
   }
 
-  // 时间范围：用户指定按用户的；没指定就最近 6 个月
+  // 时间范围：用户指定按用户的；只给一个时另一个按同一规则补（起 = 止 6 个月前的同一天，保持「6 个月窗口」）；
+  // 都不给就最近 6 个月
   const 指定 = a.has(opts, '起') || a.has(opts, '止');
   const todayStr = fmtDay(new Date());
-  const 起 = a.has(opts, '起') ? a.parseDateArg(a.one(opts, '起'), '--起') : defaultStart(todayStr);
   const 止 = a.has(opts, '止') ? a.parseDateArg(a.one(opts, '止'), '--止') : todayStr;
+  const 起 = a.has(opts, '起') ? a.parseDateArg(a.one(opts, '起'), '--起') : defaultStart(止);
   if (起 > 止) throw new DataError('invalid_arg', '--起 不能晚于 --止', { 起, 止 });
   const range = { 起, 止 };
   const 带照片 = a.flagBool(opts, '照片', false);
@@ -327,7 +362,7 @@ function exportCmd(ctx, opts) {
         let day = null;
         try { day = String(r.开始时间 || '').slice(0, 10); } catch (e) { day = null; }
         if (day && (day < 起 || day > 止)) continue;
-        kept.push(JSON.stringify(r) + '\n');
+        kept.push(JSON.stringify(sanitizeDeep(r)) + '\n'); // 打包前把本机路径洗成 ~（规范 §3.3；参数是原始 argv，可能带绝对路径）
         logCount += 1;
         if (r.结果 === 'error' || r.结果 === 'crash') logErrors += 1;
       }
@@ -338,16 +373,27 @@ function exportCmd(ctx, opts) {
       }
     }
   } catch (e) { /* 日志目录不在就算了 */ }
-  // validate.json：导出时对全量数据跑一次 bw validate
+  // validate.json：导出时对「被导出的这位用户」的全量数据跑一次 bw validate。
+  // --用户 点名导别人时临时把 ctx.dataDir 指到目标用户文件夹，跑完还原（validateCmd 只用 ctx.dataDir 和共享的 schema）
   try {
     const compute = require('./compute');
     let vres;
+    const savedDataDir = ctx.dataDir;
+    ctx.dataDir = userDir;
     try {
       vres = compute.validateCmd(ctx, {});
     } catch (e) {
       vres = e && e.details ? e.details : { 通过: false, 说明: String(e && e.message ? e.message : e) };
+    } finally {
+      ctx.dataDir = savedDataDir;
     }
-    const data = Buffer.from(JSON.stringify(vres, null, 2) + '\n', 'utf8');
+    if (vres && typeof vres === 'object') {
+      // validateCmd 的「用户」取的是当前用户（ctx.user）、目录取的是 ctx.dataDir；
+      // 点名导别人时这两处都要落回被导出的这位，包里的校验报告才和包里的数据一致
+      vres.用户 = { 短码: target.短码, 昵称: target.昵称 };
+      vres.用户目录 = userDir;
+    }
+    const data = Buffer.from(JSON.stringify(sanitizeDeep(vres), null, 2) + '\n', 'utf8'); // 结果里的数据目录也要脱敏
     files.push({ name: '2-调用日志/validate.json', data });
     layer2.push({ 路径: '2-调用日志/validate.json', 条数: null, 字节: data.length, sha256: sha256(data) });
   } catch (e) { /* validate 跑不出来不挡导出 */ }
