@@ -35,7 +35,44 @@ function runBw(args, envExtra) {
   return { status: r.status, json, stdout: r.stdout, stderr: r.stderr };
 }
 
+// 多用户（0.3.8）：测试里的写入命令默认有一位用户（模拟先拍过身份卡）。
+// 第一次对某个数据根目录跑写入类命令时，先 bw user new --昵称 测试人；user/init/export/只读命令不引导。
+// 只认写动词：同名的只读命令（profile get / meal precheck / suggest list / plan 材料）绝不能引导，否则「不建目录」类断言全破。
+const bootstrapped = new Set();
+const WRITE_VERBS = {
+  profile: new Set(['set']),
+  meal: new Set(['add']),
+  day: new Set(['complete']),
+  product: new Set(['add']),
+  supplement: new Set(['add']),
+  suggest: new Set(['add', 'status']),
+  weight: new Set(['add']),
+  correct: null, // correct 本身就是写命令
+  plan: new Set(['add']),
+  view: null
+};
+function maybeBootstrapUser(args, envExtra) {
+  const cmd = args[0];
+  const verbs = WRITE_VERBS[cmd];
+  if (verbs === undefined) return;
+  if (verbs !== null && !verbs.has(args[1])) return;
+  const i = args.indexOf('--data-dir');
+  if (i < 0 || !args[i + 1]) return;
+  const dir = args[i + 1];
+  if (bootstrapped.has(dir)) return;
+  bootstrapped.add(dir);
+  try {
+    // 布局里已经有当前用户就不动；有布局没有当前用户（比如 init 刚建过）也补一位
+    try {
+      const reg = JSON.parse(fs.readFileSync(path.join(dir, '用户.json'), 'utf8'));
+      if ((reg.用户 || []).some((u) => u.短码 === reg.当前)) return;
+    } catch (e) { /* 读不到注册表就往下新建 */ }
+    spawnSync(process.execPath, [BW, 'user', 'new', '--data-dir', dir, '--昵称', '测试人'], { encoding: 'utf8', env: Object.assign({}, process.env, { BWH_NOW: NOW }) });
+  } catch (e) { /* 引导失败就交给命令自己报错 */ }
+}
+
 function ok(args, envExtra) {
+  maybeBootstrapUser(args, envExtra);
   const r = runBw(args, envExtra);
   assert.strictEqual(r.status, 0, `应当成功，却退出 ${r.status}: ${r.stdout}`);
   assert.strictEqual(r.json.ok, true, `ok 应当为 true: ${r.stdout}`);
@@ -43,6 +80,7 @@ function ok(args, envExtra) {
 }
 
 function fail(args, expectedCode, envExtra) {
+  maybeBootstrapUser(args, envExtra);
   const r = runBw(args, envExtra);
   assert.notStrictEqual(r.status, 0, `应当失败，却返回退出码 0: ${r.stdout}`);
   assert.strictEqual(r.json.ok, false, `ok 应当为 false: ${r.stdout}`);
@@ -111,10 +149,28 @@ function readSkill(rel) {
   return fs.readFileSync(path.join(SKILL_DIR, rel), 'utf8');
 }
 
+// 多用户（0.3.8）：dir 是数据根目录；ud(dir) 是当前用户文件夹（注册表 当前 指向的那个）。
+// 测试都只有一位用户，取 用户/ 下唯一一个文件夹。
+function ud(dir) {
+  const regFile = path.join(dir, '用户.json');
+  try {
+    const reg = JSON.parse(fs.readFileSync(regFile, 'utf8'));
+    const cur = (reg.用户 || []).filter((u) => u.短码 === reg.当前)[0] || (reg.用户 || [])[0];
+    if (cur) return path.join(dir, ...cur.目录.split('/'));
+  } catch (e) { /* 读不到就退回扫描 */ }
+  const usersDir = path.join(dir, '用户');
+  try {
+    const names = fs.readdirSync(usersDir).filter((n) => fs.statSync(path.join(usersDir, n)).isDirectory());
+    if (names.length) return path.join(usersDir, names[0]);
+  } catch (e) { /* 没有 用户/ 就返回根目录本身（旧布局断言会按原样失败，便于发现问题） */ }
+  return dir;
+}
+
 // 读出健康面板的外壳、数据文件，和数据文件里的数据
+// 多用户：外壳在根目录（dir），数据文件在当前用户文件夹（ud(dir)）
 function viewFiles(dir) {
   const html = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
-  const js = fs.readFileSync(path.join(dir, ...VIEW_DATA_REL.split('/')), 'utf8');
+  const js = fs.readFileSync(path.join(ud(dir), ...VIEW_DATA_REL.split('/')), 'utf8');
   return { html, js, data: parseViewData(js) };
 }
 
@@ -182,4 +238,4 @@ function profileBaseArgs(dir) {
   ];
 }
 
-module.exports = { assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs };
+module.exports = { assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs, ud };

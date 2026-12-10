@@ -17,10 +17,11 @@ const analysis = require('./analysis');
 const { DataError, DATA_FILES } = require('./datadir');
 
 // 健康面板外壳的名字（2026-12-09 起由 查看记录.html 改名，改名逻辑见 LEGACY_SHELL_NAME）；
-// 数据文件的位置在 view.DATA_FILE_REL（派生/查看页数据.js）。都是数据目录下的相对路径。
+// 多用户（0.3.8 起）外壳只有一份、放数据根目录，内容是当前用户的：数据文件还在各用户文件夹的
+// 派生/查看页数据.js（view.DATA_FILE_REL），外壳用 <script src> 按相对路径载入（见 shellDataSrc）。
 const SHELL_NAME = '健康面板.html';
 const TEMPLATE = path.join('templates', SHELL_NAME);
-// 旧名字的外壳：老用户数据目录里还有叫这个名字的文件。重建成功后把它删掉，不让两份并存
+// 旧名字的外壳：老数据目录里还有叫这个名字的文件。重建成功后把它删掉，不让两份并存
 // （它是派生文件，可删可重建），并在返回里带「改名提示」让助手说一次。
 const LEGACY_SHELL_NAME = '查看记录.html';
 const RENAMED_SENTENCE = '查看记录.html 已改名为健康面板.html。';
@@ -139,30 +140,33 @@ function dataStamp(dir) {
   return parts.join('|');
 }
 
-// 全量重建。skillDir 是技能目录，dir 是数据目录（已建好）。只从 data/ 算。
+// 全量重建。skillDir 是技能目录，userDir 是当前用户文件夹（已建好）。只从 data/ 算。
+// opts: { rootDir（数据根目录）, 短码（当前用户）, 用户数 }：外壳写进根目录，数据路径指向用户文件夹。
 // 失败时抛 DataError（rebuild_failed 或计算里的错），调用方决定怎么报。
 // 重建期间可能有别的写入命令同时跑（一次发来多张卡时，几条命令是分开发的）：写完以后 data/ 和开始时不一样，就再算一轮，
 // 最多 MAX_ROUNDS 轮。不加锁：进程被结束以后锁文件还得清理；多算一轮没有这个问题，最坏也只是查看页晚到下一次写入才更新。
-function rebuild(skillDir, dir) {
-  const 派生 = path.join(dir, '派生');
+function rebuild(skillDir, userDir, opts) {
+  const 派生 = path.join(userDir, '派生');
   const dirs = { 账本: path.join(派生, '账本'), 周报: path.join(派生, '周报'), 摘要: path.join(派生, '摘要') };
+  const rootDir = opts && opts.rootDir ? opts.rootDir : userDir;
   // 派生/ 被删掉过也能重建：目录不在就建
   for (const d of [派生, dirs.账本, dirs.周报, dirs.摘要]) fs.mkdirSync(d, { recursive: true });
   // 临时文件的前缀不限：外壳改过名（查看记录.html → 健康面板.html），旧名字的临时文件也要清；
   // 这里只删数据目录根下放了一会儿的 .bwh-tmp- 文件，和下面的派生目录清理互不干扰。
-  cleanTempFiles(dir, null);
+  cleanTempFiles(userDir, null);
   cleanTempFiles(派生, null);
   for (const d of Object.values(dirs)) cleanTempFiles(d, null);
   const template = fs.readFileSync(path.join(skillDir, TEMPLATE), 'utf8');
+  const who = { 短码: opts && opts.短码 ? opts.短码 : null, 用户数: opts && opts.用户数 ? opts.用户数 : 1 };
   let res = null;
   for (let round = 1; ; round++) {
-    const stamp = dataStamp(dir);
-    res = rebuildOnce(skillDir, dir, 派生, dirs, template);
-    if (dataStamp(dir) === stamp || round >= MAX_ROUNDS) break;
+    const stamp = dataStamp(userDir);
+    res = rebuildOnce(skillDir, userDir, 派生, dirs, template, rootDir, who);
+    if (dataStamp(userDir) === stamp || round >= MAX_ROUNDS) break;
   }
   // 新外壳已经写成，才清旧名字的外壳：不让两份并存。它是派生文件，可删可重建。
-  // 被别的程序占着（用户正开着旧页面）删不掉就算了，不报错，下一次写入再试。
-  const legacyFile = path.join(dir, LEGACY_SHELL_NAME);
+  // 被别的程序占着（用户正开着旧页面）删不掉就算了，不报错，下一次写入再试。根目录和用户文件夹都清。
+  const legacyFile = path.join(rootDir, LEGACY_SHELL_NAME);
   try {
     if (fs.existsSync(legacyFile) && fs.statSync(legacyFile).isFile()) {
       fs.unlinkSync(legacyFile);
@@ -172,18 +176,24 @@ function rebuild(skillDir, dir) {
   return res;
 }
 
+// 外壳里 <script src> 的相对路径：从根目录到当前用户的数据文件。正斜杠 + encodeURI（文件夹名可能带中文）。
+function shellDataSrc(rootDir, userDir) {
+  const rel = path.relative(rootDir, userDir).split(path.sep).join('/') + '/' + view.DATA_FILE_REL;
+  return encodeURI(rel);
+}
+
 // 一轮：读 data/（和 data/分析.jsonl），在内存里算好全部内容，再落盘
-function rebuildOnce(skillDir, dir, 派生, dirs, template) {
-  const loaded = q.loadData(dir);
+function rebuildOnce(skillDir, userDir, 派生, dirs, template, rootDir, who) {
+  const loaded = q.loadData(userDir);
   const all = q.withStatus(loaded.records);
   const params = loadParams(skillDir);
   const asOf = q.asOf(all);
   // 分析记录（「明天怎么调整」）不在 DATA_FILES 里，单独读；坏行的问题和 data/ 的问题一起给页面
-  const analyses = analysis.loadAnalyses(dir);
+  const analyses = analysis.loadAnalyses(userDir);
   const problems = loaded.problems.concat(analyses.problems);
 
   // 先在内存里算好全部内容，再落盘
-  const page = view.pageData(all, params, asOf, problems, analyses.records);
+  const page = view.pageData(all, params, asOf, problems, analyses.records, who);
   const embedded = Object.assign({}, page);
   // 不嵌进查看页数据的两块：「周对比」（记录页删了页首周对比；派生/周报照旧生成）和
   // 「建议」（记录页删了「建议」区块；派生/摘要还在用，page.建议 保留）。周对比的旧开关 BWH_SHOW_WEEK 一并取消。
@@ -209,19 +219,19 @@ function rebuildOnce(skillDir, dir, 派生, dirs, template) {
     weekNames.push(name);
   }
   // 查看页数据排在派生文件后面：账本都写好了，页面才换到新数据
-  plan.push({ file: dataFilePath(dir), text: view.renderDataFile(embedded), label: view.DATA_FILE_REL });
+  plan.push({ file: dataFilePath(userDir), text: view.renderDataFile(embedded), label: view.DATA_FILE_REL });
 
   // 外壳放在最后一个写：前面的文件没写成都不算「查看页更新了」。旧的查看页（包括数据嵌在页面里的老写法）留到这时才换，
   // 重建失败时用户打开的还是上一次的完整页面，不会读到写了一半的文件。
-  // 外壳基本不变：内容一样就不重写
-  const shellText = view.renderShell(template);
+  // 外壳基本不变：内容一样就不重写。外壳在根目录，数据路径指向当前用户文件夹。
+  const shellText = view.renderShell(template, shellDataSrc(rootDir, userDir));
 
   const written = [];
   for (const item of plan) {
     writeAtomic(item.file, item.text, item.label);
     written.push(item.label);
   }
-  const shellFile = path.join(dir, SHELL_NAME);
+  const shellFile = path.join(rootDir, SHELL_NAME);
   if (!sameContent(shellFile, shellText)) {
     writeAtomic(shellFile, shellText, SHELL_NAME);
     written.push(SHELL_NAME);
@@ -239,13 +249,13 @@ function rebuildOnce(skillDir, dir, 派生, dirs, template) {
   return res;
 }
 
-// 写入命令成功以后调用（bw.js）。重建成功返回 { 查看页已更新: true, 查看页 }；
+// 写入命令成功以后调用（bw.js）。重建成功返回 { 查看页已更新: true, 查看页 }（查看页 = 根目录的外壳）；
 // 数据目录里有旧名字的外壳（查看记录.html）并且这次删掉了时，另带「改名提示」（让助手说一次）；
 // 失败不抛：返回 { 查看页已更新: false, 查看页, 查看页未更新原因, 回复时加一句 }，记录不受影响。
 function afterWrite(ctx) {
-  const page = path.join(ctx.dataDir, SHELL_NAME);
+  const page = path.join(ctx.rootDir, SHELL_NAME);
   try {
-    const res = rebuild(ctx.skillDir, ctx.dataDir);
+    const res = rebuild(ctx.skillDir, ctx.dataDir, { rootDir: ctx.rootDir, 短码: ctx.userCode, 用户数: ctx.userCount });
     const out = { 查看页已更新: true, 查看页: page };
     if (res.改名提示) out.改名提示 = res.改名提示;
     return out;
@@ -257,4 +267,26 @@ function afterWrite(ctx) {
   }
 }
 
-module.exports = { rebuild, afterWrite, writeAtomic, dataFilePath, reasonOf, SHELL_NAME, LEGACY_SHELL_NAME, RENAMED_SENTENCE, NOT_UPDATED_SENTENCE };
+// ———— 多用户（0.3.8）：根目录唯一的外壳 ————
+// refreshRootShell：按注册表把根目录外壳刷成当前用户的内容；没有当前用户时写提示页。
+// 换人（user use/new）、删除、迁移之后调用；返回 { 查看页 }，失败不抛（下一次写入再补）。
+function refreshRootShell(skillDir, rootDir, reg) {
+  const entry = (reg.用户 || []).find((u) => u.短码 === reg.当前) || null;
+  const page = path.join(rootDir, SHELL_NAME);
+  if (!entry) {
+    writePromptShell(rootDir);
+    return { 查看页: page, 提示页: true };
+  }
+  const userDir = path.join(rootDir, ...entry.目录.split('/'));
+  rebuild(skillDir, userDir, { rootDir, 短码: entry.短码, 用户数: (reg.用户 || []).length });
+  return { 查看页: page };
+}
+
+// 没有当前用户时的根目录外壳：只显示「请拍身份卡」。
+function writePromptShell(rootDir) {
+  fs.mkdirSync(rootDir, { recursive: true });
+  const html = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>健康面板</title>\n<style>\n:root { --abyss:#050F1F; --navy:#0B2244; --sky:#A9CBE8; --mist:#E9F0F6; --steel:#2F6BA8; }\nhtml,body { margin:0; padding:0; background:var(--abyss); color:var(--mist);\n  font-family:"Fusion Pixel","Noto Sans SC",system-ui,sans-serif; }\nmain { max-width:560px; margin:0 auto; padding:64px 24px; }\nh1 { font-size:24px; color:var(--sky); margin:0 0 24px; }\n.box { background:var(--navy); border:2px solid var(--steel); padding:24px; line-height:1.8; }\n</style>\n</head>\n<body>\n<main>\n<h1>BlueWeight · 健康面板</h1>\n<div class="box">\n还没有当前用户。<br>\n请拍一下<b>身份卡</b>（写上你的昵称），发给 AI 助手；助手会按身份卡建好你的档案，这里就会显示你的健康面板。\n</div>\n</main>\n</body>\n</html>\n';
+  writeAtomic(path.join(rootDir, SHELL_NAME), html, SHELL_NAME);
+}
+
+module.exports = { rebuild, afterWrite, refreshRootShell, writePromptShell, writeAtomic, dataFilePath, reasonOf, SHELL_NAME, LEGACY_SHELL_NAME, RENAMED_SENTENCE, NOT_UPDATED_SENTENCE };

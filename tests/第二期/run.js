@@ -7,7 +7,7 @@
 // 运行：node tests/第二期/run.js
 
 const h = require('../helpers');
-const { assert, fs, path, ok, fail, makeJpeg, readTree, suite, profileBaseArgs } = h;
+const { assert, fs, path, ok, fail, makeJpeg, readTree, suite, profileBaseArgs, ud } = h;
 const t = suite('BlueWeight 第二期测试（周报、月报、补剂是第二期；当日账本、UL 核对、建议是首期）');
 const test = t.test;
 
@@ -35,7 +35,7 @@ test('补剂的来源不接受产品名「深蓝」（深蓝、浅蓝走产品�
   const dir = path.join(root, 'BWH健康记录');
   ok(['init', '--data-dir', dir]);
   fail(['supplement', 'add', '--data-dir', dir, '--名称', '测试补剂', '--成分', '钙:1:份', '--每日用量', '1', '--用量单位', '粒', '--开始日期', '2026-12-03', '--来源', '深蓝'], 'schema_invalid');
-  assert.strictEqual(fs.statSync(path.join(dir, 'data', '补剂.jsonl')).size, 0);
+  assert.strictEqual(fs.statSync(path.join(ud(dir), 'data', '补剂.jsonl')).size, 0);
 });
 
 test('产品卡不去重：同一张深蓝卡发 3 次、浅蓝卡 1 次，当日账本里已服用 3 份和 1 份', (root) => {
@@ -59,9 +59,9 @@ test('建议：同日同款可以叠加、计划保护、多份关联打卡、�
 
   // 同日同款不再自动替代，已服用加已建议叠到单日上限为止。旧行仍不改写。
   const s1 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:1', '--产品建议', '深蓝:1', '--依据', '示例依据一'], { BWH_NOW: '2026-12-03T12:30:00+08:00' });
-  const sugBefore = fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8');
+  const sugBefore = fs.readFileSync(path.join(ud(dir), 'data', '建议.jsonl'), 'utf8');
   const s2 = ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--缺口', '蛋白:2', '--产品建议', '深蓝:2', '--依据', '示例依据二'], { BWH_NOW: '2026-12-03T13:00:00+08:00' });
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'data', '建议.jsonl'), 'utf8').startsWith(sugBefore), true, '旧建议行不改写');
+  assert.strictEqual(fs.readFileSync(path.join(ud(dir), 'data', '建议.jsonl'), 'utf8').startsWith(sugBefore), true, '旧建议行不改写');
   assert.deepStrictEqual(s2.替代了, []);
   assert.strictEqual(ok(['get', '--data-dir', dir, '--id', s1.记录.id]).记录.当前状态, '已建议');
   assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']).产品.已建议.深蓝, 3, '叠加：1 份加 2 份');
@@ -154,9 +154,14 @@ test('同一批记录换不同写入顺序，当日账本相同', (root) => {
 
   const lA = ok(['ledger', '--data-dir', dirA, '--日期', '2026-12-03']);
   const lB = ok(['ledger', '--data-dir', dirB, '--日期', '2026-12-03']);
-  const stripIds = (l) => Object.assign({}, l, {
-    已摄入: Object.assign({}, l.已摄入, { 各餐: l.已摄入.各餐.map((m) => Object.assign({}, m, { id: 'X' })) })
-  });
+  const stripIds = (l) => {
+    const o = Object.assign({}, l, {
+      已摄入: Object.assign({}, l.已摄入, { 各餐: l.已摄入.各餐.map((m) => Object.assign({}, m, { id: 'X' })) })
+    });
+    delete o.用户; // 多用户：短码每个数据目录随机生成，跨目录比较时剥掉
+    delete o.用户数;
+    return o;
+  };
   assert.deepStrictEqual(stripIds(lA), stripIds(lB));
   assert.deepStrictEqual(lA.已摄入.各餐.map((m) => m.餐次), ['早餐', '午餐', '晚餐']);
   assert.deepStrictEqual(lA.已摄入.合计, { 能量: 9, 蛋白: 6, 碳水: 5, 脂肪: 3, 膳食纤维: 4 });
@@ -263,24 +268,26 @@ test('占位参数、UL 核对（默认占位 + 假数核对）、周报月报�
   assert.strictEqual(first.html.includes('weeks-section'), false, '外壳里不再有周对比那一块');
   assert.strictEqual(Object.prototype.hasOwnProperty.call(embedded, '周对比'), false, '数据里不再带周对比');
 
-  // 派生/周报照旧生成，数字和 week 命令的输出完全一致
-  const weekFile = JSON.parse(fs.readFileSync(path.join(dir, '派生', '周报', wk.起 + '_' + wk.止 + '.json'), 'utf8'));
-  assert.deepStrictEqual(weekFile, wk);
+  // 派生/周报照旧生成，数字和 week 命令的输出完全一致（命令输出多带「用户/用户数」，派生文件不带，剥掉再比）
+  const weekFile = JSON.parse(fs.readFileSync(path.join(ud(dir), '派生', '周报', wk.起 + '_' + wk.止 + '.json'), 'utf8'));
+  const wkNoUser = Object.assign({}, wk);
+  delete wkNoUser.用户; delete wkNoUser.用户数;
+  assert.deepStrictEqual(weekFile, wkNoUser);
 
   // 放一个多余旧文件，再删掉派生/和健康面板，重新生成，完全一致
-  const snapDerived1 = readTree(path.join(dir, '派生'));
+  const snapDerived1 = readTree(path.join(ud(dir), '派生'));
   const snapHtml1 = first.html;
-  fs.writeFileSync(path.join(dir, '派生', '账本', '1999-01-01.json'), '{}', 'utf8');
+  fs.writeFileSync(path.join(ud(dir), '派生', '账本', '1999-01-01.json'), '{}', 'utf8');
   // 顺带验证 ledger/week 不读被改坏的派生文件
-  fs.writeFileSync(path.join(dir, '派生', '账本', '2026-12-01.json'), '{"坏":true}', 'utf8');
+  fs.writeFileSync(path.join(ud(dir), '派生', '账本', '2026-12-01.json'), '{"坏":true}', 'utf8');
   assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-01']).已摄入.合计.能量, 6);
   assert.strictEqual(ok(['week', '--data-dir', dir, '--日期', '2026-12-03']).合计.能量, 10);
 
-  fs.rmSync(path.join(dir, '派生'), { recursive: true, force: true });
+  fs.rmSync(path.join(ud(dir), '派生'), { recursive: true, force: true });
   fs.rmSync(path.join(dir, '健康面板.html'), { force: true });
   // 换一个 BWH_NOW 再次运行 view，结果仍然应当一模一样（不依赖系统当前时钟）
   ok(['view', '--data-dir', dir], { BWH_NOW: '2026-12-04T23:59:59+08:00' });
-  const snapDerived2 = readTree(path.join(dir, '派生'));
+  const snapDerived2 = readTree(path.join(ud(dir), '派生'));
   const snapHtml2 = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
   assert.deepStrictEqual(snapDerived2, snapDerived1, '重建后的派生/ 应当和删除前逐字一致');
   assert.strictEqual(snapHtml2, snapHtml1, '重建后的健康面板.html 应当和删除前逐字一致');

@@ -48,9 +48,26 @@ function readFile(file) {
   return out;
 }
 
+// —— 写入捕获（给调用日志的「写入id」用）：bw.js 在一次命令开始时 startCapture()，
+// 写入命令经本模块 append 的记录 id 全部收进来；结束时不收就清空。不影响读写本身。 ——
+let capture = null;
+
+function startCapture() {
+  capture = [];
+}
+
+function stopCapture() {
+  const ids = capture || [];
+  capture = null;
+  return ids;
+}
+
 // 追加若干条记录（同一次写入，整段一次写完）
 function append(file, records) {
   if (!records.length) return;
+  if (capture) {
+    for (const r of records) if (r && typeof r.id === 'string') capture.push(r.id);
+  }
   let text = records.map((r) => JSON.stringify(r) + '\n').join('');
   if (fs.existsSync(file)) {
     const size = fs.statSync(file).size;
@@ -66,4 +83,4 @@ function append(file, records) {
   fs.appendFileSync(file, text, { encoding: 'utf8', flag: 'a' });
 }
 
-module.exports = { readFile, append };
+module.exports = { readFile, append, startCapture, stopCapture };

@@ -19,6 +19,7 @@ const ledger = require('./ledger');
 const ulLib = require('./ul');
 const rebuild = require('./rebuild');
 const write = require('./write');
+const users = require('./users');
 const analysis = require('./analysis');
 const targets = require('./targets');
 const { today, weekRange, monthRange } = require('./time');
@@ -32,8 +33,11 @@ function cleanRecord(r) {
   return out;
 }
 
-// 只读加载 data/。目录不存在时不报错、不建目录，返回空数据。
+// 只读加载 data/。目录不存在时不报错、不建目录，返回空数据。dataDir 为 null（没有当前用户）也返回空数据。
 function readAll(dataDir) {
+  if (!dataDir) {
+    return { inspect: { dir: null, 存在: false, version: null, 可写: false, 问题: '还没有当前用户' }, all: [], raw: [], problems: [], 提示: null };
+  }
   const inspect = inspectDataDir(dataDir);
   if (!inspect.存在) {
     return { inspect, all: [], raw: [], problems: [], 提示: null };
@@ -180,30 +184,53 @@ function inspectAllowRule(skillDir) {
 
 function whereCmd(ctx, opts) {
   a.checkAllowed(opts, []);
-  const inspect = inspectDataDir(ctx.dataDir);
+  const rootExists = ctx.rootDir ? fs.existsSync(ctx.rootDir) : false;
   const inCC = isClaudeCodeEnv();
   const perm = inCC ? inspectAllowRule(ctx.skillDir) : Object.assign(
     { 设置文件: settingsFilePath(), 建议规则: suggestedRules(ctx.skillDir), 已配规则: [], 提示: '这里不是 Claude Code（没有检测到它的运行环境）：用户级权限规则这一步跳过，设置文件没有读。命令的放行按所用 AI 助手自己的权限机制处理；首次运行弹授权时同意一次即可。' },
     { 已配: false, 权限规则跳过: true }
   );
+  // 根目录的 VERSION 是布局版本（2.0），不能直接按数据版本比对；可写性看当前用户文件夹。
+  // 没有当前用户：只读命令照常，写入命令会报 NO_CURRENT_USER，所以这里「可写」报 false 并说明原因。
+  let writable = false;
+  let problem = null;
+  if (!rootExists) {
+    problem = '数据目录还不存在';
+  } else if (!ctx.dataDir) {
+    problem = '还没有当前用户（写入请先拍身份卡）';
+  } else {
+    const ui = inspectDataDir(ctx.dataDir);
+    writable = ui.可写;
+    problem = ui.问题;
+  }
   const out = {
-    数据目录: ctx.dataDir,
+    数据目录: ctx.rootDir, // 数据根目录（定位链找到的就是它；用户文件夹在它下面的 用户/ 里）
     来源: ctx.dataDirSource,
     插件目录: ctx.skillDir,
-    存在: inspect.存在,
-    数据版本: inspect.version,
+    存在: rootExists,
+    布局版本: ctx.layoutVersion,
+    数据版本: ctx.layoutVersion, // 旧键名沿用：根目录 VERSION 现在是布局版本
     插件支持版本: DATA_VERSION,
-    可写: inspect.可写,
-    问题: inspect.问题,
+    可写: writable,
+    问题: problem,
+    用户数: ctx.userCount,
+    当前用户: ctx.user,
     用户级设置: perm.设置文件,
     允许规则已配: perm.已配,
     建议允许规则: perm.建议规则
   };
+  if (ctx.dataDir) {
+    // 当前用户文件夹的数据格式版本（用户文件夹内部还是 1.x）
+    const ui = inspectDataDir(ctx.dataDir);
+    out.当前用户数据版本 = ui.version;
+    out.当前用户可写 = ui.可写;
+    if (ui.问题) out.当前用户问题 = ui.问题;
+  }
   if (perm.权限规则跳过) out.权限规则跳过 = true;
   if (perm.已配规则.length) out.已配规则 = perm.已配规则;
   if (perm.提示) out.设置读取提示 = perm.提示;
-  // 健康面板（外壳）在哪。记过东西或跑过 view 就有；还没有时是 null。数据文件在数据目录的 派生/查看页数据.js，不用打开
-  out.查看页 = fs.existsSync(path.join(ctx.dataDir, rebuild.SHELL_NAME)) ? path.join(ctx.dataDir, rebuild.SHELL_NAME) : null;
+  // 健康面板（外壳）在哪。记过东西或跑过 view 就有；还没有时是 null。数据文件在当前用户文件夹的 派生/查看页数据.js，不用打开
+  out.查看页 = fs.existsSync(path.join(ctx.rootDir, rebuild.SHELL_NAME)) ? path.join(ctx.rootDir, rebuild.SHELL_NAME) : null;
   return out;
 }
 
@@ -506,12 +533,17 @@ function rulesAddCmd(ctx, opts) {
 
 function initCmd(ctx, opts) {
   a.checkAllowed(opts, []);
-  const info = ensureDataDir(ctx.dataDir);
+  // 多用户：init 只建根目录布局（注册表 + 布局版本），不建用户——建档先拍身份卡（bw user new）。
+  // 「新建」以 bw.js 主流程这次启动时的判断为准（initCmd 自己再跑一次布局已经在那里了）。
+  const layout = users.ensureLayout(ctx.rootDir, { create: true, skillDir: ctx.skillDir });
   return {
-    数据目录: info.dir,
+    数据目录: ctx.rootDir,
     来源: ctx.dataDirSource,
-    数据版本: info.version,
-    新建: info.created
+    布局版本: users.layoutVersionOf(ctx.rootDir),
+    插件支持版本: DATA_VERSION,
+    新建: ctx.layoutCreated === null ? layout.新建 : ctx.layoutCreated,
+    迁移: ctx.layoutMigrated === true,
+    用户数: (layout.注册表.用户 || []).length
   };
 }
 
@@ -693,30 +725,82 @@ function paceCmd(ctx, opts) {
 
 // 手动兜底：写入命令成功以后已经自动重建，平时不必运行；
 // 健康面板打不开、数据文件丢了或内容不对时运行一次。和自动重建是同一段代码（lib/rebuild.js），得到的文件逐字节一样。
+// 多用户：重建当前用户的派生文件，外壳写进根目录；没有当前用户时只写提示页。
 function viewCmd(ctx, opts) {
   a.checkAllowed(opts, []);
+  const shell = path.join(ctx.rootDir, rebuild.SHELL_NAME);
+  if (!ctx.dataDir) {
+    rebuild.writePromptShell(ctx.rootDir);
+    return { 数据目录: ctx.rootDir, 查看页: shell, 提示页: true, 用户数: ctx.userCount };
+  }
   const info = ensureDataDir(ctx.dataDir);
   let res;
   try {
-    res = rebuild.rebuild(ctx.skillDir, info.dir);
+    res = rebuild.rebuild(ctx.skillDir, info.dir, { rootDir: ctx.rootDir, 短码: ctx.userCode, 用户数: ctx.userCount });
   } catch (e) {
     throw new DataError('view_rebuild_failed', '健康面板没有重新生成：' + rebuild.reasonOf(e), e instanceof DataError ? e.details : null);
   }
-  res.数据目录 = info.dir;
-  res.查看页 = path.join(info.dir, rebuild.SHELL_NAME);
+  res.数据目录 = ctx.rootDir;
+  res.用户目录 = info.dir;
+  res.查看页 = shell;
   res.查看页数据 = rebuild.dataFilePath(info.dir);
   return res;
+}
+
+// —— 健康面板卡（08）的命令：只看，不记 ——
+// bw panel [--页 今天|建议|记录|体重]：返回健康面板的路径（带锚点）、今天的三项状态词、当前用户。
+// 面板文件 missing 时重建一次再返回。只读：不建目录、不改 data/（重建只写派生文件和外壳）。
+const PANEL_TABS = { '今天': 'today', '建议': 'week', '记录': 'records', '体重': 'weight' };
+
+function panelCmd(ctx, opts) {
+  a.checkAllowed(opts, ['页']);
+  let 页 = null;
+  if (a.has(opts, '页')) {
+    页 = a.reqStr(opts, '页');
+    if (!PANEL_TABS[页]) {
+      throw new DataError('invalid_arg', '--页 只收这四个之一：今天 / 建议 / 记录 / 体重', { 收到: 页, 可用: Object.keys(PANEL_TABS) });
+    }
+  }
+  if (!ctx.dataDir) throw users.noCurrentUserError(ctx);
+  const shell = path.join(ctx.rootDir, rebuild.SHELL_NAME);
+  if (!fs.existsSync(shell)) {
+    try {
+      rebuild.rebuild(ctx.skillDir, ctx.dataDir, { rootDir: ctx.rootDir, 短码: ctx.userCode, 用户数: ctx.userCount });
+    } catch (e) {
+      throw new DataError('panel_rebuild_failed', '健康面板还没生成出来：' + rebuild.reasonOf(e) + '。记录没有受影响，请再试一次', e instanceof DataError ? e.details : null);
+    }
+  }
+  // 今天的三项状态词：和 bw ledger 当天同一个口径（ledger.buildDay 的 面板.三条）
+  const state = readAll(ctx.dataDir);
+  let 今天 = null;
+  if (state.all.length) {
+    const params = loadParams(ctx.skillDir);
+    const day = ledger.buildDay(state.all, today(), params);
+    const 三条 = day.面板 && day.面板.三条 ? day.面板.三条 : null;
+    if (三条) {
+      今天 = Object.keys(三条).map((k) => ({ 项: k, 词: 三条[k].词 === undefined ? null : 三条[k].词, 色: 三条[k].色 === undefined ? null : 三条[k].色 }));
+    }
+  }
+  return {
+    查看页: shell + (页 ? '#' + PANEL_TABS[页] : ''),
+    锚点: 页 ? PANEL_TABS[页] : null,
+    打开页: 页,
+    今天: 今天,
+    用户: ctx.user,
+    用户数: ctx.userCount
+  };
 }
 
 function validateCmd(ctx, opts) {
   a.checkAllowed(opts, []);
   const problems = [];
+  if (!ctx.dataDir) throw users.noCurrentUserError(ctx);
   const inspect = inspectDataDir(ctx.dataDir);
   const counts = {};
   let total = 0;
 
   if (!inspect.存在) {
-    throw new DataError('data_dir_not_found', '数据目录不存在：' + ctx.dataDir, { 数据目录: ctx.dataDir });
+    throw new DataError('data_dir_not_found', '当前用户的数据目录不存在：' + ctx.dataDir, { 数据目录: ctx.dataDir });
   }
   if (inspect.问题) {
     problems.push({ 文件: 'VERSION', 问题: inspect.问题, 数据版本: inspect.version, 插件支持版本: DATA_VERSION });
@@ -891,7 +975,10 @@ function validateCmd(ctx, opts) {
 
   const summary = {
     通过: problems.length === 0,
-    数据目录: ctx.dataDir,
+    数据目录: ctx.rootDir,
+    用户目录: ctx.dataDir,
+    用户: ctx.user,
+    布局版本: ctx.layoutVersion,
     数据版本: inspect.version,
     记录总数: total,
     有效记录数: total - correctedIds.length - undoneIds.length,
@@ -903,10 +990,21 @@ function validateCmd(ctx, opts) {
     问题数: problems.length,
     问题: problems
   };
+  // 注册表曾损坏并重建过：validate 报告出来（不判为不通过）
+  if (ctx.registry && ctx.registry.重建) summary.注册表 = '注册表曾损坏，已按用户文件夹扫描重建；当前用户已置空，拍身份卡时再定。';
   if (problems.length > 0) {
     throw new DataError('data_invalid', `校验没通过：发现 ${problems.length} 处问题`, summary);
   }
   return summary;
 }
 
-module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, planCmd, paceCmd, weekCmd, monthCmd, viewCmd, validateCmd };
+// 给导出包的环境层用：只回「两条允许规则配了没有」，不输出设置文件内容。
+function allowRuleStatus(skillDir) {
+  try {
+    return inspectAllowRule(skillDir).已配;
+  } catch (e) {
+    return null;
+  }
+}
+
+module.exports = { whereCmd, rulesAddCmd, initCmd, photoTimeCmd, mealPrecheckCmd, profileGet, listCmd, getCmd, ledgerCmd, checkUlCmd, planCmd, paceCmd, panelCmd, weekCmd, monthCmd, viewCmd, validateCmd, allowRuleStatus };

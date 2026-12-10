@@ -3,12 +3,15 @@
 // BWH BlueWeight 数据层的唯一入口。
 // 用法：node bw.js <子命令> [--参数名 值 ...]
 // 每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。
-// 读写用户数据只通过本脚本；数据目录在哪，只由 lib/datadir.js 决定。
+// 读写用户数据只通过本脚本；数据目录在哪，只由 lib/datadir.js 决定，它找到的是数据根目录
+// （多用户：根目录下有 用户.json 注册表和 用户/<昵称>_<短码>/ 文件夹，命令默认作用于当前用户）。
 // 分期：下面 COMMANDS 里的「期」一栏，首期 = 对话直接用的命令，首期辅助 = 不对应卡片、
 // 首期随时可用的命令，第二期 = 已经写好、测试能过、留着不删的命令，标「第二期，首期不调用」。
 // 第二期命令：week、month、supplement add。ledger、check-ul、suggest add / status / list（营养卡）归首期。
 
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const SKILL_DIR = path.resolve(__dirname, '..');
 const a = require('./lib/args');
 const datadir = require('./lib/datadir');
@@ -16,21 +19,36 @@ const schemaMod = require('./lib/schema');
 const write = require('./lib/write');
 const compute = require('./lib/compute');
 const rebuild = require('./lib/rebuild');
+const users = require('./lib/users');
+const log = require('./lib/log');
+const store = require('./lib/store');
 
 // 写入成功以后自动重建：所有写数据的命令，写入成功后在同一次调用里
 // 全量重建派生文件和健康面板数据。按权限一栏判断：权限是「写」的命令都带，以后新增的写命令不用另外写代码。
-// 不带的只有下面两个，它们不记东西：init（只建目录）、view（自己就是重建）。
-const NO_AUTO_REBUILD = new Set(['init', 'view']);
+// 不带的只有下面三个，它们不记东西或不走当前用户：init（只建根目录布局）、view（自己就是重建）、
+// user use / user new / user delete（它们自己在换人后重建根目录外壳）。
+const NO_AUTO_REBUILD = new Set(['init', 'view', 'user use', 'user new', 'user delete']);
+
+// 多用户：写入命令在这几个之外都要求有当前用户（说明 4）。init 只建布局；user new/use 本身就是定当前用户；
+// user delete 按名字点名，不需要当前用户。
+const NO_CURRENT_OK = new Set(['init', 'user new', 'user use', 'user delete']);
 
 // 子命令一经发布就不再改名。权限一栏：「写」的命令会在数据目录不存在时建立它；
 // 「写设置」的命令不碰数据目录，只改用户级设置文件（rules add：用户同意后追加两条允许规则，写前备份）。
 const COMMANDS = {
   help: { run: helpCmd, 权限: '无', 期: '首期辅助', 说明: '列出全部命令' },
-  where: { run: compute.whereCmd, 权限: '只读', 期: '首期辅助', 说明: '数据目录在哪、在不在、版本对不对' },
+  where: { run: compute.whereCmd, 权限: '只读', 期: '首期辅助', 说明: '数据根目录在哪、在不在、版本对不对；多用户后报用户数、当前用户' },
   'rules add': { run: compute.rulesAddCmd, 权限: '写设置', 期: '首期辅助', 说明: '用户同意后，把两条允许规则追加进用户级设置（只追加这两条，写前备份，不输出设置文件的内容）' },
-  init: { run: compute.initCmd, 权限: '写', 期: '首期辅助', 说明: '建立数据目录（已存在就只核对版本）' },
+  init: { run: compute.initCmd, 权限: '写', 期: '首期辅助', 说明: '建立数据根目录布局（注册表 + 布局版本；不建用户——建档先拍身份卡）' },
+  'user list': { run: users.userListCmd, 权限: '只读', 期: '首期', 说明: '本机有哪些用户：每人短码、昵称、头像、建档时间、最近记录日期、记录条数、是否当前。拍身份卡时先跑它判断是已有的人还是新昵称' },
+  'user current': { run: users.userCurrentCmd, 权限: '只读', 期: '首期', 说明: '当前用户；没有时返回空和名单' },
+  'user use': { run: users.userUseCmd, 权限: '只读', 期: '首期', 说明: '设为当前用户并重建健康面板。只在拍到已有昵称的身份卡时调用' },
+  'user new': { run: users.userNewCmd, 权限: '写', 期: '首期', 说明: '查重名、建用户文件夹、设为当前用户。档案由后续 bw profile set 写，和现在建档一样。只在拍到新昵称的身份卡、用户确认新开时调用' },
+  'user delete': { run: users.userDeleteCmd, 权限: '写', 期: '首期', 说明: '两步删除。第一步 bw user delete --用户 X：返回预览（记录/照片/导出包数量）和 6 位确认码（10 分钟有效），不删任何东西；第二步带 --确认码 C --昵称确认 <用户单独一条消息手打的昵称>：确认码对、昵称一字不差才删，删了找不回来。--昵称确认 只能填用户自己打出的原文，助手不能代填。删当前用户后当前置空，之后的写入命令报 NO_CURRENT_USER，请用户拍身份卡' },
+  export: { run: exportCmd, 权限: '只读', 期: '首期', 说明: '导出匿名数据包（zip，四层：记录/调用日志/环境/照片可选），写进该用户文件夹的 导出/。默认当前用户；--用户 X 导别人（昵称或短码），不改当前用户。默认最近 6 个月，--起/--止 指定范围，--照片 带上照片，--agent/--模型 助手自报，--说明 用户说的一句问题' },
+  panel: { run: compute.panelCmd, 权限: '只读', 期: '首期', 说明: '健康面板卡（08）的命令：只看，不记。返回健康面板路径（带锚点）、今天的三项状态词、当前用户。--页 今天|建议|记录|体重 直接打开对应页（建议=近7天页底部的「明天怎么调整」）' },
   'photo time': { run: compute.photoTimeCmd, 权限: '只读', 期: '首期辅助', 说明: '读一张照片的拍摄时间（EXIF），只读不复制' },
-  'profile set': { run: write.profileSet, 权限: '写', 期: '首期', 说明: '建档或修改档案：追加一条完整的档案。脚本管头像：档案还没有「头像」时按首条档案 id 稳定散列自动补一个（第一次建档还没有首条档案，用这条快照自己的 id 当种子），传了 --头像 用传的；补头像不算「改动」。换头像也是这条命令：--头像 <id>（12 个 id 见 schema「头像id」，id 和名称的对照在 project/身份卡.md「头像」一节）' },
+  'profile set': { run: write.profileSet, 权限: '写', 期: '首期', 说明: '建档或修改档案：追加一条完整的档案。脚本管头像：档案还没有「头像」时按首条档案 id 稳定散列自动补一个（第一次建档还没有首条档案，用这条快照自己的 id 当种子），传了 --头像 用传的；补头像不算「改动」。换头像也是这条命令：--头像 <id>（12 个 id 见 schema「头像id」，id 和名称的对照在 project/身份卡.md「头像」一节）。昵称本机唯一：改成别人在用的名字会被拒绝（user_exists）' },
   'profile get': { run: compute.profileGet, 权限: '只读', 期: '首期', 说明: '当前档案' },
   'meal add': { run: write.mealAdd, 权限: '写', 期: '首期', 说明: '记一餐（可以带照片）。发生时间不传时取照片的拍摄时间，取不到就拒绝写入、返回「需要问时间」和读到的情况；要取当前时间传 --发生时间 now。--餐次 按钟点 时由脚本按发生时间的钟点定餐次。返回里带「记在」（记在今天午餐），和回复要用的「这一餐」（合计、类别份数、缺的类别、这一餐的槽的状态）、「当日」（当天各槽的状态），回复以前不用再查账本。报错里带「怎么改」。--自检-触发第二次 每次必传（自检做了就传结果：没触发传 false；触发了传 true，并带第一次、第二次评估的能量和蛋白四个数），缺了报 schema_invalid。--自检-… 参数记识别自检的结果，只存不算。写入后脚本还判两条单餐线（蛋白低于蛋白节点下限 × 计算体重、纤维低于单餐纤维线，数在 config/calc.json；只对早餐、午餐判，晚餐记完按全天算、不判单餐线，加餐、睡前不判，条件句不看今天喝没喝过；补发不是当天的餐不判；算不出计算体重时蛋白不判、纤维照判），触发且过了 suggest add 同一套核对（单日上限、所选档上沿、UL、乳过敏）就直接把建议写进当日账本：返回里多一块「建议」，触发了给产品、份数、时间节点（「不限」，不再指向睡前）和一句可以直接说的条件句；被挡的在「挡下的」里写明被什么挡住（给助手看，不给用户念），没触发或没判的「结果」是「无」并带原因。判断全在脚本里，助手不自己判断要不要推荐产品、不说触发线的数。多人同桌按人数平分可传 --进食比例（0～1）和 --份量依据（如 按人数平分（推定）），「分类」「估算」传平分以后的数；更正改了蛋白或纤维时脚本重判这一餐，返回里带「建议复查」。可以带多样性的克数：--多样性-绿叶克数 --多样性-水果克数 --折干豆克数 --折算来源（膳食指南互换 / 食物成分表 / 蛋白折算 / 模型估计），格数由脚本算。晚餐后窗口（钟点表的晚餐、睡前两段）记今天的餐，返回里还多一块「全天建议」：「接下来怎么吃」的逐字行（蛋白没到目标 → 深蓝、纤维没到推荐量 → 浅蓝、都到位 → 「今天都到位了。」），回复里照念，不给明天的建议。另有两处收紧：当天要有晚餐记录才做全天计算（只有睡前、没有晚餐不触发）；全天建议写入时，当天还没兑付的单餐建议自动标「已被替换」（返回里「已被替换」一栏），单日上限的名额跟着让出来。返回里还带「回复稿」：逐行的回复文字，段落固定（【这一餐】四行 →【今天的能量】一行，晚餐为【今天到现在】三行 →【深蓝 / 浅蓝】→【接下来怎么吃】），开头一句确认留给助手，其余照抄、不改写不删段；「接下来怎么吃」由脚本随本命令写进 data/饮食建议.jsonl（同一天取最新一条，最多 2 行，只说食物类别和份数），不再需要别的命令' },
   'meal precheck': { run: compute.mealPrecheckCmd, 权限: '只读', 期: '首期辅助', 说明: '记一餐预检（只读）：识别以前先拿照片拍摄时间和归餐结果，读不到时间好把「时间」并进那一轮追问。参数：--照片（可多次），或 --发生时间 + --时间来源（用户说了时间时）；可选 --确认日期。返回「结果」三选一：有时间（带发生时间、时间来源、记在、归属日期、归到）/ 需要确认日期（照片早于前天，带「回复原话」）/ 需要问时间（带原因、读到的情况、默认记在这一天）。判断和 meal add 写入是同一份；不建目录、不写文件' },
@@ -48,12 +66,16 @@ const COMMANDS = {
   'check-ul': { run: compute.checkUlCmd, 权限: '只读', 期: '首期', 说明: '某一天的 UL 核对（只算不写；未制定 UL 的项不比较）' },
   plan: { run: compute.planCmd, 权限: '只读', 期: '首期', 说明: '前 6 天（不含今天）的逐日材料（只算不写）：每天是否够两餐（完整日 = 至少两次正餐打卡，加餐、深蓝浅蓝不算）、正餐数、三条的段、每餐蛋白 / 膳食纤维估算与时间、深蓝浅蓝打卡时间和份数、多样性格数。只给材料，不下结论；写「明天怎么调整」先跑它。示例名 bw week 已被第二期周报占用，所以叫 plan' },
   pace: { run: compute.paceCmd, 权限: '只读', 期: '首期', 说明: '建档「节奏」一问的三档问话（只算不写，不读 data/）。参数：--性别 --身高 --当前体重 --活动档 --目标体重。按现有三档规则现算每档「每天少吃约 X 千卡」（平衡热量 − 档位中点取整），问话逐字在返回的「问话」里（A/B/C 按少吃从小到大，末行「之后随时可以改。」），字母 → 档名的对照在「档」里，选完映射成 --所选档；不写周数、不写每周减重量。目标体重 ≥ 当前体重时不出三档（「方向」是 维持或增重，由助手问想维持还是增重）；没有减重空间时「没有减重空间」是 true，说明在「说明」里' },
-  'plan add': { run: write.planAdd, 权限: '写', 期: '首期', 说明: '落盘「明天怎么调整」：六块各一行一个 --参数（--能量 --蛋白 --膳食纤维 --明天的深蓝浅蓝 --吃得多样吗 --打卡），一行传一次、可重复，先写的在上；行首可带色标 [hp] / [rg] / [hb] / [mute] / [dim]。依据日期脚本自己算（前 6 天，bw plan 同一份材料）。写入前两道检查：逐行查数值单位词（克 / 千卡 / kcal / 大卡 / 卡路里，命中拒绝）；前 6 天没有完整日时只收「打卡」一块，有完整日时六块每块至少一行。用户确认全天（「今天就这些了」）或主动问「这几天吃得怎么样 / 明天怎么吃」时调用；框架见 references/近7天分析框架.md', },
+  'plan add': { run: write.planAdd, 权限: '写', 期: '首期', 说明: '落盘「明天怎么调整」：六块各一行一个 --参数（--能量 --蛋白 --膳食纤维 --明天的深蓝浅蓝 --吃得多样吗 --打卡），一行传一次、可重复，先写的在上；行首可带色标 [hp] / [rg] / [hb] / [mute] / [dim]。依据日期脚本自己算（前 6 天，bw plan 同一份材料）。写入前两道检查：逐行查数值单位词（克 / 千卡 / kcal / 大卡 / 卡路里，命中拒绝）；前 6 天没有完整日时只收「打卡」一块，有完整日时六块每块至少一行。用户在面板卡或对话里要看「明天的调整建议」时生成（入口在健康面板卡）；框架见 references/近7天分析框架.md', },
   week: { run: compute.weekCmd, 权限: '只读', 期: '第二期', 说明: '周报（只算不写）' },
   month: { run: compute.monthCmd, 权限: '只读', 期: '第二期', 说明: '月报（只算不写）' },
   view: { run: compute.viewCmd, 权限: '写', 期: '首期', 说明: '手动兜底：重新生成派生文件和健康面板数据。平时写入命令成功后已经自动重建，不必运行；健康面板打不开、数据文件丢了或内容不对时运行一次，结果和自动重建一样' },
-  validate: { run: compute.validateCmd, 权限: '只读', 期: '首期', 说明: '校验 data/ 里的全部记录' }
+  validate: { run: compute.validateCmd, 权限: '只读', 期: '首期', 说明: '校验当前用户 data/ 里的全部记录' }
 };
+
+function exportCmd(ctx, opts) {
+  return require('./lib/export').exportCmd(ctx, opts);
+}
 
 // 带连字符的写法，和上面等价
 const ALIASES = {
@@ -70,7 +92,12 @@ const ALIASES = {
   'suggest-add': 'suggest add',
   'suggest-status': 'suggest status',
   'suggest-list': 'suggest list',
-  'rules-add': 'rules add'
+  'rules-add': 'rules add',
+  'user-list': 'user list',
+  'user-current': 'user current',
+  'user-use': 'user use',
+  'user-new': 'user new',
+  'user-delete': 'user delete'
 };
 
 function suggestList(ctx, opts) {
@@ -81,9 +108,9 @@ function helpCmd() {
   // 第二期命令：已经写好，但第二期才启用。列出来是让人知道有这些命令，首期的对话不调用。
   const second = Object.keys(COMMANDS).filter((name) => COMMANDS[name].期 === '第二期');
   return {
-    说明: '每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。参数都写成 --参数名 值；值里有空格或特殊符号时用单引号包住。不要走标准输入传数据。用户数据只由本脚本读写。权限为「写」的命令（init、view 除外）写入成功后自动重建派生文件和健康面板，返回里带「查看页已更新」和「查看页」（健康面板文件的路径，键名沿用旧名）；「查看页已更新」是 false 时记录已经写入，回复照常，另加一句返回里「回复时加一句」的那句话。',
+    说明: '每个命令输出一行 JSON：成功 {ok: true, data: …}，失败 {ok: false, error: {code, message, 详情}}。参数都写成 --参数名 值；值里有空格或特殊符号时用单引号包住。不要走标准输入传数据。用户数据只由本脚本读写。权限为「写」的命令（init、view、user use/new/delete 除外）写入成功后自动重建派生文件和健康面板，返回里带「查看页已更新」和「查看页」（健康面板文件的路径，根目录下唯一一份，键名沿用旧名）；「查看页已更新」是 false 时记录已经写入，回复照常，另加一句返回里「回复时加一句」的那句话。多用户：每个命令输出的 data 里都带「用户」（{短码, 昵称}，没有当前用户时是 null）和「用户数」；两人及以上时记录类回复第一行写「记在 A 名下」（A 取输出里的昵称，不凭记忆）。',
     分期: '「期」为第二期的命令已经写好，但第二期才启用，首期不调用：' + second.join('、'),
-    数据目录: '数据目录的位置由 lib/datadir.js 决定：--data-dir（只给测试用）→ 环境变量 BWH_DATA_DIR → ~/.bwh/settings.json 的 data_dir → 插件里的默认值 ~/BWH健康记录',
+    数据目录: '数据根目录的位置由 lib/datadir.js 决定：--data-dir（只给测试用）→ 环境变量 BWH_DATA_DIR → ~/.bwh/settings.json 的 data_dir → 插件里的默认值 ~/BWH健康记录。根目录下有 用户.json（注册表）、VERSION（布局版本 2.0）、健康面板.html（唯一的外壳）和 用户/<昵称>_<短码>/ 文件夹；命令默认作用于当前用户（最后一次拍的身份卡）。写入命令没有当前用户时报 NO_CURRENT_USER，请用户拍身份卡。',
     命令: Object.keys(COMMANDS).map((name) => ({ 命令: name, 期: COMMANDS[name].期, 权限: COMMANDS[name].权限, 说明: COMMANDS[name].说明 })),
     详情: 'scripts/README.md'
   };
@@ -106,6 +133,71 @@ function emit(obj, code) {
   process.exitCode = code;
 }
 
+// ———— 调用日志（说明 3.2） ————
+function newCallId() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return 'CALL-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '-' + crypto.randomBytes(2).toString('hex');
+}
+
+// 附带文件：参数里指向的真实文件。图片只记路径（脱敏）、大小、sha256；非图片 ≤64KB 记原样内容，超过记大小+sha256。
+function collectAttached(parsed) {
+  const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif', '.bmp']);
+  const out = [];
+  const seen = new Set();
+  const values = parsed.pos.slice();
+  for (const v of Object.values(parsed.opts)) {
+    if (Array.isArray(v)) values.push(...v);
+    else if (v !== undefined && v !== null) values.push(v);
+  }
+  for (const val of values) {
+    if (typeof val !== 'string' || !val || val.length > 500) continue;
+    let st = null;
+    try {
+      st = fs.statSync(val);
+    } catch (e) { continue; }
+    if (!st.isFile() || seen.has(val)) continue;
+    seen.add(val);
+    try {
+      const ext = path.extname(val).toLowerCase();
+      const home = require('os').homedir();
+      const shown = val.startsWith(home) ? '~' + val.slice(home.length) : val;
+      if (IMAGE_EXT.has(ext)) {
+        const data = fs.readFileSync(val);
+        out.push({ 路径: shown, 字节: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex') });
+      } else if (st.size <= 64 * 1024) {
+        out.push({ 路径: shown, 字节: st.size, 内容: fs.readFileSync(val, 'utf8') });
+      } else {
+        const data = fs.readFileSync(val);
+        out.push({ 路径: shown, 字节: st.size, sha256: crypto.createHash('sha256').update(data).digest('hex'), 说明: '超过 64 KB，只记大小和 sha256' });
+      }
+    } catch (e) { /* 读不了的跳过 */ }
+  }
+  return out;
+}
+
+// 日志写哪个 日志/：有当前用户写用户文件夹；没有写根目录（不进任何人的导出包）。export --用户 用被点名用户的。
+// bw user * 是「管账号」的操作，不是谁的记录：一律写根目录日志（根目录日志不进任何人的导出包；
+// 多用户说明 9.7：一个人的包里不能有另一个人的昵称 / 短码）。
+function logDirFor(ctx, cmdName, data) {
+  if (cmdName.indexOf('user ') === 0) return path.join(ctx.rootDir, '日志');
+  if (cmdName === 'export' && data && data.用户 && data.用户.短码) {
+    const entry = (ctx.registry.用户 || []).find((u) => u.短码 === data.用户.短码);
+    if (entry) return path.join(ctx.rootDir, ...entry.目录.split('/'), '日志');
+  }
+  if (ctx.dataDir) return path.join(ctx.dataDir, '日志');
+  return path.join(ctx.rootDir, '日志');
+}
+
+function pluginVersion() {
+  try {
+    const res = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+    return typeof res.version === 'string' ? res.version : '未知';
+  } catch (e) {
+    return '未知';
+  }
+}
+
 function main() {
   const parsed = a.parseArgv(process.argv.slice(2));
   const opts = parsed.opts;
@@ -125,17 +217,102 @@ function main() {
   if (schema.版本 !== datadir.DATA_VERSION) {
     throw new datadir.DataError('internal_version_mismatch', 'config/schema.json 的版本和数据层支持的不一致', { schema: schema.版本, 数据层: datadir.DATA_VERSION });
   }
+
+  // —— 多用户：定位链找到的是数据根目录；从注册表取当前用户，dataDir = 当前用户文件夹 ——
+  let rootDir = null;
   let dataDir = null;
   let dataDirSource = null;
+  let registry = null;
+  let layoutMigrated = false;
+  let layoutCreated = null;
   if (def.权限 === '只读' || def.权限 === '写') {
     const resolved = datadir.resolveDataDir(opts, SKILL_DIR);
-    dataDir = resolved.dir;
+    rootDir = resolved.dir;
     dataDirSource = resolved.来源;
+    // 不在这里建布局：建布局是 init / user new 的事。旧单用户目录会在 ensureLayout 里自动迁移；
+    // 不存在的目录交给命令自己处理（写入命令经 NO_CURRENT_USER 或各自原来的「不存在」报错）。
+    const layout = users.ensureLayout(rootDir, { create: false, skillDir: SKILL_DIR });
+    if (layout) {
+      registry = layout.注册表;
+      layoutMigrated = layout.迁移;
+      layoutCreated = layout.新建;
+      const entry = (registry.用户 || []).find((u) => u.短码 === registry.当前) || null;
+      if (entry) dataDir = users.userDirOf(rootDir, entry);
+    }
   }
-  const ctx = { skillDir: SKILL_DIR, schema, dataDir, dataDirSource };
-  const data = def.run(ctx, opts);
+  const rows = registry ? users.summaries(rootDir, registry) : [];
+  const curRow = registry && registry.当前 ? rows.find((r) => r.短码 === registry.当前) || null : null;
+  const ctx = {
+    skillDir: SKILL_DIR,
+    schema,
+    rootDir,
+    dataDir,
+    dataDirSource,
+    registry,
+    layoutVersion: rootDir ? users.layoutVersionOf(rootDir) : null,
+    layoutCreated,
+    userCode: curRow ? curRow.短码 : null,
+    user: curRow ? { 短码: curRow.短码, 昵称: curRow.昵称 } : null,
+    userCount: rows.length
+  };
+
+  // —— 调用日志：命令结束（成功、失败、异常）写一行；写日志出错不影响结果 ——
+  const callStart = Date.now();
+  const callId = newCallId();
+  const attached = collectAttached(parsed);
+  store.startCapture();
+  let result = 'ok';
+  let errorInfo = null;
+  let data = null;
+  try {
+    // 写入命令（例外见 NO_CURRENT_OK）没有当前用户：报 NO_CURRENT_USER 并附名单，助手请用户拍身份卡
+    if (def.权限 === '写' && !NO_CURRENT_OK.has(cmd.name) && !ctx.dataDir) {
+      throw users.noCurrentUserError(ctx);
+    }
+    data = def.run(ctx, opts);
+    if (layoutMigrated && data && typeof data === 'object') {
+      data = Object.assign({}, data, {
+        迁移: true,
+        迁移说明: '升级后改成了按人存放，你的记录都在。家里其他人要用，拍各自的身份卡就行。'
+      });
+    }
+  } catch (e) {
+    result = e instanceof datadir.DataError ? 'error' : 'crash';
+    errorInfo = e instanceof datadir.DataError
+      ? { code: e.code, message: e.message }
+      : { code: 'internal_error', message: e && e.message ? String(e.message) : String(e), 异常: e && e.name ? String(e.name) : null, 堆栈前10行: e && e.stack ? String(e.stack).split('\n').slice(0, 10) : null };
+    throw e;
+  } finally {
+    const writtenIds = store.stopCapture();
+    try {
+      const out = { id: callId, 开始时间: users.localIso(new Date(callStart)), 耗时ms: Date.now() - callStart, 子命令: cmd.name, 参数: process.argv.slice(2), 附带文件: attached, 结果: result, 写入id: writtenIds, 输出字节: null, 插件版本: pluginVersion(), 数据格式版本: datadir.DATA_VERSION };
+      if (errorInfo) out.错误 = errorInfo;
+      // user delete 的日志只记短码，不记昵称（多用户说明 6）：报错话里嵌着昵称，日志层把 message 拿掉
+      if (cmd.name === 'user delete') {
+        let code = data && data.已删除 ? data.已删除.短码 : null;
+        if (!code && ctx.registry) {
+          const hit = users.findUser(users.summaries(ctx.rootDir, ctx.registry), a.one(opts, '用户'));
+          code = hit ? hit.短码 : null;
+        }
+        out.参数 = ['user', 'delete', '--用户', code || '<目标短码>', a.has(opts, '确认码') ? '--确认码 <已核验>' : '(第一步)'];
+        if (errorInfo) out.错误 = { code: errorInfo.code };
+      }
+      // 只读命令不在一个还不存在的目录里建 日志/（「只读不建目录」照旧）；写命令在已经有数据的地方照旧落日志。
+      // 例外：写命令因为没有当前用户被挡下（ctx.dataDir 是 null）时，根目录可能还不存在——这时不建目录、不落日志，
+      // 否则一次失败的写入会顺手建出数据根目录，违背「不建目录」。
+      const ld = logDirFor(ctx, cmd.name, data);
+      if (fs.existsSync(ld) || (def.权限 === '写' && ctx.dataDir)) log.append(ld, out);
+    } catch (e) { /* 写日志失败绝不影响命令结果 */ }
+  }
   // 写入成功才走到这里（写入失败在 def.run 里抛错）。重建失败不往外抛，只在返回里标出来：记录已经写进 data/。
-  emit({ ok: true, data: def.权限 === '写' && !NO_AUTO_REBUILD.has(cmd.name) ? Object.assign({}, data, rebuild.afterWrite(ctx)) : data }, 0);
+  // 「用户」以命令自己的返回为准（export --用户 / user delete 指的不是当前用户），命令没给才补当前用户。
+  const withUser = (rootDir && def.权限 !== '无')
+    ? Object.assign({}, data, {
+        用户: data && data.用户 !== undefined ? data.用户 : ctx.user,
+        用户数: data && data.用户数 !== undefined ? data.用户数 : ctx.userCount
+      })
+    : data;
+  emit({ ok: true, data: def.权限 === '写' && !NO_AUTO_REBUILD.has(cmd.name) ? Object.assign({}, withUser, rebuild.afterWrite(ctx)) : withUser }, 0);
 }
 
 try {

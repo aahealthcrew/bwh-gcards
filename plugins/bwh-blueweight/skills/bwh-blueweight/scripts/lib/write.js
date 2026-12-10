@@ -13,6 +13,7 @@ const photos = require('./photos');
 const q = require('./query');
 const { nowIso, dayStart, makeId, today, addDays, belongDate } = require('./time');
 const a = require('./args');
+const users = require('./users');
 const targets = require('./targets');
 const ledger = require('./ledger');
 const weightLib = require('./weight');
@@ -338,6 +339,15 @@ function profileSet(ctx, opts) {
     }
   }
   const changed = applyProfileFlags(body, opts);
+  // 多用户：昵称本机唯一（去首尾空格、不分大小写）。改成别人在用的名字拒绝（新建用户在 users.js 里查重）。
+  if (a.has(opts, '昵称') && String(a.one(opts, '昵称')).trim() && ctx.registry && ctx.rootDir) {
+    const want = String(a.one(opts, '昵称')).trim().toLowerCase();
+    const others = users.summaries(ctx.rootDir, ctx.registry).filter((r) => r.短码 !== ctx.userCode);
+    const hit = others.find((r) => r.昵称 !== null && String(r.昵称).trim().toLowerCase() === want);
+    if (hit) {
+      throw new DataError('user_exists', '「' + a.one(opts, '昵称') + '」是本机另一位用户在用的昵称：请换一个。本机已有：' + others.map((r) => r.昵称 || r.短码).join('、'), null);
+    }
+  }
   if (!a.has(opts, '体重来源')) {
     // 体重来源：脚本自动填，不用调用方传——第一次建档「建档」，以后改档案「身份卡对话」。
     // 体重联动写的快照由 weightAdd 自己写「体重卡」，不走这里

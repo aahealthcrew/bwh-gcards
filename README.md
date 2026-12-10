@@ -20,12 +20,13 @@
 | BWH-BLUEWEIGHT-05 | 药物卡 | 二期 |
 | BWH-BLUEWEIGHT-06 | 运动记录卡 | 二期 |
 | BWH-BLUEWEIGHT-07 | 体重卡 | 已开放 |
+| BWH-BLUEWEIGHT-08 | 健康面板卡（看状态） | 已开放 |
 
 ## 安装
 
 写给用户，也写给 AI 助手：下面三种方式任选其一，装进所用助手的技能目录。
 
-1. **SkillHub（推荐）**：在 [SkillHub](https://skillhub.cn) 搜索 `bwh-blueweight`（发布者 BlueWellnessHub），或者直接对助手说一句「从 SkillHub 安装 bwh-blueweight」。
+1. **SkillHub（推荐）**：请根据 https://skillhub.cn/install/skillhub.md，安装 @user_a85cb51f/bwh-blueweight。
 2. **从 GitHub 手动安装**：把本仓库 `plugins/bwh-blueweight/skills/bwh-blueweight/` **整个文件夹**复制到所用助手的技能目录。常见位置：Claude Code `~/.claude/skills/`、Cursor `~/.cursor/skills/`、Codex `~/.codex/skills/`、Gemini CLI `~/.gemini/skills/`；其他助手（WorkBuddy 等）以各自的说明为准。各工具的技能目录位置以官方文档为准。
 3. **Claude Code 插件**：在 Claude Code 会话里执行：
 
@@ -36,7 +37,20 @@
 
 **前提**：本机有 Node.js 18 或更高（记录脚本只用 Node 自带模块，没有 npm 依赖）。
 
-**装好以后**：按所用助手的方式刷新技能或新开一个对话，然后拍**身份卡**照片开始建档；拍**营养卡**记一餐；拍**深蓝卡 / 浅蓝卡**做产品打卡；拍**体重卡**记体重。记录写入成功后，健康面板（本地 HTML）会自动更新，路径由助手告诉你。
+**装好以后**：按所用助手的方式刷新技能或新开一个对话。
+
+## 怎么用
+
+每张卡只管一件事，拍下发给助手就行：
+
+- **启动卡（BWH-BLUEWEIGHT-00）**：第一次用。拍下发给助手装上技能；装好后说「装好了」，按提示回答几个问题，建好你的档案。
+- **身份卡（BWH-BLUEWEIGHT-01）**：家里多一个人要用，或者换人记录。写上昵称拍下发给助手：新昵称给这个人新建档案，已有昵称换成这个人来记录。平时想改档案，直接说（比如「目标体重改成 ＿＿ 公斤」）。
+- **营养卡（BWH-BLUEWEIGHT-02）**：记一餐。吃之前先拍饭菜，有空时把这张卡和饭菜照片一起发给助手；几餐、一整天的照片可以一起发。
+- **深蓝卡 / 浅蓝卡（BWH-BLUEWEIGHT-03 / 04）**：产品打卡。喝一份，拍一次这张卡。
+- **体重卡（BWH-BLUEWEIGHT-07）**：记体重。拍下这张卡发给助手，再说一句今天的体重。
+- **健康面板卡（BWH-BLUEWEIGHT-08）**：看状态。只发这张卡给助手，回复今天营养进度的面板。
+
+记录写入成功后，健康面板（本地 HTML）会自动更新，路径由助手告诉你。
 
 ## 数据只存本地
 

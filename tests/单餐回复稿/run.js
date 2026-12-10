@@ -11,7 +11,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const h = require('../helpers');
-const { assert: _a, ok, fail, suite, path: P, readSkill } = h;
+const { assert: _a, ok, fail, suite, path: P, readSkill, ud } = h;
 const PANEL_LIB = require(P.join(h.SKILL_DIR, 'scripts', 'lib', 'panel.js'));
 const t = suite('单餐回复稿测试');
 const test = t.test;
@@ -307,7 +307,7 @@ test('接下来怎么吃由 meal add 写进 data/饮食建议.jsonl；重建查�
   assert.ok(r.饮食建议.行.every((l) => !l.includes('深蓝') && !l.includes('浅蓝')), '食物行不出现产品（上面已说过的产品不重复）');
   assert.ok(r.饮食建议.行.every((l) => !/克|千卡/.test(l)), '只说食物类别和份数，不说克数千卡');
   // 重建前后逐字节一致
-  const dataFile = P.join(dir, '派生', '查看页数据.js');
+  const dataFile = P.join(ud(dir), '派生', '查看页数据.js');
   const before = fs.readFileSync(dataFile, 'utf8');
   ok(['view', '--data-dir', dir], env);
   const after = fs.readFileSync(dataFile, 'utf8');
