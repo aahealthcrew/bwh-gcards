@@ -234,8 +234,11 @@ test('⑥ 健康面板：外壳和数据文件分开，不引外链，页面脚�
   assert.deepStrictEqual(data.日期列表, ['2026-12-03']);
   const meals = data.账本['2026-12-03'].已摄入.各餐;
   assert.deepStrictEqual(meals.map((x) => x.识别), ['两图午餐']);
-  assert.deepStrictEqual(meals[0].照片, ['照片/2026-12-03/1210_午餐_01.jpg']);
-  assert.ok(fs.existsSync(path.join(ud(dir), ...meals[0].照片[0].split('/'))), '照片应当在数据目录里');
+  // 照片路径相对面板外壳（R1 甲-1：带用户文件夹前缀），按前缀在磁盘上找得到
+  const mealRel = meals[0].照片;
+  const prefix = path.relative(dir, ud(dir)).split(path.sep).join('/');
+  assert.deepStrictEqual(mealRel, ['照片/2026-12-03/1210_午餐_01.jpg'].map((f) => prefix + '/' + f));
+  assert.ok(fs.existsSync(path.join(dir, ...mealRel[0].split('/'))), '照片按外壳相对路径应当在磁盘上');
   assert.deepStrictEqual(data.产品服用['2026-12-03'].map((x) => x.产品), ['深蓝']);
   ok(['validate', '--data-dir', dir]);
 });
@@ -1124,7 +1127,7 @@ test('产品卡写入层 ②：浅蓝这一天记满单日上限，再拍一张�
   ok(['validate', '--data-dir', dir]);
 });
 
-test('产品卡写入层 ③：档案里标了乳过敏，拍深蓝卡拒绝写入，报错话是「档案里标了乳过敏，不建议喝深蓝」；浅蓝不拦', (root) => {
+test('产品卡写入层 ③：档案里标了乳过敏，拍深蓝卡拒绝写入，报错话是「档案里记着乳过敏，深蓝含乳，这一份没有记。」；浅蓝不拦', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const base = profileBaseArgs(dir);
   base[base.indexOf('--过敏-乳') + 1] = 'true';
@@ -1138,8 +1141,9 @@ test('产品卡写入层 ③：档案里标了乳过敏，拍深蓝卡拒绝写�
 
   // 有照片、时间取自照片：照样被拒
   const e = fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard], 'allergy_conflict');
-  assert.strictEqual(e.message, '档案里标了乳过敏，不建议喝深蓝');
-  assert.deepStrictEqual(e.详情, { 产品: '深蓝', 过敏: '乳', 回复原话: '档案里标了乳过敏，不建议喝深蓝。这一份没有记。' });
+  // 陈述产品事实，不用「不建议」（R1 丙-5）
+  assert.strictEqual(e.message, '档案里记着乳过敏，深蓝含乳，这一份没有记。');
+  assert.deepStrictEqual(e.详情, { 产品: '深蓝', 过敏: '乳', 回复原话: '档案里记着乳过敏，深蓝含乳，这一份没有记。' });
   // 不记账：记录文件是空的，照片没存
   assert.strictEqual(productFileText(dir), '');
   assert.deepStrictEqual(photoList(dir), []);
@@ -1214,8 +1218,8 @@ test('产品卡没有拍摄时间：先问时间，用户回答后要完成写�
   ok(['profile', 'set', '--data-dir', dir, '--过敏-乳', 'true', '--变更说明', '测试改档案']);
   const deepCard2 = noTimeCard('no-time-deep-2');
   const e2 = fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard2], 'allergy_conflict');
-  assert.strictEqual(e2.message, '档案里标了乳过敏，不建议喝深蓝');
-  assert.deepStrictEqual(e2.详情, { 产品: '深蓝', 过敏: '乳', 回复原话: '档案里标了乳过敏，不建议喝深蓝。这一份没有记。' });
+  assert.strictEqual(e2.message, '档案里记着乳过敏，深蓝含乳，这一份没有记。');
+  assert.deepStrictEqual(e2.详情, { 产品: '深蓝', 过敏: '乳', 回复原话: '档案里记着乳过敏，深蓝含乳，这一份没有记。' });
   fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝'], 'allergy_conflict');
   fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard2, '--发生时间', '2026-12-04T09:00:00+08:00', '--时间来源', '用户说明'], 'allergy_conflict');
   // 浅蓝和乳过敏无关：没有拍摄时间，照旧先问时间
@@ -1316,9 +1320,9 @@ test('产品卡更正：每一次更正都查单日上限（只改时间也查�
   ok(['profile', 'set', '--data-dir', dir, '--过敏-乳', 'true', '--变更说明', '测试改档案'], { BWH_NOW: '2026-12-03T21:00:10+08:00' });
   const midway = productFileText(dir);
   const photos3 = photoList(dir);
-  const allergyWords = '档案里标了乳过敏，不建议喝深蓝。这一条没有更正。';
+  const allergyWords = '档案里记着乳过敏，深蓝含乳，这一条没有更正。';
   const e3 = fail3(correctArgs(lightPrev.id, ['--产品', '深蓝']), 'allergy_conflict');
-  assert.strictEqual(e3.message, '档案里标了乳过敏，不建议喝深蓝');
+  assert.strictEqual(e3.message, '档案里记着乳过敏，深蓝含乳，这一条没有更正。');
   assert.deepStrictEqual(e3.详情, { 产品: '深蓝', 过敏: '乳', 回复原话: allergyWords });
   fail3(correctArgs(lightPrev.id, ['--产品', '深蓝', '--发生时间', at(P, 21, 0), '--时间来源', '用户说明']), 'allergy_conflict');
   assert.strictEqual(productFileText(dir), midway, '被拒绝的更正不得写入');
@@ -2478,7 +2482,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   assert.ok(skill.includes('多拍了一张用 `correct --撤销 true`'), 'SKILL.md 里缺少撤销那一句');
   // 两道检查挡在写入这一层，细则里要写明
   for (const s of [
-    '档案里标了乳过敏，不建议喝深蓝。这一份没有记。', // 乳过敏的报错话
+    '档案里记着乳过敏，深蓝含乳，这一份没有记。', // 乳过敏的报错话
     '深蓝今天已经记满 3 份，这一份没有记。', // 单日上限的报错话
     '浅蓝同理（4 份）',
     '乳过敏先查，在问时间之前', // 过敏直接拒，不问时间
@@ -3884,15 +3888,19 @@ test('健康面板和摘要文件：产品卡的照片显示出来，页头「�
   assert.strictEqual(served.时间来源, '照片时间');
   const lite = ok(servedArgs(dir, '浅蓝', at(16)), clock).记录;
 
-  // 数据文件里带着照片的路径
+  // 数据文件里带着照片的路径：R1 甲-1 起照片路径相对面板外壳（带用户文件夹前缀），按前缀在磁盘上能找到文件
   const { data, html } = viewData(dir);
-  assert.deepStrictEqual(data.账本[D].已摄入.各餐[0].照片, meal.照片);
-  assert.deepStrictEqual(data.产品服用[D].map((p) => [p.产品, p.照片]), [['深蓝', served.照片], ['浅蓝', []]]);
+  const prefix = path.relative(dir, ud(dir)).split(path.sep).join('/');
+  const shellRel = (f) => prefix + '/' + f;
+  const mealRel = data.账本[D].已摄入.各餐[0].照片;
+  assert.deepStrictEqual(mealRel, meal.照片.map(shellRel));
+  for (const f of mealRel) assert.ok(fs.existsSync(path.join(dir, ...f.split('/'))), '照片按外壳相对路径应能找到文件：' + f);
+  assert.deepStrictEqual(data.产品服用[D].map((p) => [p.产品, p.照片]), [['深蓝', served.照片.map(shellRel)], ['浅蓝', []]]);
 
   // 页面上：饭的照片、产品卡的照片都是小图（路径按段转义，和 photoSrc 一样）
   const page = renderViewPage(dir);
   const src = (rel) => rel.split('/').map(encodeURIComponent).join('/');
-  assert.deepStrictEqual(page.findAll((e) => e.tag === 'img').map((i) => [i.src, i.alt]), [[src(meal.照片[0]), '午餐的照片'], [src(served.照片[0]), '深蓝卡的照片']]);
+  assert.deepStrictEqual(page.findAll((e) => e.tag === 'img').map((i) => [i.src, i.alt]), [[src(mealRel[0]), '午餐的照片'], [src(shellRel(served.照片[0])), '深蓝卡的照片']]);
   // 每一张表都包在一层 .table-wrap 里（宽过屏幕时在这一层里左右滑动）
   const tables = page.findAll((e) => e.tag === 'table');
   const wraps = page.findAll((e) => e.tag === 'div' && e.className === 'table-wrap');
@@ -4861,6 +4869,47 @@ const TRIG_EST_LOW = [300, 12, 40, 10, 3];   // 蛋白 12（低于 24）、纤�
 const TRIG_EST_EQ = [300, 24, 40, 10, 8];    // 正好在线上：都不触发
 const TRIG_EST_HIGH = [300, 30, 40, 10, 10]; // 都高于线：不触发
 
+test('只说钟点默认今天：--钟点 由脚本按当前时间算日期——已过去的钟点记当天、凌晨说昨晚的记归属日那天、还没到的返回需要问时间；和 --发生时间 / --时间来源 互斥；precheck 和 product add 是同一份判断', (root) => {
+  const dir = path.join(root, '钟点默认今天');
+  ok(courseProfileArgs(dir));
+  const mealBase = ['meal', 'add', '--data-dir', dir, '--餐次', '按钟点', '--识别', '豆浆鸡蛋', '--能量', '300', '--蛋白', '15', '--碳水', '40', '--脂肪', '8', '--膳食纤维', '4', '--来源', '文字', '--自检-触发第二次', 'false'];
+  const nowA = { BWH_NOW: '2026-12-15T08:05:00+08:00' };
+  // 08:05 说「08:00」→ 当天 08:00、用户说明、按钟点定成早餐
+  const r = ok([...mealBase, '--钟点', '08:00'], nowA);
+  assert.strictEqual(r.记录.发生时间, '2026-12-15T08:00:00+08:00');
+  assert.strictEqual(r.记录.时间来源, '用户说明');
+  assert.strictEqual(r.记录.餐次, '早餐');
+  assert.strictEqual(r.归属日期, '2026-12-15');
+  assert.strictEqual(r.记在, '今天早餐');
+  // 02:30 说「23:00」→ 归属日前一天（12-15）的 23:00，归到睡前
+  const r2 = ok([...mealBase, '--钟点', '23:00'], { BWH_NOW: '2026-12-16T02:30:00+08:00' });
+  assert.strictEqual(r2.记录.发生时间, '2026-12-15T23:00:00+08:00');
+  assert.strictEqual(r2.记录.餐次, '睡前');
+  assert.strictEqual(r2.归属日期, '2026-12-15');
+  assert.strictEqual(r2.归到, '睡前');
+  // 钟点还没到 → time_required，详情带钟点
+  const e = fail([...mealBase, '--钟点', '09:00'], 'time_required', nowA);
+  assert.strictEqual(e.详情.钟点, '09:00');
+  assert.ok(e.message.includes('还没到'));
+  // 和 --发生时间 / --时间来源 互斥（互斥检查在入口最前面，三件套也卡）；写法不对报 invalid_arg
+  fail([...mealBase, '--钟点', '08:00', '--发生时间', 'now', '--时间来源', '用户说明'], 'invalid_arg', nowA);
+  fail([...mealBase, '--钟点', '08:00', '--时间来源', '用户说明'], 'invalid_arg', nowA);
+  fail([...mealBase, '--钟点', '24:70'], 'invalid_arg', nowA);
+  // precheck 同一份判断：有时间带算好的发生时间；还没到给需要问时间
+  const p = ok(['meal', 'precheck', '--data-dir', dir, '--钟点', '07:30'], nowA);
+  assert.strictEqual(p.结果, '有时间');
+  assert.strictEqual(p.发生时间, '2026-12-15T07:30:00+08:00');
+  assert.strictEqual(p.时间来源, '用户说明');
+  const p2 = ok(['meal', 'precheck', '--data-dir', dir, '--钟点', '09:00'], nowA);
+  assert.strictEqual(p2.结果, '需要问时间');
+  assert.ok(p2.原因.includes('还没到'));
+  // product add 同一份判断
+  const pr = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--钟点', '07:40'], nowA);
+  assert.strictEqual(pr.记录.发生时间, '2026-12-15T07:40:00+08:00');
+  assert.strictEqual(pr.记录.时间来源, '用户说明');
+  assert.strictEqual(pr.算在, '早餐');
+});
+
 test('单餐建议的触发线：蛋白、纤维各三条边界（低于/正好/高于）；加餐、睡前、补发不判；计算体重算不出时蛋白不判、纤维照判；建议写进账本、返回带条件句', (root) => {
   const now = { BWH_NOW: NOW };
   const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00';
@@ -5082,8 +5131,10 @@ test('体重卡：拍卡报一个数记一条，回复复述数字、日期和�
   assert.deepStrictEqual(r.回复.比上次, { 差: -1, 上次日期: '2026-12-01' });
   assert.strictEqual(r.回复.这是第一条, false);
   assert.strictEqual(r.回复.距目标, 14);
-  assert.strictEqual(r.回复.进度, 7);
-  assert.deepStrictEqual(r.回复.起点, { 日期: '2026-12-01', 体重: 75 });
+  // 起点锚体重序列（R1 甲-2）：当前目标（建档时设的）之后第一条有效体重记录 = 这一条 74，出处标「目标设定后首次称重」；
+  // 进度按起点 74 算，刚记下时是 0（旧口径起点取建档快照 75、进度 7，已随甲-2 改）
+  assert.strictEqual(r.回复.进度, 0);
+  assert.deepStrictEqual(r.回复.起点, { 日期: '2026-12-02', 体重: 74, 出处: '目标设定后首次称重' });
   assert.strictEqual(r.回复.到目标了, null);
   // 联动：0.4 kg 的变化不到阈值，目标不变
   assert.strictEqual(r.联动.已更新, false);
@@ -5097,12 +5148,12 @@ test('体重卡：拍卡报一个数记一条，回复复述数字、日期和�
   ]);
   assert.strictEqual(w.参考体重, 74.5, '参考体重 = 最近 7 天每日值的平均');
   assert.deepStrictEqual(w.基准体重, { 体重: 75, 来源: '建档', 生效日期: '2026-12-01' });
-  assert.deepStrictEqual(w.起点, { 体重: 75, 日期: '2026-12-01' });
+  assert.deepStrictEqual(w.起点, { 体重: 74, 日期: '2026-12-02', 出处: '目标设定后首次称重' });
   assert.strictEqual(w.目标, 60);
   assert.strictEqual(w.方向, '减重');
   assert.deepStrictEqual(w.当前, { 日期: '2026-12-02', 体重: 74, 体脂率: null });
   assert.strictEqual(w.距目标, 14);
-  assert.strictEqual(w.进度, 7);
+  assert.strictEqual(w.进度, 0);
   assert.deepStrictEqual(w.上次变化, { 差: -1, 日期: '2026-12-02', 上次日期: '2026-12-01' });
   assert.strictEqual(w.记录天数, 1);
   assert.strictEqual(w.连续记录周数, 1);
@@ -5404,6 +5455,84 @@ test('体重卡附加：更正、撤销照常——改体重必须带单位；�
   assert.strictEqual(list.记录.filter((x) => x.id === r2.记录.id).length, 0, '撤销的记录不再列出');
   const w = readWeightDerived(dir);
   assert.strictEqual(w.每日值.find((d) => d.日期 === '2026-12-08'), undefined, '撤销后当天没有每日值');
+});
+
+test('体重卡：单位存疑先问后写——kg 超 130 没带 --单位确认 拒绝写入返回 unit_confirm，带了才写；没说单位超出公斤合理带（25～130）也先问；斤不用确认；更正成 kg 超 130 同一道', (root) => {
+  const dir = path.join(root, '单位确认');
+  weightProfile(dir);
+  // 明确 kg、数超过 130：没带 --单位确认 → unit_confirm，不写入
+  const e1 = fail(['weight', 'add', '--data-dir', dir, '--体重', '135', '--报数单位', 'kg', '--读数来源', '用户说'], 'unit_confirm');
+  assert.strictEqual(e1.详情.回复原话, '这个数是公斤还是斤？说一声我再记。');
+  assert.strictEqual(e1.详情.报的数, 135);
+  assert.strictEqual(ok(['list', '--data-dir', dir, '--类型', '体重']).记录.length, 0, '拒绝时不写入');
+  // 没说单位、超出公斤合理带（按斤正合适）→ unit_confirm
+  const e2 = fail(['weight', 'add', '--data-dir', dir, '--体重', '135', '--读数来源', '用户说'], 'unit_confirm');
+  assert.ok(e2.详情.情况.includes('按斤理解正合适'));
+  // 用户确认是公斤 → 带 --单位确认 true 写入
+  const r = ok(['weight', 'add', '--data-dir', dir, '--体重', '135', '--报数单位', 'kg', '--单位确认', 'true', '--读数来源', '用户说',
+    '--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r.记录.体重, 135);
+  // 确认参数不越过硬范围：500 kg 带 --单位确认 一样拒（10～400 kg）
+  fail(['weight', 'add', '--data-dir', dir, '--体重', '500', '--报数单位', 'kg', '--单位确认', 'true', '--读数来源', '用户说'], 'weight_out_of_range');
+  // 斤从来不用确认：270 斤 = 135 kg 直接写
+  const r2 = ok(['weight', 'add', '--data-dir', dir, '--体重', '270', '--报数单位', '斤', '--读数来源', '用户说',
+    '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明']);
+  assert.strictEqual(r2.记录.体重, 135);
+  // 更正成 kg 超 130：同一道。原记录（74）没触发过联动快照，所以只复查、不恢复基准
+  const dir2 = path.join(root, '单位确认更正');
+  weightProfile(dir2);
+  const w0 = ok(WP(dir2, 74, '2026-12-02'));
+  fail(['correct', '--data-dir', dir2, '--id', w0.记录.id, '--体重', '135', '--报数单位', 'kg'], 'unit_confirm');
+  const c = ok(['correct', '--data-dir', dir2, '--id', w0.记录.id, '--体重', '135', '--报数单位', 'kg', '--单位确认', 'true']);
+  assert.strictEqual(c.记录.体重, 135);
+  assert.strictEqual(c.联动复查.可判, true);
+  assert.strictEqual(c.联动复查.满足, true, '更正成 135 后参考体重远超基准 75');
+  assert.strictEqual(c.联动复查.已恢复基准, undefined, '原记录没触发过联动快照，不恢复基准');
+});
+
+test('体重卡：错记触发联动后更正——追加「更正恢复」快照把基准恢复为更正后序列的参考体重（期望值由平行目录的 bw 自然触发算出，旧快照不动）；起点改锚体重序列（目标设定后首次称重）；「目标先不变」不撤恢复快照', (root) => {
+  const dir = path.join(root, '更正恢复');
+  weightProfile(dir, 62); // 身高 160、建档 62（2026-12-01）
+  // 错记：135 kg → BMI 远超基准 → 自动追加快照、基准被抬到 135
+  const bad = ok(['weight', 'add', '--data-dir', dir, '--体重', '135', '--报数单位', 'kg', '--单位确认', 'true', '--读数来源', '用户说',
+    '--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-02T09:00:00+08:00' });
+  assert.strictEqual(bad.联动.已更新, true, '135 触发联动，基准被污染');
+  // 更正为 135 斤 = 67.5 kg：按更正后的序列重算，追加「更正恢复」快照
+  const c = ok(['correct', '--data-dir', dir, '--id', bad.记录.id, '--体重', '135', '--报数单位', '斤'], { BWH_NOW: '2026-12-04T10:00:00+08:00' });
+  assert.strictEqual(c.记录.体重, 67.5);
+  assert.strictEqual(c.联动复查.已恢复基准, true, '更正的这条当初触发过联动，恢复基准');
+  // 恢复到多少由「从没错记过」的平行目录算（不手算）：同一序列，67.5 对建档 62 的 BMI 差过 1，联动自然触发、基准落在参考体重上
+  const dir2 = path.join(root, '平行没错记');
+  weightProfile(dir2, 62);
+  const clean = ok(['weight', 'add', '--data-dir', dir2, '--体重', '135', '--报数单位', '斤', '--读数来源', '用户说',
+    '--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明'], { BWH_NOW: '2026-12-02T09:00:00+08:00' });
+  assert.strictEqual(clean.联动.已更新, true, '没错记过的序列自然触发联动');
+  assert.strictEqual(clean.联动.触发, '阈值');
+  assert.strictEqual(c.联动复查.恢复到, clean.联动.新基准体重, '恢复值 = 平行目录按现有规则算出的基准体重');
+  // 旧快照不动、新快照追加（自动快照的当前体重是当时的参考体重，不是记录值：bad.联动.新基准体重 就是它）
+  const snaps = fs.readFileSync(path.join(ud(dir), 'data', '档案.jsonl'), 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l)).filter((r) => r.类型 === '档案');
+  const polluted = snaps.filter((r) => r.触发 === '阈值' || r.触发 === 'BMI 跨线');
+  assert.strictEqual(polluted.length, 1, '被污染的旧快照原样保留');
+  assert.strictEqual(polluted[0].当前体重, bad.联动.新基准体重, '旧快照的值就是错记触发时的参考体重');
+  const restored = snaps.filter((r) => r.触发 === '更正恢复');
+  assert.strictEqual(restored.length, 1, '追加了一条更正恢复快照');
+  assert.strictEqual(restored[0].当前体重, c.联动复查.恢复到);
+  assert.ok(restored[0].变更说明.indexOf('按更正后的记录恢复基准体重') === 0, '变更说明照规定的写法');
+  // 起点改锚体重序列：更正后的那条，不再是被污染的快照
+  const w = readWeightDerived(dir);
+  assert.deepStrictEqual(w.起点, { 体重: 67.5, 日期: '2026-12-02', 出处: '目标设定后首次称重' });
+  assert.strictEqual(w.开始日期, '2026-12-01');
+  assert.ok(JSON.stringify(w.起点).indexOf('135') < 0, '起点不取被污染的快照值');
+  const w2 = readWeightDerived(dir2);
+  assert.deepStrictEqual(w2.起点, { 体重: 67.5, 日期: '2026-12-02', 出处: '目标设定后首次称重' }, '平行目录的起点同一个口径');
+  // 之后再记一条，回复里的起点照实说
+  const later = ok(WP(dir, 67.4, '2026-12-05'), { BWH_NOW: '2026-12-05T09:00:00+08:00' });
+  assert.deepStrictEqual(later.回复.起点, { 日期: '2026-12-02', 体重: 67.5, 出处: '目标设定后首次称重' });
+  // 「目标先不变」：最后一条基准更新是恢复快照时不往前撤（撤了会回到被污染的旧基准）
+  const hold = ok(['weight', 'add', '--data-dir', dir, '--目标不变', 'true'], { BWH_NOW: '2026-12-06T09:00:00+08:00' });
+  assert.ok(hold.联动.原因 && hold.联动.原因.includes('恢复'), '恢复快照不撤：' + hold.联动.原因);
+  const profNow = ok(['profile', 'get', '--data-dir', dir], { BWH_NOW: '2026-12-06T09:00:00+08:00' }).档案;
+  assert.strictEqual(profNow.当前体重, c.联动复查.恢复到, '基准停在恢复值上');
 });
 
 test('体重卡：删掉派生重建，派生/体重.json 逐字节一致；健康面板体重区块随记录走', (root) => {

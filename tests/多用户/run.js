@@ -413,6 +413,56 @@ test('查看页：换人后根目录外壳指向新用户的数据文件；两�
   assert.strictEqual(d1.data.用户.多用户, false);
 });
 
+// R1 甲-1：照片路径相对面板外壳（带 用户/<昵称>_<短码>/ 前缀）。两位用户、中文昵称、
+// 数据根目录带中文和空格（第二遍跑 BWH_TEST_TMP 时整个临时目录都在中文 + 空格路径下）；
+// 生成面板后解析出每个照片地址，确认磁盘上文件存在；换人后外壳换指向、各自前缀不变。
+test('两位用户的照片路径相对外壳：数据文件里的照片带 用户/<昵称>_<短码>/ 前缀、磁盘上找得到；中文昵称、路径带中文和空格；换人后外壳换指向、各自前缀不变', (root) => {
+  const dir = path.join(root, '数据 目录');
+  const photo = (name, dt) => { const f = path.join(root, name + '.jpg'); fs.writeFileSync(f, makeJpeg(dt, name)); return f; };
+  const mealPhoto = (img) => ['meal', 'add', '--data-dir', dir, '--餐次', '早餐', '--识别', '豆浆鸡蛋',
+    '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1',
+    '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'];
+  go(['user', 'new', '--data-dir', dir, '--昵称', '小明'], { BWH_NOW: '2026-12-01T09:00:00+08:00' });
+  go(profileArgs(dir, '小明'), { BWH_NOW: '2026-12-01T09:05:00+08:00' });
+  go(mealPhoto(photo('早餐原图_小明', '2026:12:03 08:10:00')), { BWH_NOW: '2026-12-03T09:00:00+08:00' });
+  go(['user', 'new', '--data-dir', dir, '--昵称', '小红'], { BWH_NOW: '2026-12-03T09:30:00+08:00' });
+  go(profileArgs(dir, '小红'), { BWH_NOW: '2026-12-03T09:35:00+08:00' });
+  go(mealPhoto(photo('午餐原图_小红', '2026:12:03 12:30:00')), { BWH_NOW: '2026-12-03T13:00:00+08:00' });
+
+  // 注册表条目不带昵称（昵称在各自的档案里），按目录名 用户/<昵称>_<短码> 对
+  const codeOf = (name) => {
+    const e = reg(dir).用户.find((u) => u.目录.split('/').pop().startsWith(name + '_'));
+    assert.ok(e, '注册表里有 ' + name);
+    return e.短码;
+  };
+  const codeA = codeOf('小明');
+  const codeB = codeOf('小红');
+  const dirA = udir(dir, codeA);
+  const dirB = udir(dir, codeB);
+  const shellSrc = () => decodeURIComponent(/^<script src="([^"]+)" charset="utf-8"><\/script>$/m.exec(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'))[1]);
+  const readData = (uDir) => h.parseViewData(fs.readFileSync(path.join(uDir, '派生', '查看页数据.js'), 'utf8'));
+  const check = (uDir, name, code) => {
+    const data = readData(uDir);
+    const prefix = path.relative(dir, uDir).split(path.sep).join('/');
+    assert.strictEqual(prefix, path.posix.join('用户', name + '_' + code), '前缀 = 用户/<昵称>_<短码>');
+    const rels = data.账本['2026-12-03'].已摄入.各餐[0].照片;
+    assert.ok(rels.length >= 1, name + ' 的这一餐带照片');
+    for (const f of rels) {
+      assert.ok(f.startsWith(prefix + '/'), '照片路径带用户文件夹前缀：' + f);
+      assert.ok(fs.existsSync(path.join(dir, ...f.split('/'))), '照片按外壳相对路径应能找到：' + f);
+    }
+  };
+  // 当前是 小红：外壳指向小红的数据文件；两人的数据文件照片都带各自前缀
+  assert.ok(shellSrc().includes(path.posix.join('用户', '小红_' + codeB, '派生', '查看页数据.js')), '外壳指向当前用户');
+  check(dirA, '小明', codeA);
+  check(dirB, '小红', codeB);
+  // 换回 小明：外壳换指向，两人的数据文件各自前缀不变
+  go(['user', 'use', '--data-dir', dir, '--用户', '小明'], { BWH_NOW: '2026-12-03T14:00:00+08:00' });
+  assert.ok(shellSrc().includes(path.posix.join('用户', '小明_' + codeA, '派生', '查看页数据.js')), '换人后外壳指向新当前用户');
+  check(dirA, '小明', codeA);
+  check(dirB, '小红', codeB);
+});
+
 // ---------- 注册表损坏（说明 9.9） ----------
 
 test('注册表损坏：自动按用户文件夹扫描重建，当前置空；重建后拍身份卡（user use）能定回当前', (root) => {

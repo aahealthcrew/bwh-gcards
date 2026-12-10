@@ -11,7 +11,7 @@ const store = require('./store');
 const { validateRecord } = require('./schema');
 const photos = require('./photos');
 const q = require('./query');
-const { nowIso, dayStart, makeId, today, addDays, belongDate } = require('./time');
+const { nowIso, dayStart, makeId, today, addDays, belongDate, parseDt } = require('./time');
 const a = require('./args');
 const users = require('./users');
 const targets = require('./targets');
@@ -100,6 +100,15 @@ function assertValid(schema, type, rec) {
 //   { kind: 'need', 原因, extra, 读到的情况, 默认记在这一天 } —— 没有可用的时间
 // 只抛两类输入错误：--发生时间 和 --时间来源 必须成对；照片文件不存在。
 function resolveEventTimeDecision(opts, photoFiles) {
+  // --钟点 和 --发生时间 / --时间来源 互斥：放在最前面卡住，不然下面 --发生时间 的分支会把它盖过去（R1 甲-3）
+  if (a.has(opts, '钟点')) {
+    if (a.has(opts, '发生时间')) {
+      throw new DataError('invalid_arg', '--钟点 和 --发生时间 不能同时传：用户只说了钟点传 --钟点 HH:MM；说了日期或「昨天 / 补」才传 --发生时间', { 参数: '钟点' });
+    }
+    if (a.has(opts, '时间来源')) {
+      throw new DataError('invalid_arg', '--钟点 不带 --时间来源：钟点来自用户说明，脚本自动标', { 参数: '钟点' });
+    }
+  }
   if (a.has(opts, '发生时间')) {
     const dt = a.parseDtArg(a.one(opts, '发生时间'), '--发生时间');
     if (!a.has(opts, '时间来源')) {
@@ -113,6 +122,24 @@ function resolveEventTimeDecision(opts, photoFiles) {
   // 记一餐专用的「读到的情况」：没有照片时只有一句说明，有照片时在下面读照片的地方填上
   let readInfo = { 照片: null, 说明: '这一次没有传 --照片，脚本没有读照片' };
   const need = (原因, extra) => ({ kind: 'need', 原因, extra: extra || null, 读到的情况: readInfo, 默认记在这一天: today() });
+  // 用户只说钟点、没说日期：日期由脚本算，不让助手自己推（R1 甲-3）。
+  // 取当前归属日（凌晨 4 点日界线）里该钟点的那一时刻：已经过去（不晚于现在）就用它，时间来源标「用户说明」；
+  // 还没到（钟点晚于现在）按缺时间处理，照原规则问一句。
+  // 用户说了「昨天」「补」或具体日期的按补发，由助手算好日期传 --发生时间，不走这里。
+  // 互斥检查已在本函数入口做过，这里只处理格式和日期推算。
+  if (a.has(opts, '钟点')) {
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(a.one(opts, '钟点')).trim());
+    if (!m) {
+      throw new DataError('invalid_arg', '--钟点 写成 HH:MM（24 小时制），例如 08:05', { 参数: '钟点', 值: a.one(opts, '钟点') });
+    }
+    const hh = String(Number(m[1])).padStart(2, '0');
+    const mi = String(Number(m[2])).padStart(2, '0');
+    const candidate = parseDt(belongDate(nowIso()) + 'T' + hh + ':' + mi + ':00');
+    if (candidate && q.compareTime(candidate, nowIso()) <= 0) {
+      return { kind: 'ok', 发生时间: candidate, 时间来源: '用户说明' };
+    }
+    return need('用户说的钟点还没到（' + hh + ':' + mi + '，现在是 ' + nowIso().slice(11, 16) + '）', { 钟点: hh + ':' + mi });
+  }
   if (photoFiles.length) {
     const first = photoFiles[0];
     if (!fs.existsSync(first) || !fs.statSync(first).isFile()) {
@@ -1181,7 +1208,7 @@ function alldaySameAsPrevious(ctx, dataDir, date, newSugId) {
 
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '时间来源', '确认日期', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', ...SELF_CHECK_FLAGS]);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '钟点', '时间来源', '确认日期', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', ...SELF_CHECK_FLAGS]);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -1432,10 +1459,12 @@ function assertNoProductAllergy(ctx, all, 产品, 尾巴) {
   const allergy = profile && profile.过敏;
   for (const key of (calc.产品过敏 || {})[产品] || []) {
     if (allergy && allergy[key] === true) {
-      throw new DataError('allergy_conflict', '档案里标了' + key + '过敏，不建议喝' + 产品, {
+      // 陈述产品事实，不用「不建议」这类说法（R1 丙-5）：「档案里记着乳过敏，深蓝含乳，这一份没有记。」
+      const 话 = '档案里记着' + key + '过敏，' + 产品 + '含' + key + '，' + 尾巴;
+      throw new DataError('allergy_conflict', 话 + '。', {
         产品,
         过敏: key,
-        回复原话: '档案里标了' + key + '过敏，不建议喝' + 产品 + '。' + 尾巴 + '。'
+        回复原话: 话 + '。'
       });
     }
   }
@@ -1464,7 +1493,7 @@ function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴, excludeId) 
 }
 
 function productAdd(ctx, opts) {
-  a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '时间来源', '确认日期']);
+  a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '钟点', '时间来源', '确认日期']);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -1573,17 +1602,29 @@ function productAdd(ctx, opts) {
 // 用户带 --目标不变 true 是「目标先不变」：追加一条恢复原基准的快照，下次满足条件前不再自动更新（压制见 lib/weight.js）。
 // 参考体重到达目标体重时问一次要不要换目标：14 天以内问过就不重复问（记录上的「问换目标」标记）。
 
-// 数和单位。合理范围是防手误的技术边界，不是健康判断，数写在这里：
-//   kg 的合理范围 25～300（成年人能出现的数）；没传 --报数单位 时按 kg 理解，
-//   数字超出这个范围、除以 2 又落回范围里（明显像「斤」）→ 不写入，返回 unit_confirm 让助手问一句「是公斤还是斤？」；
-//   传了 --报数单位 就照传的换算（斤 ÷ 2），换算后超出 schema 的 10～400 拒绝写入。
-const WEIGHT_KG_PLAUSIBLE = { 最小: 25, 最大: 300 };
+// 数和单位。合理范围是防手误的技术边界，不是健康判断，数写在这里（R1 丙-1 收紧：问清再写）：
+//   没说单位：按 kg 理解的带是 25～130；数字超出这个带、按斤理解（÷2 后在 25～300）→ unit_confirm，
+//   先问「是公斤还是斤？」，用户回答前不写入（体重卡细则写明了这个顺序）；
+//   说了 kg：130 以上的数也要 --单位确认 true 才写入——挡「用户没说单位、助手按 kg 理解就传 --报数单位 kg」的那类
+//   （斤 → ÷2，130 以上的斤换算完还在人的范围里，不需要确认）；
+//   说了斤：÷2 后超出 schema 的 10～400 拒绝写入。
+const WEIGHT_KG_PLAUSIBLE = { 最小: 25, 最大: 130 };
+const WEIGHT_CONVERTED_PLAUSIBLE = { 最小: 25, 最大: 300 };
 
 function weightOutOfRange(raw, unit) {
   return new DataError('weight_out_of_range', '这个数换算以后不在合理范围（10～400 kg），没有写入。请和用户核对数字', {
     报的数: raw,
     报数单位: unit || null,
     回复原话: '这个数我想再核对一下：' + raw + (unit === '斤' ? ' 斤' : ' kg') + '，没有记错吧？'
+  });
+}
+
+// 单位存疑：拒绝写入，让助手先问「是公斤还是斤？」，回答前不写（丙-1 的硬时序，脚本也挡一层）。
+function unitConfirm(raw, 情况) {
+  return new DataError('unit_confirm', '先问用户这个数是公斤还是斤，回答前不写入：' + 情况, {
+    报的数: raw,
+    情况,
+    回复原话: '这个数是公斤还是斤？说一声我再记。'
   });
 }
 
@@ -1601,16 +1642,16 @@ function resolveWeightValue(opts) {
   }
   if (unitArg === 'kg') {
     if (raw < 10 || raw > 400) throw weightOutOfRange(raw, 'kg');
+    if (raw > WEIGHT_KG_PLAUSIBLE.最大 && !a.flagBool(opts, '单位确认', false)) {
+      throw unitConfirm(raw, '传了 --报数单位 kg，数超出了没说单位时可按 kg 理解的带（25～130）：先问用户一句，用户确认是公斤后带上 --单位确认 true 再写入');
+    }
     return { 体重: raw, 报数单位: 'kg' };
   }
-  // 没说单位：按 kg 理解；明显像「斤」的先问一句，不猜
+  // 没说单位：按 kg 理解的带是 25～130；超出、按斤理解（÷2）又落回人的范围 → 先问一句，不猜
   const asKg = raw >= WEIGHT_KG_PLAUSIBLE.最小 && raw <= WEIGHT_KG_PLAUSIBLE.最大;
-  const asJin = raw / 2 >= WEIGHT_KG_PLAUSIBLE.最小 && raw / 2 <= WEIGHT_KG_PLAUSIBLE.最大;
+  const asJin = raw / 2 >= WEIGHT_CONVERTED_PLAUSIBLE.最小 && raw / 2 <= WEIGHT_CONVERTED_PLAUSIBLE.最大;
   if (!asKg && asJin) {
-    throw new DataError('unit_confirm', '这个数按 kg 理解超出了合理范围、按斤理解正合适，先问用户一句再记，不猜', {
-      报的数: raw,
-      回复原话: '这个数是公斤还是斤？说一声我再记。'
-    });
+    throw unitConfirm(raw, '这个数按 kg 理解超出了合理范围（25～130）、按斤理解正合适');
   }
   if (!asKg) throw weightOutOfRange(raw, null);
   return { 体重: raw, 报数单位: 'kg' };
@@ -1726,7 +1767,7 @@ function reachTargetAsk(ctx, all, link, now) {
 }
 
 function weightAdd(ctx, opts) {
-  a.checkAllowed(opts, ['体重', '体脂率', '腰围', '报数单位', '读数来源', '发生时间', '时间来源', '确认日期', '照片', '照片类别', '更新目标', '目标不变']);
+  a.checkAllowed(opts, ['体重', '体脂率', '腰围', '报数单位', '单位确认', '读数来源', '发生时间', '时间来源', '确认日期', '照片', '照片类别', '更新目标', '目标不变']);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -1810,13 +1851,14 @@ function weightAdd(ctx, opts) {
     };
     if (base && base.方向 !== '维持' && typeof base.目标体重 === 'number' && cur && typeof cur.体重 === 'number') {
       res.回复.距目标 = weightLib.round2(Math.abs(base.目标体重 - cur.体重));
-      const start = weightLib.startPoint(all);
+      // 起点锚体重序列（R1 甲-2）：extra 传这条刚写的记录，回复里的起点和写入后重建的派生一致
+      const start = weightLib.startPoint(all, rec);
       if (start && typeof start.体重 === 'number' && start.体重 !== base.目标体重) {
         const raw = base.方向 === '增重'
           ? (cur.体重 - start.体重) / (base.目标体重 - start.体重)
           : (start.体重 - cur.体重) / (start.体重 - base.目标体重);
         if (Number.isFinite(raw)) res.回复.进度 = Math.round(Math.min(Math.max(raw, 0), 1) * 100);
-        res.回复.起点 = { 日期: start.日期, 体重: start.体重 };
+        res.回复.起点 = { 日期: start.日期, 体重: start.体重, 出处: start.出处 };
       }
     }
     res.回复.到目标了 = ask.到达 ? { 问: ask.问, 原话: ask.原话, 上次问过: ask.上次问过 || null } : null;
@@ -1827,11 +1869,16 @@ function weightAdd(ctx, opts) {
   try {
     if (目标不变) {
       const timeline = weightLib.baselineOf(all).时间线;
-      const autoIdx = [...timeline].map((it, i) => ({ it, i })).filter((x) => x.it.r.触发 === '阈值' || x.it.r.触发 === 'BMI 跨线' || x.it.r.触发 === '用户要求').map((x) => x.i);
+      // 可撤回的自动更新：阈值 / BMI 跨线 / 用户要求 / 更正恢复。「更正恢复」是最后一条时不撤：
+      // 往前恢复会回到被污染的旧基准（更正恢复本身就是把基准修回正确值的快照）
+      const autoIdx = [...timeline].map((it, i) => ({ it, i })).filter((x) => x.it.r.触发 === '阈值' || x.it.r.触发 === 'BMI 跨线' || x.it.r.触发 === '用户要求' || x.it.r.触发 === '更正恢复').map((x) => x.i);
       if (!autoIdx.length) {
         res.联动.原因 = '没有可以撤回的体重联动更新';
       } else {
         const idx = autoIdx[autoIdx.length - 1];
+        if (timeline[idx].r.触发 === '更正恢复') {
+          res.联动.原因 = '最后一条基准体重更新是更正记录后的恢复（按更正后的记录算的），不再往前恢复';
+        } else {
         const restoreTo = idx > 0 ? timeline[idx - 1].r.当前体重 : null;
         if (typeof restoreTo !== 'number') {
           res.联动.原因 = '找不到原基准体重（撤回的那条之前没有更早的档案），没法恢复';
@@ -1843,6 +1890,7 @@ function weightAdd(ctx, opts) {
             变更说明: '用户说「目标先不变」：恢复原基准体重 ' + weightLib.round2(restoreTo) + ' kg（当时参考体重 ' + weightLib.round1(link.参考体重 === null ? restoreTo : link.参考体重) + '）'
           }, now);
           res.联动 = { 已更新: true, 撤回: true, 快照: snap.id, 恢复到: weightLib.round2(restoreTo), 说明: '已恢复原基准体重，下次再次满足条件前不再自动更新' };
+        }
         }
       }
     } else if (更新目标) {
@@ -2229,7 +2277,7 @@ function correctRecord(ctx, opts) {
     饮食: ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     日确认: ['完整', '日期', '时间来源'],
     产品服用: ['产品', '关联建议', '取消关联建议', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
-    体重: ['体重', '报数单位', '体脂率', '腰围', '读数来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    体重: ['体重', '报数单位', '单位确认', '体脂率', '腰围', '读数来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     补剂: ['名称', '成分', '清空成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '清空停用日期', '来源', '时间来源', '照片', '照片类别', '清空照片'],
     建议: ['归属日期', '范围', '状态', '缺口', '清空缺口', '食物建议', '清空食物建议', '产品建议', '清空产品建议', '依据', '发生时间'],
     建议状态变更: ['新状态', '替代编号', '清空替代编号', '原因']
@@ -2314,6 +2362,10 @@ function correctRecord(ctx, opts) {
       const raw = a.parseNum(a.one(opts, '体重'), '--体重');
       const converted = unit === '斤' ? raw / 2 : raw;
       if (converted < 10 || converted > 400) throw weightOutOfRange(raw, unit);
+      // 更正和写入同一道单位守卫：更正成 kg 的数超出没说单位可按 kg 理解的带时，也要先问过、带 --单位确认 true（丙-1）
+      if (unit === 'kg' && converted > WEIGHT_KG_PLAUSIBLE.最大 && !a.flagBool(opts, '单位确认', false)) {
+        throw unitConfirm(raw, '更正成 kg 的数超出了没说单位时可按 kg 理解的带（25～130）：先问用户一句，用户确认是公斤后带上 --单位确认 true 再更正');
+      }
       rec.体重 = Math.round(converted * 100) / 100;
       rec.报数单位 = unit;
       changed = true;
@@ -2418,9 +2470,14 @@ function correctRecord(ctx, opts) {
   if (type === '饮食' && ['蛋白', '膳食纤维', '餐次', '蛋白节点', '发生时间'].some((k) => a.has(opts, k))) {
     res.建议复查 = rejudgeMealAdvice(ctx, info.dir, all, old, rec);
   }
-  // 体重卡：体重记录更正后带着新数复查联动——只在返回里报告状态，不自动更新基准（那是 weight add 的事）
+  // 体重卡：体重记录更正后带着新数复查联动——只在返回里报告状态，不自动更新基准（那是 weight add 的事）。
+  // 甲-2（R1）：如果当初的联动快照是被这一条触发的（档案里「阈值 / BMI 跨线」快照的记录时间和原记录相同，
+  // weight add 写记录和快照用同一个时刻），用更正后的体重序列按现有参考体重规则重算，
+  // 追加一条「更正恢复」快照把基准体重恢复为重算值——旧快照不动（只追加）；
+  // 重算值和当前基准一致时也照样追加，保证读取时以最新快照为准。回复里多一句告知（复述数，不评价）。
   if (type === '体重' && ['体重', '体脂率', '腰围', '发生时间'].some((k) => a.has(opts, k))) {
-    const judge = weightLib.evaluateLinkage(q.withStatus(q.loadData(info.dir).records), null);
+    const allNow = q.withStatus(q.loadData(info.dir).records);
+    const judge = weightLib.evaluateLinkage(allNow, null);
     res.联动复查 = {
       可判: judge.可判,
       满足: Boolean(judge.满足),
@@ -2434,6 +2491,23 @@ function correctRecord(ctx, opts) {
           ? '更正后条件仍满足，但用户说过「目标先不变」，不自动更新'
           : (judge.原因 || '更正后的参考体重没到更新条件，基准体重不变')
     };
+    const triggeredByThis = judge.参考体重 !== null && allNow.some((r) => r.类型 === '档案' && (r.触发 === '阈值' || r.触发 === 'BMI 跨线') && r.记录时间 === old.记录时间);
+    if (triggeredByThis) {
+      try {
+        const snap = appendWeightSnapshot(ctx, info, allNow, {
+          当前体重: judge.参考体重,
+          体重来源: '体重卡',
+          触发: '更正恢复',
+          变更说明: '按更正后的记录恢复基准体重 ' + weightLib.round2(judge.参考体重) + ' kg'
+        }, now);
+        res.联动复查.已恢复基准 = true;
+        res.联动复查.恢复到 = weightLib.round2(judge.参考体重);
+        res.联动复查.快照 = snap.id;
+        res.联动复查.说明 = '更正的这条当初触发过基准体重自动更新，已按更正后的记录把基准体重恢复为 ' + weightLib.round2(judge.参考体重) + ' kg（旧快照没动）。';
+      } catch (e) {
+        res.联动复查.恢复失败 = e && e.message ? e.message : String(e);
+      }
+    }
   }
   // 饮食、产品服用的更正落在晚餐后窗口时，按更正后的数据重写全天建议（「接下来怎么吃」）
   if (type === '饮食' || type === '产品服用') {

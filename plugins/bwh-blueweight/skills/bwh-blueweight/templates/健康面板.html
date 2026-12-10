@@ -2272,7 +2272,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     }
     var kv = el('div', 'kv');
     kv.appendChild(el('span', 'dim', '起点'));
-    kv.appendChild(el('span', null, wt.起点 && wt.起点.体重 !== null && wt.起点.体重 !== undefined ? fmt1(wt.起点.体重) + ' kg · ' + md(wt.起点.日期) + ' 建档' : '—'));
+    kv.appendChild(el('span', null, wt.起点 && wt.起点.体重 !== null && wt.起点.体重 !== undefined ? fmt1(wt.起点.体重) + ' kg · ' + md(wt.起点.日期) + ' ' + (wt.起点.出处 || '建档') : '—'));
     kv.appendChild(el('span', 'dim', '现在'));
     kv.appendChild(el('span', null, fmt1(current.体重) + ' kg'));
     kv.appendChild(el('span', 'dim', '目标'));

@@ -157,7 +157,10 @@ function rebuild(skillDir, userDir, opts) {
   cleanTempFiles(派生, null);
   for (const d of Object.values(dirs)) cleanTempFiles(d, null);
   const template = fs.readFileSync(path.join(skillDir, TEMPLATE), 'utf8');
-  const who = { 短码: opts && opts.短码 ? opts.短码 : null, 用户数: opts && opts.用户数 ? opts.用户数 : 1 };
+  // 目录前缀：从面板外壳（数据根目录）到当前用户文件夹的相对路径（正斜杠）。外壳在根目录、照片在用户文件夹的 照片/ 下，
+  // 查看页数据里的照片路径要带上它才能找到文件（R1 甲-1）；单层布局（数据目录就是用户文件夹）时是空串，不加前缀。
+  const 目录前缀 = path.relative(rootDir, userDir).split(path.sep).join('/');
+  const who = { 短码: opts && opts.短码 ? opts.短码 : null, 用户数: opts && opts.用户数 ? opts.用户数 : 1, 目录前缀 };
   let res = null;
   for (let round = 1; ; round++) {
     const stamp = dataStamp(userDir);
@@ -199,6 +202,37 @@ function rebuildOnce(skillDir, userDir, 派生, dirs, template, rootDir, who) {
   // 「建议」（记录页删了「建议」区块；派生/摘要还在用，page.建议 保留）。周对比的旧开关 BWH_SHOW_WEEK 一并取消。
   delete embedded.周对比;
   delete embedded.建议;
+  // 甲-1（R1）：查看页数据里的照片路径改为相对面板外壳。记录里存的是用户文件夹内的相对路径（照片/…），
+  // 外壳在数据根目录，直接拼会 404；这里只给嵌进查看页数据的副本补上用户文件夹前缀（页面 photoSrc 已按路径段
+  // 做 URL 编码，前缀存原样）。派生/账本、派生/摘要、派生/体重.json 里的照片路径保持记录原样——那些文件在
+  // 用户文件夹里，按原路径就能找到照片；所以这里的副本要单独拷贝，不能动 page 里的对象。
+  if (who.目录前缀) {
+    const prefix = who.目录前缀 + '/';
+    const withPrefix = (list) => (list || []).map((x) => {
+      if (!Array.isArray(x.照片) || !x.照片.length) return x;
+      const copy = JSON.parse(JSON.stringify(x));
+      copy.照片 = copy.照片.map((f) => prefix + f);
+      return copy;
+    });
+    // embedded 和 page 共享各段对象（浅拷贝），这里整段克隆后再改，page（→ 派生/账本、派生/摘要）不受影响
+    const 账本副本 = {};
+    for (const d of Object.keys(embedded.账本 || {})) {
+      const day = embedded.账本[d];
+      if (day && day.已摄入 && Array.isArray(day.已摄入.各餐)) {
+        账本副本[d] = Object.assign({}, day, { 已摄入: Object.assign({}, day.已摄入, { 各餐: withPrefix(day.已摄入.各餐) }) });
+      } else {
+        账本副本[d] = day;
+      }
+    }
+    embedded.账本 = 账本副本;
+    const 产品副本 = {};
+    for (const d of Object.keys(embedded.产品服用 || {})) 产品副本[d] = withPrefix(embedded.产品服用[d]);
+    embedded.产品服用 = 产品副本;
+    const 体重记录副本 = {};
+    const 体重记录 = (embedded.体重 || {}).记录 || {};
+    for (const d of Object.keys(体重记录)) 体重记录副本[d] = withPrefix(体重记录[d]);
+    embedded.体重 = Object.assign({}, embedded.体重, { 记录: 体重记录副本 });
+  }
   const plan = [{ file: path.join(派生, '目标.json'), text: jsonText(ledger.buildGoal(all, params)), label: '派生/目标.json' }];
   // 派生/体重.json（可删可重建）
   plan.push({ file: path.join(派生, '体重.json'), text: jsonText(weight.buildDerived(all)), label: '派生/体重.json' });

@@ -6,16 +6,24 @@
 
 const fs = require('fs');
 const path = require('path');
+const time = require('./time');
 
 const RETENTION_MONTHS = 6;
 
 // 追加一行。logDir 是 日志/ 目录（调用方按当前用户或根目录选好）。任何错误都吞掉。
+// 月文件名和保留期 cutoff 跟记录的 开始时间 走（时间只有 nowIso() 一个来源，BWH_NOW 下跟着走），
+// 保证一行落进它自己 开始时间 的那个月份文件。
 function append(logDir, record) {
   try {
     if (!logDir) return;
     fs.mkdirSync(logDir, { recursive: true });
-    const name = '调用-' + monthKey(new Date()) + '.jsonl';
-    prune(logDir, new Date());
+    let ts = new Date(time.nowIso());
+    if (record && typeof record.开始时间 === 'string' && record.开始时间) {
+      const d = new Date(record.开始时间);
+      if (!isNaN(d.getTime())) ts = d;
+    }
+    const name = '调用-' + monthKey(ts) + '.jsonl';
+    prune(logDir, ts);
     fs.appendFileSync(path.join(logDir, name), JSON.stringify(record) + '\n', { encoding: 'utf8', flag: 'a' });
   } catch (e) {
     // 写日志失败不影响命令：这里什么都不做

@@ -560,7 +560,7 @@ function photoTimeCmd(ctx, opts) {
 // 不建目录、不写文件、不复制照片；判断和 meal add 写入是同一份（write.js 的 mealPrecheckData → resolveEventTimeDecision）。
 // 约 1 秒：只读一张照片的 EXIF，算一次钟点表。
 function mealPrecheckCmd(ctx, opts) {
-  a.checkAllowed(opts, ['照片', '发生时间', '时间来源', '确认日期']);
+  a.checkAllowed(opts, ['照片', '发生时间', '钟点', '时间来源', '确认日期']);
   const photoFiles = a.many(opts, '照片');
   return write.mealPrecheckData(opts, photoFiles, ctx.skillDir);
 }

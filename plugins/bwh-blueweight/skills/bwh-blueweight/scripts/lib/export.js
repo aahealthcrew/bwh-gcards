@@ -10,6 +10,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { DataError, DATA_FILES } = require('./datadir');
+const { nowIso } = require('./time');
 const users = require('./users');
 const store = require('./store');
 const q = require('./query');
@@ -43,8 +44,9 @@ function dosDateTime(d) {
 }
 
 // files: [{ name: '1-记录/data/饮食.jsonl', data: Buffer }]；name 是 UTF-8、正斜杠。
+// now 传入导出时刻（跟 BWH_NOW／当前时间一致，R1 §3.4），zip 条目里的时间戳用它；不传用当前时钟。
 // 返回整个 zip 的 Buffer。
-function writeZip(files) {
+function writeZip(files, now) {
   const chunks = [];
   const central = [];
   let offset = 0;
@@ -52,7 +54,7 @@ function writeZip(files) {
     const nameBuf = Buffer.from(f.name, 'utf8');
     const comp = zlib.deflateRawSync(f.data);
     const crc = crc32(f.data);
-    const { time, date } = dosDateTime(new Date());
+    const { time, date } = dosDateTime(now || new Date());
     const head = Buffer.alloc(30);
     head.writeUInt32LE(0x04034b50, 0);
     head.writeUInt16LE(20, 4); // 解压所需最低版本
@@ -275,9 +277,10 @@ function exportCmd(ctx, opts) {
   }
 
   // 时间范围：用户指定按用户的；只给一个时另一个按同一规则补（起 = 止 6 个月前的同一天，保持「6 个月窗口」）；
-  // 都不给就最近 6 个月
+  // 都不给就最近 6 个月。导出时刻、默认的「止」、文件名和包里的时间都跟 BWH_NOW／当前时间一致（R1 §3.4）
   const 指定 = a.has(opts, '起') || a.has(opts, '止');
-  const todayStr = fmtDay(new Date());
+  const nowAt = new Date(nowIso());
+  const todayStr = fmtDay(nowAt);
   const 止 = a.has(opts, '止') ? a.parseDateArg(a.one(opts, '止'), '--止') : todayStr;
   const 起 = a.has(opts, '起') ? a.parseDateArg(a.one(opts, '起'), '--起') : defaultStart(止);
   if (起 > 止) throw new DataError('invalid_arg', '--起 不能晚于 --止', { 起, 止 });
@@ -285,7 +288,7 @@ function exportCmd(ctx, opts) {
   const 带照片 = a.flagBool(opts, '照片', false);
 
   const files = []; // zip 内容
-  const manifest = { 包格式版本: PACKAGE_VERSION, 导出id: 'EXP-' + stamp(new Date()) + '-' + rand4(), 用户键: target.用户键 === undefined ? null : target.用户键, 导出时间: users.localIso(new Date()), 范围: { 请求起: 起, 请求止: 止, 是否用户指定: 指定, 实际最早: null, 实际最晚: null }, 层: {}, 补带: [], 坏行数: 0 };
+  const manifest = { 包格式版本: PACKAGE_VERSION, 导出id: 'EXP-' + stamp(nowAt) + '-' + rand4(), 用户键: target.用户键 === undefined ? null : target.用户键, 导出时间: users.localIso(nowAt), 范围: { 请求起: 起, 请求止: 止, 是否用户指定: 指定, 实际最早: null, 实际最晚: null }, 层: {}, 补带: [], 坏行数: 0 };
   let actualMin = null;
   let actualMax = null;
   const bump = (d) => {
@@ -463,10 +466,10 @@ function exportCmd(ctx, opts) {
   files.push({ name: 'manifest.json', data: manifestData });
 
   // 写包
-  const zip = writeZip(files);
+  const zip = writeZip(files, nowAt);
   const outDir = path.join(userDir, '导出');
   fs.mkdirSync(outDir, { recursive: true });
-  const outName = 'BWH导出_' + stamp(new Date()) + '_' + rand4() + '.zip';
+  const outName = 'BWH导出_' + stamp(nowAt) + '_' + rand4() + '.zip';
   const outPath = path.join(outDir, outName);
   const tmp = outPath + '.tmp-' + process.pid;
   fs.writeFileSync(tmp, zip);

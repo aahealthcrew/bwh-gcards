@@ -316,10 +316,11 @@ function streakDays(all, today) {
 
 // 开始日期：当前目标（方向 + 目标体重）第一次生效的档案快照的归属日期。
 // 基准体重自动更新不换目标、不改这两个字段，所以不重置开始日期；用户改目标才重置。
-// lib/weight.js 的 startPoint 找的正是「最后一次目标变化」的那条快照——它就是当前目标这一段的起点，直接用它。
+// lib/weight.js 的 targetChangeSnapshot 找「最后一次目标变化」的那条快照。起点改锚体重序列后（R1 甲-2），
+// startPoint 的日期可能是之后第一条称重；开始日期仍取目标生效日，不用起点的日期。
 function startDay(all) {
-  const start = weight.startPoint(all);
-  return start ? start.日期 : null;
+  const timeline = q.profileTimeline(all);
+  return timeline.length ? weight.targetChangeSnapshot(timeline).day : null;
 }
 
 // 第 N 天 = 今天的归属日期 − 开始日期 + 1（开始那天是第 1 天）。开始日期算不出来时是 null。

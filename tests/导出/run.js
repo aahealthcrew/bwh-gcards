@@ -101,12 +101,12 @@ function packageText(zip) {
 
 // 默认时间范围（和 export.js 同一算法）：止 = 今天，起 = 6 个月前的同一天
 function expectedDefaultRange() {
+  // R1 §3.4：导出的默认范围跟 BWH_NOW／当前时间一致，不再用真实时钟
   const pad = (n) => String(n).padStart(2, '0');
-  const fmt = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  const today = fmt(new Date());
+  const today = NOW.slice(0, 10);
   const d = new Date(today + 'T00:00:00');
   d.setMonth(d.getMonth() - 6);
-  return { 起: fmt(d), 止: today };
+  return { 起: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), 止: today };
 }
 
 const t = h.suite('BlueWeight 导出与调用日志测试（批次 11 说明 §6 + 修复回归）');

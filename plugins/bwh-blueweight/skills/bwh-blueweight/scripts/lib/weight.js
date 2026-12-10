@@ -72,18 +72,45 @@ function referenceWeight(daily) {
   return { 参考体重: round2(sum / pool.length), 天数: pool.length, 窗口起: pool[0].日期, 窗口止: pool[pool.length - 1].日期 };
 }
 
-// 起点体重：设定（或最近一次改）目标体重时档案里的体重和日期。
-// 沿档案时间线找目标体重（或目标方向）最后一次变化的快照；一次都没改过就是建档那一条。
-function startPoint(all) {
-  const timeline = q.profileTimeline(all);
-  if (!timeline.length) return null;
+// 当前目标（目标体重或目标方向）最后一次变化的档案快照；一次都没改过就是建档那一条。
+// 「开始日期 / 第 N 天」用它（panel.startDay、buildDerived 的 开始日期）：当前目标第一次生效的那一天。
+function targetChangeSnapshot(timeline) {
   let pick = timeline[0];
   for (let i = 1; i < timeline.length; i++) {
     const prev = timeline[i - 1].r;
     const cur = timeline[i].r;
     if (cur.目标体重 !== prev.目标体重 || cur.目标方向 !== prev.目标方向) pick = timeline[i];
   }
-  return { 体重: typeof pick.r.当前体重 === 'number' ? pick.r.当前体重 : null, 日期: pick.day, 档案记录: pick.r.id };
+  return pick;
+}
+
+// 起点体重：锚真实体重序列，不取档案快照（联动快照被一条错记的体重污染时，起点会被永久带偏——R1 甲-2）。
+// 取「当前目标设定之后第一条有效体重记录」：目标设定 = 最后一次目标变化的快照，它当天及之后的都算（当天多条取最早）；
+// 有效 = 读取时未被更正、未撤销（q.effective），更正过的取更正后的值；只记体脂率、腰围没有体重的记录跳过（起点要体重）。
+// 目标设定之后还没有体重记录时，取建档时用户报的体重，出处标「建档」；有记录时出处标「目标设定后首次称重」。
+// 返回 { 体重, 日期（起点自己的日期）, 出处, 目标设定日（当前目标第一次生效那天，开始日期用）, 体重记录 或 档案记录 }。
+// extra：刚写入、还没落盘重读的一条体重记录（weight add 的回复用），和 evaluateLinkage 的 extra 同一个用法。
+function startPoint(all, extra) {
+  const timeline = q.profileTimeline(all);
+  if (!timeline.length) return null;
+  const pick = targetChangeSnapshot(timeline);
+  let first = null;
+  const consider = (r) => {
+    const day = q.belongDay(r);
+    if (!day || day < pick.day || typeof r.体重 !== 'number') return;
+    if (!first || day < first.day) { first = { r, day }; return; }
+    if (day === first.day) {
+      const c = q.compareTime(r.发生时间, first.r.发生时间);
+      const lineA = r._line === undefined ? -1 : r._line;
+      const lineB = first.r._line === undefined ? -1 : first.r._line;
+      if (c < 0 || (c === 0 && lineA < lineB)) first = { r, day };
+    }
+  };
+  for (const r of q.effective(all, '体重')) consider(r);
+  if (extra) consider(extra);
+  if (first) return { 体重: first.r.体重, 日期: first.day, 出处: '目标设定后首次称重', 目标设定日: pick.day, 体重记录: first.r.id };
+  const firstProfile = timeline[0].r;
+  return { 体重: typeof firstProfile.当前体重 === 'number' ? firstProfile.当前体重 : null, 日期: timeline[0].day, 出处: '建档', 目标设定日: pick.day, 档案记录: firstProfile.id };
 }
 
 // 当前基准体重：当前档案的「当前体重」，带来源和生效日期。
@@ -201,6 +228,7 @@ function buildDerived(all) {
   const daily = dailyValues(all);
   const base = baselineOf(all);
   const link = evaluateLinkage(all);
+  const timeline = q.profileTimeline(all);
   const start = startPoint(all);
   const withWeight = daily.filter((d) => typeof d.体重 === 'number');
   const current = withWeight.length ? withWeight[withWeight.length - 1] : null;
@@ -230,10 +258,11 @@ function buildDerived(all) {
   }
   return {
     每日值: daily.map((d) => ({ 日期: d.日期, 体重: d.体重, 体脂率: d.体脂率, 时间来源: d.时间来源 })),
-    起点: start ? { 体重: start.体重, 日期: start.日期 } : null,
-    // 开始日期：当前目标第一次生效的日期 = 起点（最后一次目标变化）的归属日期。
+    起点: start ? { 体重: start.体重, 日期: start.日期, 出处: start.出处 } : null,
+    // 开始日期：当前目标第一次生效的日期 = 最后一次目标变化那条快照的归属日期。
+    // 起点改锚体重序列后（R1 甲-2），起点的日期可能是之后第一条称重，和开始日期解耦：
     // 基准体重自动更新不换目标、不改目标字段，所以不重置它；面板「第 N 天」用它算（lib/panel.js 的 dayNumber）
-    开始日期: start ? start.日期 : null,
+    开始日期: timeline.length ? targetChangeSnapshot(timeline).day : null,
     参考体重: link.参考体重,
     基准体重: base ? { 体重: base.体重, 来源: base.来源, 生效日期: base.生效日期 } : null,
     待更新: { 满足: Boolean(link.满足 && !link.被撤回压住), 条件满足: Boolean(link.满足), 触发: link.满足 ? link.触发 : null, 被撤回压住: Boolean(link.被撤回压住), 可判: link.可判, 原因: link.原因 },
@@ -249,4 +278,4 @@ function buildDerived(all) {
   };
 }
 
-module.exports = { bmiOf, dailyValues, referenceWeight, startPoint, baselineOf, evaluateLinkage, buildDerived, round1, round2 };
+module.exports = { bmiOf, dailyValues, referenceWeight, startPoint, targetChangeSnapshot, baselineOf, evaluateLinkage, buildDerived, round1, round2 };
