@@ -1,5 +1,5 @@
 'use strict';
-// 导出与调用日志测试。批次 11《用户数据导出 skill 侧开发说明 v1.0》§6 点名的测试 + 0.3.8 后修复处的回归：
+// 导出与调用日志测试。《用户数据导出 skill 侧开发说明 v1.0》§6 点名的测试 + 0.3.8 后修复处的回归：
 //   日志三态与字段（含 输出字节）、日志目录不可写、删掉 日志/ 不影响 validate/账本/面板、保留 6 个月清理；
 //   时间范围（默认 6 个月 / 只给起 / 只给止 / 都给 / 起晚于止 / 档案全量）、更正链补带、坏行全带；
 //   manifest sha256 与逐字节、照片按目录日期切、包内路径脱敏（假家目录）、FAKE_API_KEY 搜不到、
@@ -109,7 +109,7 @@ function expectedDefaultRange() {
   return { 起: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), 止: today };
 }
 
-const t = h.suite('BlueWeight 导出与调用日志测试（批次 11 说明 §6 + 修复回归）');
+const t = h.suite('BlueWeight 导出与调用日志测试（导出说明 §6 + 修复回归）');
 const test = t.test;
 
 // ---------- 日志（说明 §3 / §6.1） ----------
