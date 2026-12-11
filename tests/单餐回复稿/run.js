@@ -3,9 +3,9 @@
 // 测试：单餐回复稿。
 // 测试用假数，没有健康含义。运行：node tests/单餐回复稿/run.js；BWH_TEST_TMP 指定时临时目录建在它下面（和其他三套一样）。
 // 覆盖 17 条：1～5（这一餐 + 深蓝浅蓝各情况）、6（晚餐）、7（加餐 / 产品打卡）、8（睡前无变化）、
-// 9（补发）、10（没体重）、11（correct）、12（措辞约束）、13（接下来怎么吃写入与不出）、14（写法）、15（速查文本）。
-// 第 16 条（meal add 耗时、工具调用次数对比）是实测，不进套件；
-// 第 17 条（原有测试照过）由跑全部四套覆盖。模型测试不跑（留交互界面试）。
+// 9（补发）、10（没体重）、11（correct）、12（措辞约束）、13（接下来怎么吃写入与不出）、14（写法）、15（速查文本）、16（照片按整份估兜底句）。
+// 第 17 条（meal add 耗时、工具调用次数对比）是实测，不进套件；
+// 第 18 条（原有测试照过）由跑全部四套覆盖。模型测试不跑（留交互界面试）。
 
 const assert = require('assert');
 const fs = require('fs');
@@ -38,9 +38,12 @@ function profileArgs(dir, extra) {
 }
 
 function meal(dir, 餐次, name, est, extra, env) {
+  const ex = extra || [];
+  const portion = ex.includes('--份量状态') ? [] : ['--份量状态', '完整'];
+  const source = ex.includes('--来源') ? [] : ['--来源', '文字'];
   const args = ['meal', 'add', '--data-dir', dir, '--餐次', 餐次, '--识别', name,
     '--能量', String(est[0]), '--蛋白', String(est[1]), '--碳水', String(est[2]), '--脂肪', String(est[3]), '--膳食纤维', String(est[4]),
-    '--来源', '文字', '--自检-触发第二次', 'false', ...(extra || [])];
+    ...source, '--自检-触发第二次', 'false', ...portion, ...ex];
   return ok(args, env);
 }
 
@@ -370,6 +373,30 @@ test('速查文本：有「照抄 回复稿」那段；没有「没有建议就�
   assert.ok(bwSrc.includes('回复稿'), 'bw.js 帮助写了回复稿');
   const skill = readSkill('SKILL.md');
   assert.ok(skill.includes('回复稿'), 'SKILL.md 提到回复稿');
+});
+
+// ---------- 16：照片按整份估的兜底句 ----------
+test('照片按整份估（--份量状态 完整）时【这一餐】搭配行后带「按照片里的量估」兜底句；传了进食比例或文字记录不带', (root) => {
+  const dir = path.join(root, '照片兜底');
+  const env = { BWH_NOW: D + 'T12:30:00+08:00' };
+  ok(profileArgs(dir), { BWH_NOW: D + 'T08:00:00+08:00' });
+  const img = path.join(root, '午饭.jpg');
+  fs.writeFileSync(img, h.makeJpeg('2026:12:03 12:00:00', 'reply-fallback'));
+  const full = meal(dir, '午餐', '鸡腿饭', [650, 30, 70, 18, 5], ['--蛋白类', '1', '--主食', '1', '--蔬菜', '1', '--来源', '照片', '--照片', img], env);
+  const FALLBACK = '· 以上按照片里的量估；拍照前吃过的话，告诉我吃了多少，我再改。';
+  const secFull = sectionOf(full.回复稿);
+  assert.deepStrictEqual(sectionLines(full.回复稿, secFull.这一餐), [
+    full.回复稿[secFull.这一餐 + 1], full.回复稿[secFull.这一餐 + 2], full.回复稿[secFull.这一餐 + 3],
+    '搭配：主食、蛋白类、蔬菜都有', FALLBACK
+  ]);
+  // 吃过：带上 --进食比例 和 --份量依据，不再出兜底句
+  const img2 = path.join(root, '晚饭吃过.jpg');
+  fs.writeFileSync(img2, h.makeJpeg('2026:12:03 18:00:00', 'reply-no-fallback'));
+  const eaten = meal(dir, '晚餐', '鸡腿饭', [350, 16, 35, 10, 3], ['--蛋白类', '0.5', '--主食', '0.5', '--来源', '照片', '--照片', img2, '--份量状态', '吃过', '--进食比例', '0.5', '--份量依据', '拍照前已吃约一半', '--发生时间', D + 'T18:00:00+08:00', '--时间来源', '用户说明'], env);
+  assert.strictEqual(sectionLines(eaten.回复稿, sectionOf(eaten.回复稿).这一餐).includes(FALLBACK), false, '传了进食比例的不出兜底句');
+  // 文字记录不出兜底句
+  const textMeal = meal(dir, '加餐', '苹果', [80, 0, 20, 0, 2], ['--水果', '1', '--发生时间', D + 'T15:00:00+08:00', '--时间来源', '用户说明'], env);
+  assert.strictEqual(sectionLines(textMeal.回复稿, sectionOf(textMeal.回复稿).这一餐).includes(FALLBACK), false, '文字记录不出兜底句');
 });
 
 t.done();

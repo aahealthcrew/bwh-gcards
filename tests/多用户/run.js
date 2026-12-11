@@ -57,7 +57,7 @@ function profileArgs(dir, nick, extra) {
 function mealArgs(dir, meal, name, when) {
   return ['meal', 'add', '--data-dir', dir, '--餐次', meal, '--识别', name,
     '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1',
-    '--来源', '文字', '--自检-触发第二次', 'false', '--发生时间', when, '--时间来源', '用户说明'];
+    '--来源', '文字', '--自检-触发第二次', 'false', '--份量状态', '完整', '--发生时间', when, '--时间来源', '用户说明'];
 }
 
 // —— 最小 zip 读取器（按本地文件头顺序扫描 + inflateRawSync） ——
@@ -421,7 +421,7 @@ test('两位用户的照片路径相对外壳：数据文件里的照片带 用�
   const photo = (name, dt) => { const f = path.join(root, name + '.jpg'); fs.writeFileSync(f, makeJpeg(dt, name)); return f; };
   const mealPhoto = (img) => ['meal', 'add', '--data-dir', dir, '--餐次', '早餐', '--识别', '豆浆鸡蛋',
     '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1',
-    '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'];
+    '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false', '--份量状态', '完整'];
   go(['user', 'new', '--data-dir', dir, '--昵称', '小明'], { BWH_NOW: '2026-12-01T09:00:00+08:00' });
   go(profileArgs(dir, '小明'), { BWH_NOW: '2026-12-01T09:05:00+08:00' });
   go(mealPhoto(photo('早餐原图_小明', '2026:12:03 08:10:00')), { BWH_NOW: '2026-12-03T09:00:00+08:00' });

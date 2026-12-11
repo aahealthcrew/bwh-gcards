@@ -25,8 +25,9 @@ function mealArgs(dir, meal, name, est, extra) {
   const rest = extra || [];
   const source = rest.includes('--来源') ? [] : ['--来源', '文字'];
   const selfCheck = rest.includes('--自检-触发第二次') ? [] : ['--自检-触发第二次', 'false'];
+  const portion = rest.includes('--份量状态') ? [] : ['--份量状态', '完整'];
   return ['meal', 'add', '--data-dir', dir, '--餐次', meal, '--识别', name,
-    '--能量', en, '--蛋白', pr, '--碳水', ca, '--脂肪', fa, '--膳食纤维', fi, ...source, ...rest, ...selfCheck];
+    '--能量', en, '--蛋白', pr, '--碳水', ca, '--脂肪', fa, '--膳食纤维', fi, ...source, ...rest, ...selfCheck, ...portion];
 }
 
 // 读出健康面板的外壳（html）、数据文件（js）和数据文件里的数据（data）。
@@ -55,9 +56,9 @@ test('① 同一批记录换个写入顺序，当天的记录相同', (root) => 
   const dirA = path.join(root, '顺序甲');
   const dirB = path.join(root, '顺序乙');
   const entries = [
-    ['meal', 'add', '--餐次', '早餐', '--识别', '早', '--蛋白类', '1', '--主食', '1', '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false'],
-    ['meal', 'add', '--餐次', '午餐', '--识别', '午', '--蛋白类', '2', '--蔬菜', '1', '--能量', '4', '--蛋白', '3', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '2', '--来源', '文字', '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false'],
-    ['meal', 'add', '--餐次', '晚餐', '--识别', '晚', '--蛋白类', '1', '--水果', '1', '--能量', '3', '--蛋白', '2', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T18:30:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false'],
+    ['meal', 'add', '--餐次', '早餐', '--识别', '早', '--蛋白类', '1', '--主食', '1', '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T08:00:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false', '--份量状态', '完整'],
+    ['meal', 'add', '--餐次', '午餐', '--识别', '午', '--蛋白类', '2', '--蔬菜', '1', '--能量', '4', '--蛋白', '3', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '2', '--来源', '文字', '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false', '--份量状态', '完整'],
+    ['meal', 'add', '--餐次', '晚餐', '--识别', '晚', '--蛋白类', '1', '--水果', '1', '--能量', '3', '--蛋白', '2', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字', '--发生时间', '2026-12-03T18:30:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false', '--份量状态', '完整'],
     ['product', 'add', '--产品', '深蓝', '--发生时间', '2026-12-03T15:00:00+08:00', '--时间来源', '用户说明'],
     ['product', 'add', '--产品', '浅蓝', '--发生时间', '2026-12-03T16:00:00+08:00', '--时间来源', '用户说明']
   ];
@@ -251,7 +252,7 @@ test('⑦ 不符合 schema 的写入被拒绝，不留半条记录和孤立照�
   ok(['init', '--data-dir', dir]);
 
   // 缺必填字段
-  fail(['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试食物', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'], 'missing_arg');
+  fail(['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试食物', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false', '--份量状态', '完整'], 'missing_arg');
   // 非法枚举
   fail(mealArgs(dir, '夜宵', '测试食物', [2, 1, 1, 1, 1], ['--来源', '照片', '--照片', img]), 'schema_invalid');
   // 负数
@@ -3652,7 +3653,7 @@ test('识别自检：`--自检-…` 存得下、读得出；缺 `--自检-触发
   const fileBefore = fs.readFileSync(file, 'utf8');
   const noFlag = (name) => ['meal', 'add', '--data-dir', dir, '--餐次', '早餐', '--识别', name,
     '--能量', '3', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '文字',
-    '--发生时间', at(7), '--时间来源', '用户说明'];
+    '--份量状态', '完整', '--发生时间', at(7), '--时间来源', '用户说明'];
   const missing = fail(noFlag('没带自检的一餐'), 'schema_invalid', now);
   assert.deepStrictEqual(missing.详情.参数, ['--自检-触发第二次']);
   assert.ok(missing.详情.怎么改[0].startsWith('--自检-触发第二次 每次必传'), missing.message);
@@ -3712,6 +3713,55 @@ test('识别自检：`--自检-…` 存得下、读得出；缺 `--自检-触发
   fail(snack('不是数字', ['--自检-第一次蛋白', '多']), 'invalid_arg', now);
   fail(snack('不是布尔', ['--自检-触发第二次', '对不上']), 'invalid_arg', now);
   assert.strictEqual(fs.readFileSync(file, 'utf8'), before, '被拒绝的调用不得改动数据文件');
+});
+
+// 「吃剩先问」从细则改成脚本硬卡：--份量状态 每次必传（完整 / 吃过）；传「吃过」没带 --进食比例 拒绝写入、先问拍照前吃了多少；
+// 「拍照前吃了多少」存进数据格式 1.0 已有的 进食比例 / 份量依据，不新增记录字段。
+test('份量状态：漏传或传错报 schema_invalid；--份量状态 吃过 没带 --进食比例 报 eaten_amount_required（不写入、不复制照片）；补齐后写进已有的进食比例和份量依据', (root) => {
+  const dir = path.join(root, 'BWH健康记录');
+  const now = { BWH_NOW: NOW };
+  ok(profileBaseArgs(dir), now);
+  const img = path.join(root, '吃过的午饭.jpg');
+  fs.writeFileSync(img, makeJpeg('2026:12:04 08:30:00', 'eaten-half'));
+  const file = path.join(ud(dir), 'data', '饮食.jsonl');
+  const photoDir = path.join(ud(dir), '照片');
+  const before = fs.readFileSync(file, 'utf8');
+  const base = ['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '米饭鸡腿', '--能量', '400', '--蛋白', '20', '--碳水', '50', '--脂肪', '12', '--膳食纤维', '4',
+    '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'];
+
+  // ① 漏传 --份量状态：取时间以前就报 schema_invalid
+  const missing = fail(base, 'schema_invalid', now);
+  assert.deepStrictEqual(missing.详情.参数, ['--份量状态']);
+  assert.deepStrictEqual(missing.详情.错误, [{ 字段: '份量状态', 问题: '缺少这个字段' }]);
+  assert.ok(missing.详情.怎么改[0].startsWith('--份量状态 每次必传'), missing.message);
+
+  // 非法值：不是「完整 / 吃过」也报 schema_invalid
+  fail([...base, '--份量状态', '半份'], 'schema_invalid', now);
+
+  // ② 传「吃过」没带 --进食比例：报 eaten_amount_required，带「拍照前吃了多少」的回复原话
+  const noRatio = fail([...base, '--份量状态', '吃过'], 'eaten_amount_required', now);
+  assert.ok(noRatio.message.includes('这一餐没有记'), noRatio.message);
+  assert.ok(noRatio.详情.回复原话.includes('拍照前') && noRatio.详情.回复原话.includes('吃了多少'), noRatio.详情.回复原话);
+  assert.deepStrictEqual(noRatio.详情.参数, ['--进食比例', '--份量依据']);
+
+  // 两次拒绝都没写入、没复制照片
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+  assert.strictEqual(fs.existsSync(photoDir) ? fs.readdirSync(photoDir).length : 0, 0);
+
+  // ③ 补齐 --进食比例 + --份量依据：写进已有的两个字段，不新增「份量状态」字段
+  const rec = ok([...base, '--份量状态', '吃过', '--进食比例', '0.5', '--份量依据', '拍照前已吃约一半'], now).记录;
+  assert.strictEqual(rec.进食比例, 0.5);
+  assert.strictEqual(rec.份量依据, '拍照前已吃约一半');
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(rec, '份量状态'), false, '记录里不新增份量状态字段（格式仍 1.0）');
+  ok(['validate', '--data-dir', dir], now);
+
+  // ④ 完整的一份：传 --份量状态 完整，不带 --进食比例 照常写入
+  const img2 = path.join(root, '完整的一份.jpg');
+  fs.writeFileSync(img2, makeJpeg('2026:12:04 09:30:00', 'full-portion'));
+  const fullBase = base.map((x) => (x === '午餐' ? '晚餐' : x === img ? img2 : x));
+  const full = ok([...fullBase, '--份量状态', '完整'], now).记录;
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(full, '进食比例'), false);
+  ok(['validate', '--data-dir', dir], now);
 });
 
 // ---------- 首期验收里补成测试的几条 ----------
@@ -3975,7 +4025,7 @@ test('同一批照片换三种发送顺序：条数、归餐、份数、当日�
   const cardAM = photo('浅蓝卡原图_上午', exif(10, 30));
   const cardPM = photo('浅蓝卡原图_下午', exif(16, 30));
   // 11 条：4 餐 + 3 份深蓝 + 4 份浅蓝（正好都是单日上限）
-  const mealEntry = ([meal, name, est, img]) => ['meal', 'add', '--餐次', meal, '--识别', name, '--能量', est[0], '--蛋白', est[1], '--碳水', est[2], '--脂肪', est[3], '--膳食纤维', est[4], '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false'];
+  const mealEntry = ([meal, name, est, img]) => ['meal', 'add', '--餐次', meal, '--识别', name, '--能量', est[0], '--蛋白', est[1], '--碳水', est[2], '--脂肪', est[3], '--膳食纤维', est[4], '--来源', '照片', '--照片', img, '--自检-触发第二次', 'false', '--份量状态', '完整'];
   const entries = [
     ...meals.map(mealEntry),
     ...[1, 2, 3].map(() => ['product', 'add', '--产品', '深蓝', '--照片', cardNight]),
@@ -4677,7 +4727,7 @@ test('裁定：--自检-触发第二次 每次必传——缺了先于 time_requ
 
   // 没带自检参数，照片也没有拍摄时间：先报缺参数这一条，不报「需要问时间」
   const noFlag = ['meal', 'add', '--data-dir', dir, '--餐次', '午餐', '--识别', '测试食物',
-    '--能量', '2', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', png];
+    '--能量', '2', '--蛋白', '1', '--碳水', '1', '--脂肪', '1', '--膳食纤维', '1', '--来源', '照片', '--照片', png, '--份量状态', '完整'];
   const missing = fail(noFlag, 'schema_invalid', now);
   assert.deepStrictEqual(missing.详情.参数, ['--自检-触发第二次']);
   assert.deepStrictEqual(missing.详情.错误, [{ 字段: '自检.触发第二次', 问题: '缺少这个字段' }]);
@@ -4872,7 +4922,7 @@ const TRIG_EST_HIGH = [300, 30, 40, 10, 10]; // 都高于线：不触发
 test('只说钟点默认今天：--钟点 由脚本按当前时间算日期——已过去的钟点记当天、凌晨说昨晚的记归属日那天、还没到的返回需要问时间；和 --发生时间 / --时间来源 互斥；precheck 和 product add 是同一份判断', (root) => {
   const dir = path.join(root, '钟点默认今天');
   ok(courseProfileArgs(dir));
-  const mealBase = ['meal', 'add', '--data-dir', dir, '--餐次', '按钟点', '--识别', '豆浆鸡蛋', '--能量', '300', '--蛋白', '15', '--碳水', '40', '--脂肪', '8', '--膳食纤维', '4', '--来源', '文字', '--自检-触发第二次', 'false'];
+  const mealBase = ['meal', 'add', '--data-dir', dir, '--餐次', '按钟点', '--识别', '豆浆鸡蛋', '--能量', '300', '--蛋白', '15', '--碳水', '40', '--脂肪', '8', '--膳食纤维', '4', '--来源', '文字', '--自检-触发第二次', 'false', '--份量状态', '完整'];
   const nowA = { BWH_NOW: '2026-12-15T08:05:00+08:00' };
   // 08:05 说「08:00」→ 当天 08:00、用户说明、按钟点定成早餐
   const r = ok([...mealBase, '--钟点', '08:00'], nowA);

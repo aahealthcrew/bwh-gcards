@@ -77,16 +77,18 @@ function 搭配句(分类, 是加餐) {
 }
 
 //【这一餐】四行：蛋白 → 膳食纤维 → 能量 → 搭配；不出触发线的数。
-// parts: { 估算, 分类, 是加餐, 蛋白状态, 纤维状态, 能量槽词 }
+// 照片按整份估（未传进食比例）时，搭配行后再加一行兜底说明，用户发现拍照前吃过可以纠正。
+// parts: { 估算, 分类, 是加餐, 蛋白状态, 纤维状态, 能量槽词, 照片整份 }
 //   蛋白状态 / 纤维状态：'够了' | '偏少' | null（加餐不给状态；没体重等未判时也是 null——只给约数）
 function thisMealLines(parts) {
-  const { 估算, 分类, 是加餐, 蛋白状态, 纤维状态, 能量槽词 } = parts;
+  const { 估算, 分类, 是加餐, 蛋白状态, 纤维状态, 能量槽词, 照片整份 } = parts;
   const lines = [];
   lines.push('· 蛋白：' + roundForDisplay(估算 && 估算.蛋白 || 0, '克') + (蛋白状态 ? '，' + 蛋白状态 : ''));
   lines.push('· 膳食纤维：' + roundForDisplay(估算 && 估算.膳食纤维 || 0, '克') + (纤维状态 ? '，' + 纤维状态 : ''));
   const energyWord = 能量槽词 ? (SLOT_ENERGY_WORDS[能量槽词] || null) : null;
   lines.push('· 能量：' + roundForDisplay(估算 && 估算.能量 || 0, '千卡') + (energyWord ? '，' + energyWord : ''));
   lines.push(搭配句(分类, 是加餐));
+  if (照片整份) lines.push('· 以上按照片里的量估；拍照前吃过的话，告诉我吃了多少，我再改。');
   return lines;
 }
 

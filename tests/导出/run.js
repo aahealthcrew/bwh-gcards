@@ -61,7 +61,7 @@ function profileArgs(dir, nick) {
 function mealArgs(dir, meal, name, when, extra) {
   return ['meal', 'add', '--data-dir', dir, '--餐次', meal, '--识别', name,
     '--能量', '2', '--蛋白', '1', '--碳水', '2', '--脂肪', '1', '--膳食纤维', '1',
-    '--来源', '文字', '--自检-触发第二次', 'false', '--发生时间', when, '--时间来源', '用户说明', ...(extra || [])];
+    '--来源', '文字', '--自检-触发第二次', 'false', '--份量状态', '完整', '--发生时间', when, '--时间来源', '用户说明', ...(extra || [])];
 }
 
 // —— 最小 zip 读取器（按本地文件头顺序扫描 + inflateRawSync），与 tests/多用户/run.js 同一份 ——

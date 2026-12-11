@@ -452,6 +452,7 @@ const MEAL_STRUCTURE_CATEGORIES = ['蛋白类', '主食', '蔬菜'];
 // 记录里的字段名 → 命令行参数名。分类、估算（--蛋白类、--能量 …）的字段名就是参数名，不用列；列的是对不上的那些。
 const MEAL_FIELD_FLAGS = {
   餐次: '餐次', 识别: '识别', 来源: '来源', 提交方式: '提交方式', 时间来源: '时间来源', 照片类别: '照片类别', 蛋白节点: '蛋白节点', 点评: '点评',
+  份量状态: '份量状态', 进食比例: '进食比例', 份量依据: '份量依据',
   '自检.触发第二次': '自检-触发第二次',
   '自检.第一次.能量': '自检-第一次能量', '自检.第一次.蛋白': '自检-第一次蛋白',
   '自检.第二次.能量': '自检-第二次能量', '自检.第二次.蛋白': '自检-第二次蛋白',
@@ -478,6 +479,9 @@ function mealFixHint(e) {
   if (e.问题 === '缺少这个字段' && m) return '--自检-' + m[1] + '能量 和 --自检-' + m[1] + '蛋白 要一起传，各一个数字';
   if (e.字段 === '自检.触发第二次' && e.问题 === '缺少这个字段') {
     return '--自检-触发第二次 每次必传：自检做了就传结果，没触发第二次评估传 --自检-触发第二次 false；触发了传 true，并把 --自检-第一次能量 --自检-第一次蛋白 --自检-第二次能量 --自检-第二次蛋白 四个一起传';
+  }
+  if (e.字段 === '份量状态' && e.问题 === '缺少这个字段') {
+    return '--份量状态 每次必传：先看盘子，是完整的一份传 --份量状态 完整；已经吃过一部分传 --份量状态 吃过，并带 --进食比例（拍照前吃了多少的比例，0～1）和 --份量依据（如 拍照前已吃约一半）';
   }
   if (e.问题 === '缺少这个字段') return flag + ' 缺少：补上';
   if (e.字段 === '自检.第二次仍没对上' || e.字段 === '自检.原因') {
@@ -1110,7 +1114,10 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
     }
     const slotEnergyWord = replyBlock && replyBlock.这一餐 && replyBlock.这一餐.槽 ? replyBlock.这一餐.槽.能量 : null;
     lines.push('【这一餐】');
-    for (const l of reply.thisMealLines({ 估算: rec.估算, 分类: rec.分类, 是加餐: rec.餐次 === '加餐', 蛋白状态, 纤维状态, 能量槽词: slotEnergyWord })) {
+    for (const l of reply.thisMealLines({
+      估算: rec.估算, 分类: rec.分类, 是加餐: rec.餐次 === '加餐', 蛋白状态, 纤维状态, 能量槽词: slotEnergyWord,
+      照片整份: rec.来源 === '照片' && rec.进食比例 === undefined
+    })) {
       lines.push(l);
     }
     //【今天的能量】一行（含加餐、睡前）；晚餐并入【今天到现在】三行。产品打卡不进这个函数。
@@ -1208,7 +1215,7 @@ function alldaySameAsPrevious(ctx, dataDir, date, newSugId) {
 
 // ---------- 2. meal add ----------
 function mealAdd(ctx, opts) {
-  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '钟点', '时间来源', '确认日期', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', ...SELF_CHECK_FLAGS]);
+  a.checkAllowed(opts, ['餐次', '识别', '蛋白节点', ...CATEGORIES, ...NUTRIENTS, '来源', '提交方式', '点评', '照片', '照片类别', '发生时间', '钟点', '时间来源', '确认日期', '份量状态', '进食比例', '份量依据', '多样性-绿叶克数', '多样性-水果克数', '折干豆克数', '折算来源', ...SELF_CHECK_FLAGS]);
   const info = ensureDataDir(ctx.dataDir);
   const loaded = q.loadData(info.dir);
   const all = q.withStatus(loaded.records);
@@ -1216,10 +1223,11 @@ function mealAdd(ctx, opts) {
   const 餐次Arg = a.reqStr(opts, '餐次');
   const 识别 = a.reqStr(opts, '识别');
   const 来源 = a.reqStr(opts, '来源');
-  // 取时间以前先卡住的两类漏传，命令拼错了先改命令，不用先去问用户时间（和餐次的做法一样）：
+  // 取时间以前先卡住的三类漏传，命令拼错了先改命令，不用先去问用户时间（和餐次的做法一样）：
   // ① 餐次不在枚举里（也不是「按钟点」），话里带允许的值；
   // ② --自检-触发第二次 没传（自检的结果每次必传，速查本来就这么要求，
   //    改为脚本强制——缺了报 schema_invalid，照「怎么改」补上再调）
+  // ③ --份量状态 没传或不是「完整 / 吃过」（看盘子：完整的一份，还是已经吃过一部分）
   const earlyErrors = [];
   if (餐次Arg !== targets.CLOCK_MEAL && !ctx.schema.枚举.餐次.includes(餐次Arg)) {
     earlyErrors.push({ 字段: '餐次', 问题: '只能是：' + ctx.schema.枚举.餐次.join(' / ') });
@@ -1227,7 +1235,23 @@ function mealAdd(ctx, opts) {
   if (!a.has(opts, '自检-触发第二次')) {
     earlyErrors.push({ 字段: '自检.触发第二次', 问题: '缺少这个字段' });
   }
+  if (!a.has(opts, '份量状态')) {
+    earlyErrors.push({ 字段: '份量状态', 问题: '缺少这个字段' });
+  } else if (a.one(opts, '份量状态') !== '完整' && a.one(opts, '份量状态') !== '吃过') {
+    earlyErrors.push({ 字段: '份量状态', 问题: '只能是：完整 / 吃过' });
+  }
   if (earlyErrors.length) throw mealSchemaError(earlyErrors);
+  // 声明「已经吃过一部分」却没带「拍照前吃了多少」的比例：拒绝写入，先问用户。
+  // 「拍照前吃了多少」存进数据格式 1.0 已有的 进食比例（0～1）和 份量依据，不新增字段。
+  const 份量状态 = a.one(opts, '份量状态');
+  if (份量状态 === '吃过' && !a.has(opts, '进食比例')) {
+    throw new DataError('eaten_amount_required', '这一餐没有记。盘里已经吃过一部分，要先问用户「拍照前吃了多少」，拿到比例再写入', {
+      参数: ['--进食比例', '--份量依据'],
+      怎么改: '--份量状态 吃过 必须带 --进食比例（拍照前吃了多少的比例，0～1）和 --份量依据（如 拍照前已吃约一半）；用户不答就按推定比例传，并在 --份量依据 里标（推定）',
+      回复原话: '盘里的菜看着已经吃过了，拍照前大概吃了多少？（比如一半 / 三分之二）',
+      下一步: MEAL_RETRY_RULE
+    });
+  }
   const 提交方式 = a.one(opts, '提交方式') || '单餐';
   const 分类 = {};
   for (const c of CATEGORIES) 分类[c] = a.has(opts, c) ? a.parseNum(a.one(opts, c), '--' + c) : 0;
