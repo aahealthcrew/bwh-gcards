@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 查看页的数据和外壳：只从 data/ 算，删掉或改坏了都能原样重建。落盘在 lib/rebuild.js（写入命令成功以后、bw view 都调用它）。
 // 每次全部重新算，所以同一个数据目录每次得到的文件完全一样。

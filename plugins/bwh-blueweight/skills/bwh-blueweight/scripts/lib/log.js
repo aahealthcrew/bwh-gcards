@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // bw 调用日志（《用户数据导出 skill 侧开发说明 v1.0》第 3 节）。
 // 位置：当前用户的 日志/调用-YYYY-MM.jsonl；没有当前用户时写根目录的 日志/（不进任何人的导出包）。

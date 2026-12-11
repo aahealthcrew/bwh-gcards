@@ -1,9 +1,12 @@
 ---
 name: bwh-blueweight
+license: PolyForm-Noncommercial-1.0.0 AND CC-BY-NC-4.0. Personal non-commercial use only. See LICENSE.
 description: BWH 健康卡片（BlueWeight）的技能。用户发来 BWH 卡片的照片，或者提到卡片编号（BWH-BLUEWEIGHT-00、BWH-BLUEWEIGHT-01 等）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡、健康面板卡）、BlueWeight 卡片，或者要记录用药、提到用药、GLP-1、药物加减量这一类话题，或者要称重、记体重、记录体重体脂率腰围，或者拍饭、发来食物照片（含 Ctrl+V 贴图）、拍来营养卡、要用文字记一餐（早餐、午餐、晚餐、加餐、零食、奶茶），或者用户说「装好了」「安装好了」「开始建档」「看看我的状态」「看明天的调整建议」「看记录」「打开健康面板」时使用。
 effort: medium
 allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), Read(${CLAUDE_SKILL_DIR}/**), Bash(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), Bash(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), Bash(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *), PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), PowerShell(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), PowerShell(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *)
 ---
+
+<!-- BlueWeight © 2026 BlueWellnessHub · 仅限个人非商业使用 / Personal non-commercial use only · 代码 PolyForm-Noncommercial-1.0.0，内容 CC BY-NC 4.0，详见仓库 LICENSE -->
 
 # bwh-blueweight
 

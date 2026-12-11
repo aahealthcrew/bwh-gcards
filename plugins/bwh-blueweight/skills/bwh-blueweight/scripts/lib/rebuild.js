@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 派生文件和查看页的重建。
 //   写入命令成功以后，bw.js 在同一次调用里调用这里的 afterWrite：全量重建目标、所有日期的账本和摘要、周报、查看页数据。

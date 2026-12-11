@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // BWH BlueWeight 数据层的唯一入口。
 // 用法：node bw.js <子命令> [--参数名 值 ...]

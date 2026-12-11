@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // UL 核对的架子。
 // 分期：`bw check-ul`（营养卡）是首期命令。代码已经写好、测试能过。

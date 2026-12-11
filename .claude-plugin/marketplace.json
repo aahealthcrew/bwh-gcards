@@ -7,8 +7,9 @@
   "plugins": [
     {
       "name": "bwh-blueweight",
-      "version": "0.3.10",
+      "version": "0.3.11",
       "source": "./plugins/bwh-blueweight",
+      "license": "PolyForm-Noncommercial-1.0.0 AND CC-BY-NC-4.0",
       "description": "BlueWeight 健康卡片技能：拍卡片，记录饮食和产品打卡，得到饮食建议"
     }
   ]

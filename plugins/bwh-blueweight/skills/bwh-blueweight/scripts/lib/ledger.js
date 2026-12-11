@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 当日账本、周报、月报。只从 data/ 算，不读派生文件。
 // 参数是占位时，用到它的那一行输出 null，参数名记进「暂未覆盖」，不报错。

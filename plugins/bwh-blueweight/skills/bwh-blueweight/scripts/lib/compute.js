@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 只读、计算、派生和校验命令：where / rules add / init / photo time / meal precheck / profile get / list / get / ledger / check-ul / plan / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。

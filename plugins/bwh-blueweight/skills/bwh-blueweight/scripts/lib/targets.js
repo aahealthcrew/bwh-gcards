@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 营养卡能量槽。只读 config/calc.json，不在这里写健康数字。
 // 公式与保护规则的顺序按既定设计实现。

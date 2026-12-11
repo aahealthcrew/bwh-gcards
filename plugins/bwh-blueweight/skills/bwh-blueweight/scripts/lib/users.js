@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 多用户：数据根目录 + 每人一个文件夹 + 注册表（用户.json）+ 自动迁移 + bw user 子命令。
 // 依据《多用户管理开发说明 v1.0》：

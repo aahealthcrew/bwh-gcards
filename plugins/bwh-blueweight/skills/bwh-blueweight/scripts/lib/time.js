@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 时间工具。只用 ISO 8601 文本和时区偏移做运算，不依赖系统时区数据库。
 // 日期按当地日历算；时间一律写成 YYYY-MM-DDTHH:mm:ss±HH:MM；日期一律写成 YYYY-MM-DD。

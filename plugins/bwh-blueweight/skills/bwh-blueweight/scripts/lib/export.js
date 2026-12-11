@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // bw export：匿名导出包（《用户数据导出 skill 侧开发说明 v1.0》第 4 节）。
 // 只读 data/；包写进该用户文件夹的 导出/。四层：1-记录 2-调用日志 3-环境 4-照片（只有 --照片）。

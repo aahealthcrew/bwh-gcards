@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 写入命令：档案、饮食、日确认、产品服用、补剂、建议、建议状态变更、更正、撤销。
 // 规则：所有写入先校验 schema.json，通过再复制照片和追加 JSONL；旧行从不改写。

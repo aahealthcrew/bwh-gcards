@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 健康面板的显示层计算。
 // 只从 data/ 和 config/calc.json 算，不含系统时钟；页面上的字（状态词、格数、评价、「接下来怎么吃」的行）

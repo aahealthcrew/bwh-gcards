@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 参数和 UL 配置的读取。健康参数一律从 config 读，脚本里不写死数字。
 

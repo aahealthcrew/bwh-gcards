@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 按 config/schema.json 校验一条记录。结构是自己定的简单结构（字段名、类型、是否必填、枚举），不是标准 JSON Schema。
 // 字段规格可以写：类型、必填、可空、枚举（引用 schema.枚举）、格式（编号 / 日期时间 / 日期）、定值、最小、最大、字段（对象）、值类型（自由键的对象）、元素（数组）。

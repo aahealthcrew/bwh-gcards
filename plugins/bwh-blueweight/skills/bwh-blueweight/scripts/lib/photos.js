@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 照片：算文件摘要、读拍摄时间（EXIF）、按命名规则复制进数据目录。
 // 命名规则：照片/YYYY-MM-DD/HHMM_类别_序号.jpg，保存原图。

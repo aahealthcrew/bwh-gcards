@@ -3538,7 +3538,7 @@ test('健康面板的外壳和数据文件：外壳用 <script src> 载入数据
   assert.strictEqual(page.findAll((e) => e.tag === 'img').length, 0, '<img …> 是文字，不是标签');
   assert.ok(page.day.includes('<img src=x onerror=alert(1)>'));
   // 原来的技术性 meta 行挪到了页脚（共 N 天有记录这一截去掉了）
-  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-04 10:00 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1）');
+  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-04 10:00 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用（© 2026 BlueWellnessHub）');
 
   // 数据文件读不到（丢了、坏了）：页面不弹错，页头说一句怎么办（新版提示语），里面不出现命令名和英文
   const broken = renderViewPage(dir, false);
@@ -3957,7 +3957,7 @@ test('健康面板和摘要文件：产品卡的照片显示出来，页头「�
   assert.ok(tables.length >= 3, '这一页至少有各餐、当日账本、产品打卡三张表');
   assert.strictEqual(wraps.reduce((n, w) => n + w.children.filter((c) => c.tag === 'table').length, 0), tables.length, '每张表都包在 .table-wrap 里');
   // 页脚：固定的一句话，数据截止写到分钟
-  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1）');
+  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用（© 2026 BlueWellnessHub）');
   // 三条和账本是同一组数，最多两位小数（这一天午餐 + 晚餐两次正餐，三条照画）
   const total = data.账本[D].含产品摄入.全天;
   for (const s of [`合计 · 能量约 ${round2(total.能量)}`, `合计 · 蛋白约 ${round2(total.蛋白)}`, `合计 · 膳食纤维约 ${round2(total.膳食纤维)}`]) assert.ok(page.day.includes(s), '账本合计里应当有「' + s + '」');
@@ -6542,7 +6542,7 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
   assert.ok(page.ids['bar-goal'].className.includes('px-bar--hb'), '减重且在降的目标条用 HERB 色');
   assert.ok(page.ids['bar-goal'].textContent.includes('还差约 8.7 kg'), '进度条只说还差多少');
   assert.ok(page.ids.chips.textContent.includes('对齐例 · 女 · 160 cm'), '页头 chip：昵称 · 性别 · 身高');
-  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-08 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1）');
+  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-08 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用（© 2026 BlueWellnessHub）');
 
   // —— 翻开关：条目库有 1 条 → 卡片显示但「换一张」藏着；体脂没了 → 开关和面板都不显示 ——
   const d2 = base();

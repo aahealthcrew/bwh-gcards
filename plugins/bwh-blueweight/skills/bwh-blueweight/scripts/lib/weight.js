@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 体重卡的计算：每日值、参考体重、基准体重、体重联动的判定，
 // 和派生文件 派生/体重.json 的内容。只从 data/ 算，不含系统时钟（「最近 7 天」的窗口终点取最后一个每日值的日期），

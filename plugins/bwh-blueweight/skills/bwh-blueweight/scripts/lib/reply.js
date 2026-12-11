@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 单餐「回复稿」。
 // meal add、product add（晚餐后重算）、bw correct（饮食更正）在返回里带「回复稿」：逐行文字，段落和句子在这里写死，

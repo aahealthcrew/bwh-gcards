@@ -1,82 +1,81 @@
-BWHcards · bwh-gcards（BlueWeight 健康卡片插件）
+BlueWeight (bwh-blueweight) · License
 Copyright (c) 2026 BlueWellnessHub
 
-本仓库内容按以下三层许可分发：
+Required Notice: Copyright (c) 2026 BlueWellnessHub (https://github.com/aahealthcrew/bwh-gcards)
 
-================================================================================
+This repository is NOT licensed for commercial use.
+本仓库禁止商业使用。
 
-一、代码：MIT License
+-----------------------------------------------------------------
+1. What is covered by which license / 各部分适用的许可证
+-----------------------------------------------------------------
 
-适用于：所有源代码与配置——plugins/ 与 tests/ 下的 .js、.json、.md（技能说明
-与文档）、.html（查看页模板的代码部分），以及根目录与插件目录的
-.claude-plugin/ 清单、.gitattributes、.gitignore。
+(a) Software / 代码
+    PolyForm Noncommercial License 1.0.0
+    Full text: LICENSES/PolyForm-Noncommercial-1.0.0.md
+    https://polyformproject.org/licenses/noncommercial/1.0.0
 
-MIT License
+    Covers: all program code in this repository, including scripts,
+    the code of the health dashboard (HTML/CSS/JavaScript), build and
+    export tools, and tests.
+    范围：仓库内全部程序代码，包括脚本、健康面板的代码（HTML/CSS/JS）、
+    构建与导出工具、测试。
 
-Copyright (c) 2026 BlueWellnessHub
+(b) Content / 内容
+    Creative Commons Attribution-NonCommercial 4.0 International
+    (CC BY-NC 4.0)
+    Full text: LICENSES/CC-BY-NC-4.0.txt
+    https://creativecommons.org/licenses/by-nc/4.0/
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+    Covers: card designs and artwork, card text, avatars and other
+    images, the skill instructions (SKILL.md) and all reference and
+    knowledge documents, and the wording shown in replies and on the
+    dashboard.
+    范围：卡面设计与美术素材、卡面文字、头像及其他图片、技能说明
+    （SKILL.md）和全部参考 / 知识文档、回复与面板上的文案。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+    Attribution / 署名方式:
+    "BlueWeight by BlueWellnessHub, CC BY-NC 4.0,
+     https://github.com/aahealthcrew/bwh-gcards"
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+(c) Fonts / 字体
+    Embedded fonts are NOT covered by this file. Each font keeps its
+    own open font license; see plugins/bwh-blueweight/assets/fonts/LICENSE.
+    内嵌字体不适用本文件，按各自的开源字体许可，
+    见 plugins/bwh-blueweight/assets/fonts/LICENSE。
 
-================================================================================
+If a file is not clearly code or content, it is treated as content.
+无法明确归为代码或内容的文件，按内容处理。
 
-二、卡面与美术素材：CC BY-NC 4.0
+-----------------------------------------------------------------
+2. Commercial use / 商业使用
+-----------------------------------------------------------------
 
-适用于：plugins/**/assets/（卡面图片），以及以任何形式（独立文件、data: URI、
-脚本内嵌）随本仓分发的美术素材——像素精灵图、头像、卡面图形。
+Any commercial use requires a separate written license from
+BlueWellnessHub. To ask, open an issue at
+https://github.com/aahealthcrew/bwh-gcards/issues.
 
-除 BlueWellnessHub（权利人）外，这部分以「署名-非商业性使用 4.0 国际」
-（CC BY-NC 4.0）许可：
+任何商业使用都需要另行取得 BlueWellnessHub 的书面授权。
+如需商用，请在 https://github.com/aahealthcrew/bwh-gcards/issues 联系。
 
-- 允许：复制、分发、展示、改编，须署名（BWHcards 项目及本项目要求的署名形式）。
-- 禁止：将素材或改编素材用于商业目的。
-- 完整文本：https://creativecommons.org/licenses/by-nc-4.0/legalcode
-  （中文参考：https://creativecommons.org/licenses/by-nc-4.0/deed.zh）
+-----------------------------------------------------------------
+3. Trademarks / 商标
+-----------------------------------------------------------------
 
-权利人自己的使用不受上述限制。
+Neither license grants any right to use the names "BlueWeight",
+"BWHcards" or "BlueWellnessHub", or their logos. Modified versions
+must not be presented as official BlueWeight releases.
 
-================================================================================
+两个许可证都不授予使用 "BlueWeight"、"BWHcards"、"BlueWellnessHub"
+名称及其标识的权利。修改后的版本不得以官方 BlueWeight 版本的名义发布。
 
-三、字体：按自身开源许可
+-----------------------------------------------------------------
+4. Earlier releases / 已发布的版本
+-----------------------------------------------------------------
 
-查看页模板内嵌 Fusion Pixel 12px Proportional SC（SIL OFL 1.1，© TakWolf）等
-开源字体。字体不因本文件改变许可，仍按其自身许可执行；许可全文（另含素材包内
-Ark Pixel、Cubic 11、M+ 点阵等的许可）见
-plugins/bwh-blueweight/assets/fonts/LICENSE，该文件必须随本仓及任何分发副本
-保留。
+These terms apply from version 0.3.11 onward. Releases up to and
+including 0.3.10 remain under the license they were published with
+(code: MIT; card designs and artwork: CC BY-NC 4.0).
 
-================================================================================
-
-四、数据引用说明
-
-config/calc.json、config/ul.json 中的营养参考值引自公开标准 WS/T 578 系列
-（条款出处写在文件内），按事实数据处理，不属上述许可授予或保留的范围。
-
-================================================================================
-
-五、分界速查表
-
-| 内容                                              | 许可                              |
-|---------------------------------------------------|-----------------------------------|
-| plugins/**/*.js、.json、.md、.html（代码与文档）  | MIT                               |
-| tests/**                                          | MIT                               |
-| 根目录 .claude-plugin/、.gitattributes、.gitignore| MIT                               |
-| plugins/**/assets/**（卡面图片）                  | CC BY-NC 4.0                      |
-| 模板内嵌像素精灵图、头像、data: URI 内嵌图像      | CC BY-NC 4.0                      |
-| 模板内嵌字体（Fusion Pixel 等）                   | 各自开源字体许可（见 assets/fonts/LICENSE） |
-| WS/T 578 数值引用                                 | 事实数据，附条款出处              |
+本文件自 0.3.11 版起生效。0.3.10 及之前已发布的版本，仍按发布时的
+许可证（代码 MIT；卡面与美术素材 CC BY-NC 4.0）。

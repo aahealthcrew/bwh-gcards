@@ -9,6 +9,12 @@
   <img src="plugins/bwh-blueweight/assets/cards/BWH-BLUEWEIGHT-08.jpg" width="160" alt="健康面板卡 Dashboard card">
 </p>
 
+> **仅限个人非商业使用 · For personal, non-commercial use only**
+>
+> 代码按 [PolyForm Noncommercial 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)，卡面、文字和知识内容按 [CC BY-NC 4.0](LICENSES/CC-BY-NC-4.0.txt)。个人自用、学习研究、公益和教育机构使用都可以；收费服务、放进付费产品、企业拿来做营利业务等商业用途，需要先取得我们的书面授权。详见 [LICENSE](LICENSE)。
+>
+> Code is licensed under [PolyForm Noncommercial 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md); card designs, text and knowledge content under [CC BY-NC 4.0](LICENSES/CC-BY-NC-4.0.txt). Personal use, study and research, and use by charities and educational institutions are welcome. Any commercial use, such as paid services, inclusion in paid products, or use in a for-profit business, requires our written permission first. See [LICENSE](LICENSE).
+
 ---
 
 <a id="中文"></a>
@@ -284,8 +290,16 @@ node tests/导出/run.js
 
 ## License
 
-代码 MIT；卡面与美术素材 CC BY-NC 4.0；内嵌字体按各自开源字体许可（见 `plugins/bwh-blueweight/assets/fonts/LICENSE`）。分界详见 [LICENSE](LICENSE)。
+**禁止商业使用。** 代码：PolyForm Noncommercial 1.0.0。卡面、卡面文字、头像、技能说明和知识内容：CC BY-NC 4.0。内嵌字体按各自开源字体许可（见 `plugins/bwh-blueweight/assets/fonts/LICENSE`）。分界、商用授权和商标说明详见 [LICENSE](LICENSE)。
 
-Code: MIT. Card designs and artwork: CC BY-NC 4.0. Embedded fonts: their respective open font licenses (see `plugins/bwh-blueweight/assets/fonts/LICENSE`). See [LICENSE](LICENSE) for the boundaries.
+商用请在 [Issues](https://github.com/aahealthcrew/bwh-gcards/issues) 联系。「BlueWeight」「BWHcards」「BlueWellnessHub」名称和标识不随许可证授出。
+
+0.3.10 及之前的版本仍按发布时的许可证（代码 MIT，卡面与美术素材 CC BY-NC 4.0）。
+
+**No commercial use.** Code: PolyForm Noncommercial 1.0.0. Card designs, card text, avatars, skill instructions and knowledge content: CC BY-NC 4.0. Embedded fonts: their respective open font licenses (see `plugins/bwh-blueweight/assets/fonts/LICENSE`). See [LICENSE](LICENSE) for boundaries, commercial licensing and trademarks.
+
+For commercial use, contact us via [Issues](https://github.com/aahealthcrew/bwh-gcards/issues). The names and logos "BlueWeight", "BWHcards" and "BlueWellnessHub" are not licensed.
+
+Versions up to and including 0.3.10 remain under the licenses they were released with (code: MIT; card designs and artwork: CC BY-NC 4.0).
 
 © 2026 BlueWellnessHub

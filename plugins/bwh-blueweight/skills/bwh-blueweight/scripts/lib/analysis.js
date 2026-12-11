@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 「明天怎么调整」的分析。
 // 分工：脚本给材料（bw plan，只读，只有材料不下结论）；助手按固定框架（references/近7天分析框架.md）

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 命令行参数解析。所有子命令都用简单的 --参数 值（单行命令就能写完，不要求传 JSON 或多行输入）。
 

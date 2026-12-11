@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // data/ 下 JSONL 文件的读写。只追加，从不改写已有的行。
 // 写：一行一条记录，UTF-8（无 BOM），换行用 LF。先在内存里校验、拼好整行，再一次追加。

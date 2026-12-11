@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 读 data/ 并认定每条记录的当前状态。「已更正」「已撤销」和建议的后续状态都是读取时算出来的，文件里的行从不改。
 //   已更正：有新记录的「更正自」指向它。

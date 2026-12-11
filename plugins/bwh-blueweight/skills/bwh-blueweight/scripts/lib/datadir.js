@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 'use strict';
 // 定位和建立数据目录。整个脚本只有这里知道数据目录在哪（做成一个独立模块，只有一个入口）。
 // 查找顺序：
