@@ -383,7 +383,7 @@ test('照片按整份估（--份量状态 完整）时【这一餐】搭配行�
   const img = path.join(root, '午饭.jpg');
   fs.writeFileSync(img, h.makeJpeg('2026:12:03 12:00:00', 'reply-fallback'));
   const full = meal(dir, '午餐', '鸡腿饭', [650, 30, 70, 18, 5], ['--蛋白类', '1', '--主食', '1', '--蔬菜', '1', '--来源', '照片', '--照片', img], env);
-  const FALLBACK = '· 以上按照片里的量估；拍照前吃过的话，告诉我吃了多少，我再改。';
+  const FALLBACK = '· 按照片里的量估的；拍照前吃过的话告诉我吃了多少。';
   const secFull = sectionOf(full.回复稿);
   assert.deepStrictEqual(sectionLines(full.回复稿, secFull.这一餐), [
     full.回复稿[secFull.这一餐 + 1], full.回复稿[secFull.这一餐 + 2], full.回复稿[secFull.这一餐 + 3],

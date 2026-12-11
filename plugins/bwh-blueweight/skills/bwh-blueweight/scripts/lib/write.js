@@ -1089,7 +1089,7 @@ function buildProductReply(全天建议, calc) {
 // 参数：rec 是（更正后的）饮食记录；date 归属日期；replyBlock 是 mealReplyBlock 的结果（这一餐的槽、当日）；
 // advice 是单餐建议块（更正路径传按「还挂着的已建议」拼的等价块）；全天建议是 writeDinnerAdvice 的结果；
 // 饮食建议是 writeDietAdvice 的结果（可 null）。
-function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建议, 饮食建议) {
+function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建议, 饮食建议, 份量状态) {
   const out = { 回复稿: null, 说明: null };
   try {
     const lines = [];
@@ -1116,7 +1116,7 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
     lines.push('【这一餐】');
     for (const l of reply.thisMealLines({
       估算: rec.估算, 分类: rec.分类, 是加餐: rec.餐次 === '加餐', 蛋白状态, 纤维状态, 能量槽词: slotEnergyWord,
-      照片整份: rec.来源 === '照片' && rec.进食比例 === undefined
+      照片整份: rec.来源 === '照片' && (份量状态 ? 份量状态 === '完整' : rec.进食比例 === undefined)
     })) {
       lines.push(l);
     }
@@ -1337,7 +1337,7 @@ function mealAdd(ctx, opts) {
   // 回复要用的内容随成功的返回一起给：助手不用在回复以前再查一次账本
   const block = mealReplyBlock(ctx, info.dir, rec, words.归属日期);
   // 回复稿（这一餐 / 今天的能量 / 深蓝浅蓝 / 接下来怎么吃），字句在 lib/reply.js，模型照抄。兜住：出错不挡记录
-  const 回复块 = buildMealReply(ctx, info.dir, rec, words.归属日期, block, advice, 全天建议, 饮食建议);
+  const 回复块 = buildMealReply(ctx, info.dir, rec, words.归属日期, block, advice, 全天建议, 饮食建议, 份量状态);
   return Object.assign(
     { 记录: rec, 文件: 'data/' + ctx.schema.记录.饮食.文件 },
     words,
