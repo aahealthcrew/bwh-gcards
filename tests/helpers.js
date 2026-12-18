@@ -187,6 +187,30 @@ function parseViewData(js) {
 
 // 临时目录建在哪一个目录下面：默认是系统临时目录；设了环境变量 BWH_TEST_TMP 就建在它下面（先把它建出来）。
 // 所有测试都只通过这里拿临时目录，所以换一个上一级目录就能把全部测试挪到别的路径下跑
+// 稳健删除：个别机器（实时防护/索引器长期持有新写文件句柄）上 rmSync 后文件会长期处于
+// 「删除挂起」状态——名字还看得见、unlink 无效、rename 却能成功。策略：
+//   ① 先按普通办法删（最多 5 秒）；② 还在就把整棵树改名挪到旁边的 .bwh-rm- 垃圾名下（立刻让出原路径），
+//   再尽力删一次垃圾件，删不掉就留着（Temp 里的孤儿，不占原路径、不重名）。
+function rmStable(p) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { /* force 下 ENOENT 已忽略 */ }
+    if (!fs.existsSync(p)) return;
+    if (Date.now() > deadline) break;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  // 删除被长期挂起：改名挪到系统临时目录下的垃圾区（不能留在原目录旁边，否则 readTree 对比派生目录会多出垃圾件）
+  const trashDir = path.join(os.tmpdir(), 'bwh-test-trash');
+  fs.mkdirSync(trashDir, { recursive: true });
+  const junk = path.join(trashDir, path.basename(p) + '.bwh-rm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));
+  try {
+    fs.renameSync(p, junk);
+  } catch (e) {
+    throw new Error('rmStable：删除挂起且改名也失败（' + e.code + '）：' + p);
+  }
+  try { fs.rmSync(junk, { recursive: true, force: true }); } catch (e) { /* 垃圾件留在系统临时目录，无碍 */ }
+}
+
 function tmpBase() {
   if (!process.env.BWH_TEST_TMP) return os.tmpdir();
   const base = path.resolve(process.env.BWH_TEST_TMP);
@@ -203,6 +227,8 @@ function suite(title) {
   process.stdout.write(title + '\n');
   return {
     test(name, fn) {
+      // 调试用过滤器：BWH_TEST_FILTER 设了关键字时只跑名字带它的用例（正式跑不设，全部都跑）
+      if (process.env.BWH_TEST_FILTER && !name.includes(process.env.BWH_TEST_FILTER)) return;
       const root = fs.mkdtempSync(path.join(base, 'bwh-test-'));
       try {
         fn(root);
@@ -213,7 +239,7 @@ function suite(title) {
         failures.push({ name, error: e });
         process.stdout.write(`  FAIL  ${name}\n        ${e.message}\n`);
       } finally {
-        fs.rmSync(root, { recursive: true, force: true });
+        rmStable(root);
       }
     },
     done() {
@@ -238,4 +264,4 @@ function profileBaseArgs(dir) {
   ];
 }
 
-module.exports = { assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs, ud };
+module.exports = { rmStable, assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs, ud };

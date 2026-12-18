@@ -4,12 +4,14 @@
 // meal add、product add（晚餐后重算）、bw correct（饮食更正）在返回里带「回复稿」：逐行文字，段落和句子在这里写死，
 // 助手照抄（速查「怎么回复」的规则）。这里只拼字，不算账：数值、状态词、建议结果都由 write.js 算好传进来。
 // 措辞红线（测试锁住）：不出触发线的数；【这一餐】可有千卡和克数（带「约」，显示取整，账本存的值不变），
-//   【今天到现在】【深蓝 / 浅蓝】【接下来怎么吃】不出千卡和克数（单日上限份数除外）；
+//   【今天到现在】【深蓝 / 浅蓝】【接下来怎么吃】不出千卡和克数；
+//   产品句只有 panel.MEAL_ADVICE_SENTENCES 的两种（定稿 v0.2 §3.2），到量后不出份数句，
+//   份数到顶、挂起话术、时间指向那一类说法一个都不出现（测试按源码扫描锁住，这里不写出那些词）；
 //   浅蓝不和肠道措辞、减重连说；禁词清单在本文件里一个都不出现（测试按源码扫描锁住）。
 // 段落顺序固定：确认（助手自己说，不在这里）→【这一餐】→【今天的能量】（晚餐为【今天到现在】）→【深蓝 / 浅蓝】→【接下来怎么吃】；
 //   营养素一律按 蛋白 → 膳食纤维 → 能量。
 // 本地自定的措辞（句子模板、食物类别名单由本地定）：
-//   - 这一餐能量槽状态词的对应：在槽里→「在这一餐的范围里」、没满→「没满」、溢出→「多了一点」、高于上限→照说「高于上限」、暂未覆盖→不写状态；
+//   - 这一餐能量槽状态词的对应：在槽里→「在这一餐的范围里」、没满→「没满」、溢出→「多了一点」、高于上限（蛋白状态词）→照说「高于上限」、暂未覆盖→不写状态；
 //   - 【今天的能量】的方向句：能量「低」→「后面几餐正常吃。」；在段里→早餐午餐加餐「晚餐正常吃。」、睡前「今天到这儿就好。」；
 //     「过减重线 / 超出」→「后面清淡点就好。」；算不出来→不接方向句；
 //   - 【今天到现在】三行用 lib/panel.js barStates 的状态词，不另造；「还没到推荐量」「在减重范围里」
@@ -21,21 +23,18 @@
 //     都到位→「今天都到位了。」（和 panel.DINNER_ADVICE_LINES.到位 同一句）；只说正餐段（午餐、晚餐），加餐段不安排正餐食物；
 //   - 补发的日期行：「补的是 X 月 X 日的<早饭 / 午饭 / 晚饭 / 加餐 / 睡前>，只做分析，今天的记录不变。」。
 
-// 单餐「够了」的两句和合并句（够了也说一句）
+// 单餐「够了」的两句和合并句（够了也说一句）。2026-12-18 起（产品提示原则，定稿 v0.2 §3.2：
+// 提到产品只有三种场合）够了句不提产品，只说够不够。
 const MEAL_ENOUGH = {
-  蛋白: '这一餐蛋白够了，不用补深蓝。',
-  纤维: '这一餐膳食纤维够了，不用补浅蓝。',
-  合并: '这一餐蛋白和膳食纤维都够了，不用补深蓝浅蓝。'
+  蛋白: '这一餐蛋白够了。',
+  纤维: '这一餐膳食纤维够了。',
+  合并: '这一餐蛋白和膳食纤维都够了。'
 };
 // 晚餐全天「够了」（全天用「全天蛋白到目标了」「膳食纤维够了」）
 const ALLDAY_ENOUGH = {
   蛋白: '全天蛋白到目标了。',
   纤维: '全天膳食纤维够了。'
 };
-// 单日上限挡下那句（份数取 config/calc.json「单日上限」，不是写死的 3。单位用「份」，不说袋、不说瓶）
-function capLine(产品, cap) {
-  return '今天' + 产品 + '已经到 ' + cap + ' 份了，不再加。';
-}
 
 // 显示取整：千卡取到十位、克取到整数，都带「约」。只影响显示，账本存的值不变。
 function roundForDisplay(值, kind) {
@@ -117,9 +116,10 @@ function todaySoFarLines(三条) {
 
 //【深蓝 / 浅蓝】段，早餐 / 午餐的单餐口径。行按产品顺序（蛋白在前、纤维在后），
 //   触发原句和「够了」句混排时也保持这个顺序（营养素一律按蛋白 → 膳食纤维）。
-// parts: { 深蓝: '过' | '挡:上限' | '挡:静默' | '够' | null(未判), 浅蓝: 同 }
+// parts: { 深蓝: '过' | '挡:静默' | '够' | null(未判), 浅蓝: 同 }
 //   「过」= 触发且核对通过（原句在调用方取 panel.MEAL_ADVICE_SENTENCES 的条件句，这里传进 sentences）；
-//   「挡:静默」= 乳过敏、档位上沿、UL 挡下（不出产品句，原因在助手字段）。
+//   「挡:静默」= 当天已提到量 / 已记到推荐量、乳过敏、档位上沿、UL 挡下（不出产品句，原因在助手字段）。
+//   到顶份数句已删（2026-12-18 定稿 v0.2）：到量后只说够不够，不出已喝份数句。
 // 返回行数组；整段没有可说的行时返回 null（整段不出）；两项都说「够」时合并成一句。
 function singleMealProductLines(parts, sentences) {
   const lines = [];
@@ -128,7 +128,6 @@ function singleMealProductLines(parts, sentences) {
     const st = parts[产品];
     const lineKey = 产品 === '深蓝' ? '蛋白' : '纤维';
     if (st === '过') lines.push(sentences[产品].条件句);
-    else if (st === '挡:上限') lines.push(parts['上限句_' + lineKey]);
     else if (st === '够') { lines.push(MEAL_ENOUGH[lineKey]); 够Count += 1; }
     // 「挡:静默」和 null：不出行
   }
@@ -136,17 +135,18 @@ function singleMealProductLines(parts, sentences) {
   return lines.length ? lines : null;
 }
 
-//【深蓝 / 浅蓝】段，晚餐全天的口径（行文 panel.DINNER_ADVICE_LINES + ALLDAY_ENOUGH + 上限句）。
-// parts: { 蛋白: '过' | '挡:上限' | '挡:静默' | '够', 纤维: 同, 能量段: '减重'|'维持'|'达标'|其他|null }
-//   「过」的行由调用方传（writeDinnerAdvice 的 DINNER_ADVICE_LINES 原句），这里传进 lines。行序同上：蛋白在前。
+//【深蓝 / 浅蓝】段，晚餐全天的口径（「过」= panel.MEAL_ADVICE_SENTENCES 的原句，ALLDAY_ENOUGH 是「够了」句）。
+// parts: { 蛋白: '过' | '挡:静默' | '够', 纤维: 同, 能量段: '减重'|'维持'|'达标'|其他|null }
+// lines: { 深蓝: 条件句, 浅蓝: 条件句, 到位: '今天都到位了。' }（调用方从 panel 拼好传进来）。
+// 行序同上：蛋白在前。
 function allDayProductLines(parts, lines) {
   const out = [];
   let 够Count = 0;
   for (const key of ['蛋白', '纤维']) {
     const st = parts[key];
-    if (st === '过') out.push(lines[key]);
-    else if (st === '挡:上限') out.push(parts['上限句_' + key]);
+    if (st === '过') out.push(lines[key === '蛋白' ? '深蓝' : '浅蓝']);
     else if (st === '够') { out.push(ALLDAY_ENOUGH[key]); 够Count += 1; }
+    // 「挡:静默」和 null：不出行
   }
   // 两项都不缺、能量也在段里 → 一句「今天都到位了。」（composeDinnerLines 同一口径）
   if (够Count === 2 && (parts.能量段 === '减重' || parts.能量段 === '维持' || parts.能量段 === '达标')) {
@@ -195,4 +195,4 @@ function backfillLine(date, 餐次) {
   return '补的是 ' + m + ' 月 ' + d + ' 日的' + (补发餐次说法[餐次] || 餐次) + '，只做分析，今天的记录不变。';
 }
 
-module.exports = { MEAL_ENOUGH, ALLDAY_ENOUGH, capLine, roundForDisplay, thisMealLines, energyLine, todaySoFarLines, singleMealProductLines, allDayProductLines, nextEatLines, backfillLine };
+module.exports = { MEAL_ENOUGH, ALLDAY_ENOUGH, roundForDisplay, thisMealLines, energyLine, todaySoFarLines, singleMealProductLines, allDayProductLines, nextEatLines, backfillLine };

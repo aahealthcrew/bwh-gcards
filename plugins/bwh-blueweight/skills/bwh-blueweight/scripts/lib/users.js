@@ -466,7 +466,7 @@ function userDeleteCmd(ctx, opts) {
     }
     const target = entryOf(reg);
     if (!target) throw new DataError('user_not_found', '注册表里找不到这位用户', null);
-    fs.rmSync(userDirOf(ctx.rootDir, target), { recursive: true, force: true });
+    removeDirStable(userDirOf(ctx.rootDir, target), path.join(ctx.rootDir, '.bwh-rm-' + hit.短码 + '-' + Date.now()));
     reg.用户 = reg.用户.filter((u) => u.短码 !== hit.短码);
     if (!reg.已用短码.includes(hit.短码)) reg.已用短码.push(hit.短码); // 短码删除后也不复用
     reg.待删除 = null;
@@ -480,6 +480,24 @@ function userDeleteCmd(ctx, opts) {
   }
   refreshView(ctx.skillDir, ctx.rootDir, loadRegistry(ctx.rootDir).注册表);
   return { 已删除: { 短码: hit.短码 }, 当前: ctx.registry.当前 === hit.短码 ? null : ctx.registry.当前, 用户数: rows.length - 1 };
+}
+
+// 删除用户目录：Windows 实时防护/索引器偶发让 rmSync 后目录处于「删除挂起」（仍存在、unlink 无效、rename 可用）。
+// 先正常删并重试约 2 秒；仍挂起就改名挪到数据根目录下的点开头的临时目录（让出 用户/ 下的原路径），再尽力删一次。
+function removeDirStable(dir, trashPath) {
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* force 下 ENOENT 已忽略 */ }
+    if (!fs.existsSync(dir)) return;
+    if (Date.now() > deadline) break;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  try {
+    fs.renameSync(dir, trashPath);
+  } catch (e) {
+    throw new DataError('delete_failed', '用户文件夹被占用，没能删掉：请关掉打开这个文件夹的窗口后再试一次', null);
+  }
+  try { fs.rmSync(trashPath, { recursive: true, force: true }); } catch (e) { /* 垃圾目录留在根目录，不影响使用 */ }
 }
 
 function countFiles(dir) {

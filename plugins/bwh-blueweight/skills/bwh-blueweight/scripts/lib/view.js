@@ -44,30 +44,15 @@ function viewLineShapes(行) {
 }
 
 // 单餐建议挂到具体那一餐（取代早期按餐次归位的做法）：早、午餐的单餐建议
-// 落盘时带上「关联记录」（那一餐饮食记录的 id，write.js 写入），这里直接按它归位到那一条餐记录下面。
-// 旧建议没有这个字段：不显示在悬停里，也不报错。「依据」开头的「单餐触发：餐记录 <编号>」
-// 前缀保留，write.js 更正 / 撤销重判时还要用它对账（rejudgeMealAdvice），页面不再用它找餐。
-// 只收还作数的状态（已建议 / 计划 / 已服用 / 已被替换）；已取消、被替代的不出。句子用单餐的两句逐字话
-//（panel.MEAL_ADVICE_SENTENCES）按产品对号，同一条餐记录同一段话只出一条。
-// 形状：{ 归属日期: { 餐记录 id: [ {色, 状态, 后文} ] } }。{色, 句子} 落成已有的拆色形状
-//（「状态」段上色，句子其余留在「后文」），和「接下来怎么吃」的行同一个画法。
+// 落盘时带上「关联记录」（那一餐饮食记录的 id，write.js 写入）。
+// 2026-12-18 起（产品提示原则，定稿 v0.2 §3.7）：面板不再出现产品行——悬停里的产品句也一并下线，
+// 本函数固定返回空表（数据形状保留，旧模板读到空值照常画，不出行）。
+// 建议记录本身还在 data/ 里（「提过」的标记、导出都在）；「依据」开头的「单餐触发：餐记录 <编号>」
+// 前缀保留，write.js 更正 / 撤销重判时还要用它对账（rejudgeMealAdvice）。
+// 形状：{ 归属日期: { 餐记录 id: [ {色, 状态, 后文} ] } }。
 function mealAdviceMap(all) {
-  const map = {};
-  const keep = new Set(['已建议', '计划', '已服用', '已被替换']);
-  for (const s of all) {
-    if (!s || s.类型 !== '建议' || s.范围 !== '单餐' || !keep.has(s.当前状态)) continue;
-    const recId = typeof s.关联记录 === 'string' && s.关联记录 ? s.关联记录 : null;
-    if (!recId || !s.归属日期) continue;
-    const day = String(s.归属日期);
-    if (!map[day]) map[day] = {};
-    const lines = map[day][recId] || (map[day][recId] = []);
-    for (const item of s.产品建议 || []) {
-      const 句 = panel.MEAL_ADVICE_SENTENCES[item.产品] && panel.MEAL_ADVICE_SENTENCES[item.产品].条件句;
-      const obj = 句 ? panel.dietLineToObject(句) : null;
-      if (obj && !lines.some((x) => x && x.状态 === obj.状态)) lines.push(obj);
-    }
-  }
-  return map;
+  void all;
+  return {};
 }
 
 // 体重页的换算说明（句子逐字：你说的是「133.6 斤」，助手换算成 66.8 kg 记下）。

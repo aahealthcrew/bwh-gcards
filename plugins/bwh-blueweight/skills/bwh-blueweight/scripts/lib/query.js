@@ -139,7 +139,7 @@ function dayOf(r) {
 }
 
 // 一条记录归属哪一天。饮食、产品服用按日界线（凌晨 4 点前算前一天），其余按发生时间的日期。
-// 单日上限、账本、查看页、照片目录、列记录的日期筛选都用它，不用 dayOf。
+// 账本、查看页、照片目录、列记录的日期筛选都用它，不用 dayOf。
 function belongDay(r) {
   if (BY_CLOCK_TYPES.has(r.类型)) return typeof r.发生时间 === 'string' ? belongDate(r.发生时间) : '';
   return dayOf(r);

@@ -535,8 +535,8 @@ test('bw panel：四个页签的返回与锚点；无面板文件时自动重建
   const words = Object.keys(day.面板.三条).map((k) => ({ 项: k, 词: day.面板.三条[k].词, 色: day.面板.三条[k].色 }));
   assert.deepStrictEqual(p0.今天, words);
 
-  // 面板文件缺失：panel 自己重建
-  fs.rmSync(shell, { force: true });
+  // 面板文件缺失：panel 自己重建（实时防护下用 rmStable，防删除挂起）
+  h.rmStable(shell);
   assert.strictEqual(fs.existsSync(shell), false);
   go(['panel', '--data-dir', dir]);
   assert.strictEqual(fs.existsSync(shell), true, 'panel 重建了外壳');

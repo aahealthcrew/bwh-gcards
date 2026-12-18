@@ -35,7 +35,7 @@ function band(lo, hi) {
 }
 
 function productNames(calc) {
-  const cap = (calc && calc.单日上限) || {};
+  const cap = (calc && calc.每日推荐量) || {};
   return Object.keys(cap).filter((k) => typeof cap[k] === 'number');
 }
 
@@ -355,7 +355,7 @@ function computeTargets(profile, calc) {
     便秘: p.便秘 === true,
     排便规律: p.排便规律 === undefined ? null : p.排便规律,
     节点: nodes,
-    单日上限: productNames(calc).reduce((o, name) => { o[name] = calc.单日上限[name]; return o; }, {})
+    每日推荐量: productNames(calc).reduce((o, name) => { o[name] = calc.每日推荐量[name]; return o; }, {})
   };
 }
 
@@ -429,16 +429,8 @@ function nodeStatuses(intakeNodes, targetNodes) {
   return out;
 }
 
-function maxAddedEnergy(taken, calc) {
-  let e = 0;
-  for (const name of productNames(calc)) {
-    const left = Math.max(0, calc.单日上限[name] - (taken[name] || 0));
-    const c = calc.产品含量 && calc.产品含量[name];
-    if (c) e += left * (num(c.能量) || 0);
-  }
-  return e;
-}
-
+// 全天能量低于不健康线（底线）就提醒吃够正餐。2026-12-18 起（定稿 v0.2 §1.1 E / 3.3）：
+// 判断不再假设加产品——不再算「加满产品仍到不了」，原来那一套（maxAddedEnergy）删除。
 function dayVerdict(slot, intake, confirmed, calc, takenCounts) {
   if (!slot || !slot.可用 || !slot.所选) {
     // 「暂未覆盖」后面跟一句人话：说清哪一项没覆盖、现在还能做什么，不出现内部参数名。
@@ -463,14 +455,6 @@ function dayVerdict(slot, intake, confirmed, calc, takenCounts) {
   const fatLine = fatUpperAt(slot.所选.上沿, slot.蛋白.下限, slot.碳水下限, val(calc.脂肪占比上限));
   const fat = got.脂肪 > fatLine ? '溢出' : '在槽里';
   const belowFloor = got.能量 < slot.不健康线;
-  const stillShort = belowFloor && got.能量 + maxAddedEnergy(takenCounts || {}, calc) < slot.不健康线;
-  const directions = [];
-  if (confirmed) {
-    if (energy === '没满' || protein === '没满' || fiber === '没满' || carb === '提示接近低碳水') {
-      if (protein === '没满') directions.push('深蓝');
-      if (energy === '没满' || fiber === '没满' || carb === '提示接近低碳水') directions.push('浅蓝');
-    }
-  }
   return {
     已做全天判断: confirmed === true,
     能量: energy,
@@ -480,19 +464,9 @@ function dayVerdict(slot, intake, confirmed, calc, takenCounts) {
     脂肪: fat,
     节点: nodeStatuses(intake.节点, slot.节点),
     低于不健康线: belowFloor,
-    加满产品仍到不了不健康线: stillShort,
-    全天产品推荐: confirmed ? directions : null,
-    说明: confirmed ? null : '用户还没确认今天记全了，不做全天产品推荐'
+    全天产品推荐: null,
+    说明: confirmed ? null : '用户还没确认今天记全了，不做全天判断'
   };
-}
-
-function remaining(counts, calc) {
-  const out = {};
-  for (const name of productNames(calc)) {
-    const used = ((counts.已服用 || {})[name] || 0) + ((counts.已建议 || {})[name] || 0);
-    out[name] = Math.max(0, calc.单日上限[name] - used);
-  }
-  return out;
 }
 
 module.exports = {
@@ -512,7 +486,6 @@ module.exports = {
   slotStatus,
   accumulateIntake,
   dayVerdict,
-  remaining,
   emptyNodes,
   addNut,
   zeroNut

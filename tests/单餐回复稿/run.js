@@ -18,8 +18,7 @@ const test = t.test;
 
 const D = '2026-12-03';
 const SENT = PANEL_LIB.MEAL_ADVICE_SENTENCES;
-const ADV = PANEL_LIB.DINNER_ADVICE_LINES;
-const ENOUGH = { 蛋白: '这一餐蛋白够了，不用补深蓝。', 纤维: '这一餐膳食纤维够了，不用补浅蓝。', 合并: '这一餐蛋白和膳食纤维都够了，不用补深蓝浅蓝。' };
+const ENOUGH = { 蛋白: '这一餐蛋白够了。', 纤维: '这一餐膳食纤维够了。', 合并: '这一餐蛋白和膳食纤维都够了。' };
 const ALL_ENOUGH = { 蛋白: '全天蛋白到目标了。', 纤维: '全天膳食纤维够了。' };
 
 function profileArgs(dir, extra) {
@@ -120,21 +119,21 @@ test('一项够一项低：各一行（触发行原句 + 够了句）', (root) =
 });
 
 // ---------- 4～5：上限、过敏 ----------
-test('深蓝已到单日上限：上限句（份数取 config）+ 浅蓝照常判', (root) => {
+test('深蓝已记到每日推荐量：当天不再提深蓝（不出深蓝句、无上限句），浅蓝照常判', (root) => {
   const dir = path.join(root, '丁');
   const env = { BWH_NOW: D + 'T12:30:00+08:00' };
   ok(profileArgs(dir), { BWH_NOW: D + 'T08:00:00+08:00' });
-  const cap = JSON.parse(readSkill('config/calc.json')).单日上限.深蓝;
-  // 三份都记在 D 当天的白天钟点（09:30 / 10:30 / 11:30；0 点到 3 点 59 分会归到前一天，上限按归属日期数）
+  const cap = JSON.parse(readSkill('config/calc.json')).每日推荐量.深蓝;
+  // 已记到推荐量（D 当天的白天钟点；0 点到 3 点 59 分会归到前一天）
   const serveEnv = { BWH_NOW: D + 'T12:00:00+08:00' };
   for (let i = 1; i <= cap; i++) served(dir, '深蓝', D + 'T' + ('0' + (8 + i)).slice(-2) + ':30:00+08:00', serveEnv);
   const r = meal(dir, '午餐', '低蛋白午餐', [500, 10, 60, 12, 3], ['--主食', '1', '--发生时间', D + 'T12:00:00+08:00', '--时间来源', '用户说明'], env);
   const 稿 = r.回复稿;
   const sec = sectionOf(稿);
-  assert.strictEqual(稿[sec.产品 + 1], '· 今天深蓝已经到 ' + cap + ' 份了，不再加。');
-  assert.strictEqual(稿[sec.产品 + 2], '· ' + SENT.浅蓝.条件句);
-  assert.strictEqual(r.建议.挡下的[0].挡, 'daily_cap', '挡下的带错误码给助手用');
-  // 浅蓝的上限句份数同样取 config（浅蓝上限 4，这里没喝过浅蓝，只验句式出现在深蓝行——浅蓝行是触发原句）
+  assert.strictEqual(稿[sec.产品 + 1], '· ' + SENT.浅蓝.条件句, '深蓝被挡（已记到推荐量）静默不出句，只剩浅蓝原句');
+  assert.strictEqual(r.建议.挡下的[0].挡, 'daily_recommended', '挡下的带错误码给助手用');
+  // 全稿不出现上限话术
+  for (const bad of ['上限', '记满', '不再加', '不再建议', '今天已经喝了']) assert.ok(!稿.join('').includes(bad), '回复稿不出现：「' + bad + '」');
 });
 
 test('乳过敏：没有深蓝句，原因在助手字段里；浅蓝照判', (root) => {
@@ -163,7 +162,7 @@ test('晚餐：有【这一餐】和【今天到现在】三行，产品段是�
   assert.strictEqual(稿[sec.今天到现在 + 1], '· 蛋白：还没到目标');
   assert.strictEqual(稿[sec.今天到现在 + 2], '· 膳食纤维：还没够');
   assert.ok(稿[sec.今天到现在 + 3].startsWith('· 能量：'), '第三行是能量：' + 稿[sec.今天到现在 + 3]);
-  assert.deepStrictEqual([稿[sec.产品 + 1], 稿[sec.产品 + 2]], ['· ' + ADV.蛋白, '· ' + ADV.纤维], '产品段是全天句式');
+  assert.deepStrictEqual([稿[sec.产品 + 1], 稿[sec.产品 + 2]], ['· ' + SENT.深蓝.条件句, '· ' + SENT.浅蓝.条件句], '产品段是定稿 v0.2 的两种逐字句（不含时间指向）');
   assert.ok(!稿.some((l) => l.includes('这一餐蛋白不足')), '没有单餐句式');
   assert.ok(sec.接下来 < 0, '晚餐后不出【接下来怎么吃】');
   assert.strictEqual(r.全天建议.结果, '已写入');
@@ -269,7 +268,7 @@ test('correct 改高蛋白纤维：回复稿跟着变（够了 + 撤回）；晚
   assert.strictEqual(p1.全天建议.结果, '已写入');
   assert.ok(Array.isArray(p1.回复稿), '产品打卡带回复稿');
   assert.ok(p1.回复稿.every((l) => !l.startsWith('【')), '产品打卡的回复稿没有段标题');
-  assert.ok(p1.回复稿.some((l) => l.includes('深蓝')), '蛋白缺口还在：深蓝那行在');
+  assert.ok(!p1.回复稿.some((l) => l.includes('深蓝')), '深蓝早餐提过一次（虽然撤回了）：晚餐后不再重提');
   assert.ok(p1.回复稿.some((l) => l.includes(ALL_ENOUGH.纤维)), '纤维不在缺口：全天膳食纤维够了那句在');
   assert.ok(!p1.回复稿.some((l) => l.includes('【今天的能量】')), '产品打卡的回复稿没有能量行');
   // 再拍一份浅蓝：重算结果同款，回复稿照给（产品打卡不带「没变化就不出」的抑制）
@@ -278,7 +277,7 @@ test('correct 改高蛋白纤维：回复稿跟着变（够了 + 撤回）；晚
 });
 
 // ---------- 12：措辞约束（扫描本套件全部场景里出现过的回复稿） ----------
-test('措辞约束：无「底线」；浅蓝不连便秘通便排便减重；千卡克数只在【这一餐】段（上限份数除外）；上限句份数是整数', (root) => {
+test('措辞约束：无「底线」；浅蓝不连便秘通便排便减重；千卡克数只在【这一餐】段；产品句只有新两种、无上限话术', (root) => {
   // 上面各用例的回复稿都在内存里比过了；这里再做一遍静态总查：lib/reply.js 和 write.js 的拼装里不出现禁词、
   // 也不出现触发线的数（触发线的数只活在 judgeMealLines 的返回和依据里，不进 reply.js 的任何模板字符串）。
   const replySrc = fs.readFileSync(P.join(h.SKILL_DIR, 'scripts', 'lib', 'reply.js'), 'utf8');
@@ -293,10 +292,14 @@ test('措辞约束：无「底线」；浅蓝不连便秘通便排便减重；�
   const writeSrc = fs.readFileSync(P.join(h.SKILL_DIR, 'scripts', 'lib', 'write.js'), 'utf8');
   const buildPart = writeSrc.slice(writeSrc.indexOf('function buildMealReply'));
   assert.ok(!buildPart.includes('线值'), '回复稿拼装不碰线值');
-  // 上限句是整数份数 + 「份」不是「瓶」
+  // 产品句只有新两种逐字句；产品上限话术不出现（2026-12-18 定稿 v0.2）。
+  // 注：蛋白状态词「高于上限」按既定口径保留，扫描产品话术时先剔除它。
   const replyLib = require(P.join(h.SKILL_DIR, 'scripts', 'lib', 'reply.js'));
-  assert.strictEqual(replyLib.capLine('浅蓝', 4), '今天浅蓝已经到 4 份了，不再加。');
-  assert.ok(!replyLib.capLine('浅蓝', 4).includes('瓶'), '单位用「份」不用「瓶」');
+  assert.strictEqual(replyLib.MEAL_ENOUGH.蛋白, '这一餐蛋白够了。');
+  const replyNoProteinState = replySrc.replace(/高于上限/g, '');
+  for (const bad of ['上限', '记满', '不再加', '不再建议', '今天已经喝了', '睡前一小时', '随餐、饭后']) {
+    assert.ok(!replyNoProteinState.includes(bad), 'reply.js 不出现产品话术「' + bad + '」');
+  }
 });
 
 // ---------- 13：接下来怎么吃 ----------

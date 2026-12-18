@@ -412,7 +412,7 @@ function mealSlotName(餐次, iso, skillDir) {
   try { return targets.mealLabel(餐次, iso, targets.loadCalc(skillDir)); } catch (e) { return 餐次; }
 }
 
-// 一份产品按钟点表算在哪一餐。配置读不出来时返回 null（真读不出来时单日上限那道检查已经报错、没有写入，到不了这里）
+// 一份产品按钟点表算在哪一餐。配置读不出来时返回 null（回复里就不说「算在」那句）
 function productSlotName(iso, skillDir) {
   try { return targets.clockSlot(iso, targets.loadCalc(skillDir)); } catch (e) { return null; }
 }
@@ -565,14 +565,14 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
 //           → 深蓝一份。
 //   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝一份。便秘用户的单餐纤维线也按同一个数。
 // 只对早餐、午餐判：加餐、睡前不判；晚餐不判单餐线——晚餐记完按全天算，走 writeDinnerAdvice 的「全天建议」。
-// 这一餐不够就建议一份（不看今天有没有喝过），名额仍由单日上限等核对管（每餐可叠加、到上限为止）。
-// 条件句不指向睡前；返回里的「时间节点」写「不限」（字段保留、回复不念时间）。
+// 2026-12-18 起（产品提示原则，定稿 v0.2 §3.2）：触发只说明「能不能提」，还有三道前置——
+//   当天这款已记 < 每日推荐量、当天还没提过（有一条款产品的建议记录就是提过，含已取消 / 已被替换的历史）、
+//   深蓝要求档案没标乳过敏；UL、所选档上沿照旧作前置。都过了才写一条建议记录（「提了就写一条」就是「提过」的标记）。
+//   每款产品一天最多提一次；原句只剩 panel.MEAL_ADVICE_SENTENCES 的两种，时间和份数的说法全部删除。
 // 档案算不出计算体重：蛋白这一条不判，纤维照判。不是当天的餐（补发）：不给建议。
-// 触发之后照 suggest add 同一套核对（assertSuggestionLimits）：单日上限（已服用 + 当天有效建议）、
-//   所选档上沿、UL（含补剂）、乳过敏不建议深蓝。被挡的不报错、更不让命令失败——这一餐已经记上了，
+// 触发之后照 suggest add 同一套前置（assertSuggestionLimits）。被挡的不报错、更不让命令失败——这一餐已经记上了，
 //   返回的「建议」块里写明被什么挡住（给助手看，不给用户念）。
-// 过了的直接在本命令里把建议写进当日账本（建议记录，结构和 suggest add 的一样；单餐建议不自动替代别的建议，叠加到上限为止）。
-//   晚餐的全天建议写入时，当天还没兑付的单餐建议标「已被替换」（见 writeDinnerAdvice）。
+// 过了的直接在本命令里把建议写进当日账本（建议记录，结构和 suggest add 的一样）。
 // 更正（correct）改了蛋白、纤维、餐次或时间时重判这一餐：这一餐带来的建议按新结果撤回或保留，见 rejudgeMealAdvice。
 const MEAL_TRIGGER_MEALS = ['早餐', '午餐'];
 // 条件句（逐字原话）：回复里照这句原话说、不改写（速查「怎么回复」）。
@@ -652,14 +652,15 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
   for (const t of judge.触发) {
     const item = { 产品: t.产品, 份数: 1 };
     try {
-      assertSuggestionLimits(ctx, allNow, date, [...advice, item], new Map());
+      assertSuggestionLimits(ctx, allNow, date, [...advice, item]);
       advice.push(item);
       缺口[t.线 === '蛋白' ? '蛋白' : '膳食纤维'] = t.缺口;
       basisLines.push(t.线 === '蛋白'
         ? '蛋白 ' + t.摄入 + ' 低于线 ' + t.线值 + '（' + judge.系数 + ' × 计算体重 ' + judge.计算体重 + '）'
         : '膳食纤维 ' + t.摄入 + ' 低于线 ' + t.线值);
     } catch (e) {
-      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类
+      // 「挡」是错误码（daily_recommended / already_mentioned / allergy_conflict / ul_exceeded / band_upper）：
+      // 回复稿用它区分「不出句」的那几类（被挡一律静默不出句，到顶份数句已删）
       out.挡下的.push({ 产品: t.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
@@ -750,34 +751,35 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
 // ---------- 「接下来怎么吃」的全天建议 ----------
 // 晚餐后窗口（钟点表的晚餐、睡前两段）的写入命令（meal add、product add、correct 改饮食/产品服用、undo 撤产品服用）
 // 在写入成功以后按全天重算一次，自动追加两条记录（都只追加，不改旧行）：
-//   建议（范围「全天」，依据以「全天建议：<归属日期>」开头）——有产品建议才写；
+//   建议（范围「全天」，依据以「全天建议：<归属日期>」开头）——有产品建议（按新条件能提）才写；
 //   饮食建议（新类型，id 前缀 DIET）——每次触发都写一条，同一天取记录时间最新的一条；行可能为空数组（没有要建议的）。
-// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字）：全天蛋白还没到目标 → 睡前一小时喝一份深蓝；
-//   全天膳食纤维还没到推荐量 → 晚餐后喝一份浅蓝；都到位（能量在减重/维持/达标段 + 蛋白达标或超出 + 纤维达标）
-//   → 只有一句「今天都到位了。」。
+// 行文（lib/panel.js 的 DINNER_ADVICE_LINES，逐字）：全天蛋白还没到目标。／ 全天膳食纤维还没到推荐量。；
+//   都到位（能量在减重/维持/达标段 + 蛋白达标或超出 + 纤维达标）→ 只有一句「今天都到位了。」。
+//   2026-12-18 起（定稿 v0.2 §3.7）：行只显示状态，不再出现产品行；产品句只在助手的回复里按场合提
+//   （panel.MEAL_ADVICE_SENTENCES，每款一天最多提一次）。
 //   顺序先蛋白、再纤维；行里不出现千卡和克数。只说今天，不给明天的建议。
 // 和 suggest add 的两条不同：
 //   ① 不要求「当天已确认完整」——这是晚餐后窗口的自动重算，「确认后」这条不适用于它；
 //   ② 没有开放的 bw 命令：全天建议由脚本算、脚本写，助手不手写（避免同一口径两处真相）。
-// 产品建议照过 suggest add 同一套核对（assertSuggestionLimits：单日上限、所选档上沿、UL、乳过敏）；
-//   被挡的那一行不出现（建议给不出就不能再念那句话），原因记在返回的「挡下的」里给助手看，不给用户念。
-// 旧的「全天建议」记录按重算结果替代或取消（用户标了「计划」的不动）；可叠加、先到先停，口径和单餐建议一致。
+// 产品建议照过 suggest add 同一套前置（assertSuggestionLimits：当天已记 < 每日推荐量、当天还没提过、
+//   深蓝不提给乳过敏，UL、所选档上沿）；被挡的不报错，原因记在返回的「挡下的」里给助手看，不给用户念。
+// 旧的「全天建议」按重算结果处理：产品缺口还在的（提不了只是因为「当天最多提一次」）不动——它还是站着的那次「提过」；
+//   缺口已经补上的标「已取消」（原因「缺口已补上」）。用户标了「计划」的不动。
+//   单餐建议不再自动标「已被替换」（2026-12-18：每款一天最多提一次之后，全天建议接不住单餐建议的产品，
+//   不存在「替代」了；「已被替换」状态保留在 schema 里读旧数据）。
 // 触发口径：
-//   ① 触发收紧——当天要有一条晚餐记录（餐次「晚餐」、归属今天）才做全天计算；只有睡前时段的记录
-//     （加餐、产品打卡、补记）不触发。触发命令自己刚写入的那条晚餐也算数（走到这里时已经落账）。
-//   ② 全天建议写入（建议记录落账）时，当天还没兑付的「单餐」建议（当前状态「已建议」）追加「已被替换」的
-//     状态变更，替代它的建议编号指回新的全天建议；已兑付（已服用）、用户标了「计划」的不动。单日上限的
-//     「当天有效建议」按状态过滤（q.activeSuggestionsOn 只认 已建议 / 计划），标了以后名额自动让出来。
+//   当天要有一条晚餐记录（餐次「晚餐」、归属今天）才做全天计算；只有睡前时段的记录
+//   （加餐、产品打卡、补记）不触发。触发命令自己刚写入的那条晚餐也算数（走到这里时已经落账）。
 const ALLDAY_BASIS_RE = /^全天建议：(\d{4}-\d{2}-\d{2})/;
 const DINNER_WINDOW_SLOTS = ['晚餐', '睡前'];
 
-// 「行」的取舍：缺口在、建议也过得了核对，那行才出现；两个缺口都没有且能量在「减重 / 维持 / 达标」段，才是「今天都到位了。」
-// （缺口在但建议被挡下 → 不出「都到位」，也不出那一行——只让页面的条说状态）。
-function composeDinnerLines(gaps, accepted, energyOk) {
+// 「行」的取舍（只看缺口，不看建议）：缺口在 → 状态行；两个缺口都没有且能量在「减重 / 维持 / 达标」段
+// → 「今天都到位了。」。产品给没给出不影响行（面板只显示状态，产品句在回复的【深蓝 / 浅蓝】段）。
+function composeDinnerLines(gaps, energyOk) {
+  if (!gaps.蛋白 && !gaps.纤维) return energyOk ? [panel.DINNER_ADVICE_LINES.到位] : [];
   const 行 = [];
-  if (gaps.蛋白 && accepted.some((x) => x.产品 === '深蓝')) 行.push(panel.DINNER_ADVICE_LINES.蛋白);
-  if (gaps.纤维 && accepted.some((x) => x.产品 === '浅蓝')) 行.push(panel.DINNER_ADVICE_LINES.纤维);
-  if (!行.length && !gaps.蛋白 && !gaps.纤维 && energyOk) 行.push(panel.DINNER_ADVICE_LINES.到位);
+  if (gaps.蛋白) 行.push(panel.DINNER_ADVICE_LINES.蛋白);
+  if (gaps.纤维) 行.push(panel.DINNER_ADVICE_LINES.纤维);
   return 行;
 }
 
@@ -839,31 +841,22 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   // 回复稿要用（【今天到现在】三行、「深蓝 / 浅蓝」全天段、「够了」句），把三条状态和缺口一起带回
   out.三条 = 三条Now;
   out.缺口 = gaps;
-  // 逐条过 suggest add 同一套核对；先到的先占名额，被挡的不报错、行里不出现
+  // 逐条过 suggest add 同一套前置；先到的先占「提过」，被挡的不报错、静默不出句
   const accepted = [];
   const blocked = [];
   const wanted = [];
   if (gaps.蛋白) wanted.push({ 产品: '深蓝', 份数: 1 });
   if (gaps.纤维) wanted.push({ 产品: '浅蓝', 份数: 1 });
-  // 旧的「全天建议」这次都要有个结果（替代或取消），核对时先把它们的份数让出来（assertSuggestionLimits 的 replaced 口径）
-  const oursOld = q.activeSuggestionsOn(all, date).filter((s) => (ALLDAY_BASIS_RE.exec(s.依据 || '') || [])[1] === date);
-  const replacedMap = new Map();
-  for (const s of oursOld) if (s.当前状态 === '已建议') replacedMap.set(s.id, s);
-  // 这次写入若成，当天还没兑付的单餐建议都会标「已被替换」——核对时先把它们的名额让出来
-  //（和旧全天建议同一个「先到先停」口径）。最后没有写成（没有建议落账）就什么都不标，账面不变。
-  for (const s of q.activeSuggestionsOn(all, date)) {
-    if (s.范围 === '单餐' && s.当前状态 === '已建议' && !replacedMap.has(s.id)) replacedMap.set(s.id, s);
-  }
   for (const item of wanted) {
     try {
-      assertSuggestionLimits(ctx, all, date, [...accepted, item], replacedMap);
+      assertSuggestionLimits(ctx, all, date, [...accepted, item]);
       accepted.push(item);
     } catch (e) {
-      // 「挡」是错误码（daily_cap / allergy_conflict / ul_exceeded / band_upper）：回复稿用它区分上限句和不出句的那几类
+      // 「挡」是错误码（daily_recommended / already_mentioned / allergy_conflict / ul_exceeded / band_upper）
       blocked.push({ 产品: item.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
-  const 行 = composeDinnerLines(gaps, accepted, energyOk);
+  const 行 = composeDinnerLines(gaps, energyOk);
   let sugRec = null;
   const changes = [];
   if (accepted.length) {
@@ -882,47 +875,25 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     sugRec = Object.assign(
       makeCommon(ctx.schema, '建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '已建议', 照片: [] }),
       // 全天建议不挂哪一餐：关联记录是 null（单餐建议才带餐记录的 id）
-      { 归属日期: date, 范围: '全天', 缺口, 食物建议: null, 产品建议: accepted, 依据: '全天建议：' + date + '；' + basisLines.join('；') + (blocked.length ? '；另一条建议被核对挡下' : ''), 关联记录: null }
+      { 归属日期: date, 范围: '全天', 缺口, 食物建议: null, 产品建议: accepted, 依据: '全天建议：' + date + '；' + basisLines.join('；') + (blocked.length ? '；另一条建议没能给出（见「挡下的」）' : ''), 关联记录: null }
     );
     assertValid(ctx.schema, '建议', sugRec);
   }
-  // 旧的「全天建议」：产品都被这次接住 → 被替代；有接不住的 → 已取消（缺口已补上，或那一行的建议被挡下）。标了「计划」的不动
+  // 旧的「全天建议」只有「缺口已补上」一种结案：产品缺口还在但这次提不了（当天最多提一次）的，
+  // 它还是站着的那次「提过」，不动。用户标了「计划」的不动。
+  const oursOld = q.activeSuggestionsOn(all, date).filter((s) => (ALLDAY_BASIS_RE.exec(s.依据 || '') || [])[1] === date);
   const acceptedProds = accepted.map((x) => x.产品);
   for (const old of oursOld) {
     if (old.当前状态 !== '已建议') continue;
     const prods = (old.产品建议 || []).map((x) => x.产品);
-    const 缺的 = prods.filter((p) => !acceptedProds.includes(p));
+    const 缺的 = prods.filter((p) => !acceptedProds.includes(p) && !gaps[p === '深蓝' ? '蛋白' : '纤维']);
+    if (!缺的.length) continue;
     const ch = Object.assign(
       makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
-      sugRec && !缺的.length
-        ? { 建议编号: old.id, 新状态: '被替代', 替代它的建议编号: sugRec.id, 原因: '全天建议重算：由新建议替代' }
-        : {
-            建议编号: old.id,
-            新状态: '已取消',
-            替代它的建议编号: null,
-            原因: 缺的.some((p) => blocked.some((b) => b.产品 === p))
-              ? '全天建议重算：' + 缺的.filter((p) => blocked.some((b) => b.产品 === p)).join('、') + '的建议被核对挡下，不再建议'
-              : '全天建议重算：缺口已补上，不再建议'
-          }
+      { 建议编号: old.id, 新状态: '已取消', 替代它的建议编号: null, 原因: '全天建议重算：缺口已补上，不再建议' }
     );
     assertValid(ctx.schema, '建议状态变更', ch);
     changes.push(ch);
-  }
-  // 全天建议写入时，当天还没兑付的单餐建议标「已被替换」。只动当前状态「已建议」的
-  // 「单餐」建议：已兑付（已服用）、用户标了「计划」的不动；这次的全天建议记录自己（范围「全天」）不在其中。
-  // 标了以后名额自动让出来：单日上限的「当天有效建议」只认已建议 / 计划两种状态。
-  const replacedSingle = [];
-  if (sugRec) {
-    for (const s of q.activeSuggestionsOn(all, date)) {
-      if (s.范围 !== '单餐' || s.当前状态 !== '已建议') continue;
-      const ch = Object.assign(
-        makeCommon(ctx.schema, '建议状态变更', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
-        { 建议编号: s.id, 新状态: '已被替换', 替代它的建议编号: sugRec.id, 原因: '晚餐记完按全天重算：这一条单餐建议由全天建议接手' }
-      );
-      assertValid(ctx.schema, '建议状态变更', ch);
-      changes.push(ch);
-      replacedSingle.push({ 建议编号: s.id, 原因: ch.原因 });
-    }
   }
   const dietRec = Object.assign(
     makeCommon(ctx.schema, '饮食建议', { 发生时间: now, 记录时间: now, 时间来源: null, 状态: '有效', 照片: [] }),
@@ -938,10 +909,11 @@ function writeDinnerAdvice(ctx, dataDir, date) {
   out.今天还剩 = dietRec.今天还剩;
   out.建议 = sugRec ? { 记录编号: sugRec.id, 产品建议: accepted } : null;
   out.挡下的 = blocked;
-  // 「替代或取消」只装旧「全天建议」的结果；单餐建议的「已被替换」单独走「已被替换」这一栏
-  out.替代或取消 = changes.filter((c) => c.新状态 !== '已被替换').map((c) => ({ 建议编号: c.建议编号, 新状态: c.新状态, 原因: c.原因 }));
-  out.已被替换 = replacedSingle;
-  if (!行.length) out.说明 = gaps.蛋白 || gaps.纤维 ? '有缺口但建议没能给出（见「挡下的」），行里不出现那一句' : '能量不在「减重 / 维持 / 达标」段，行里只字不提（条会说状态）';
+  // 「替代或取消」只装旧「全天建议」的结案结果（现在只有「缺口已补上」一种）
+  out.替代或取消 = changes.map((c) => ({ 建议编号: c.建议编号, 新状态: c.新状态, 原因: c.原因 }));
+  out.已被替换 = [];
+  if (!行.length) out.说明 = '能量不在「减重 / 维持 / 达标」段，行里只字不提（条会说状态）';
+  else out.说明 = '行只显示状态；产品的句子在回复的【深蓝 / 浅蓝】段（挡下的见那一栏，不给用户念）';
   return out;
 }
 
@@ -1051,12 +1023,12 @@ function writeDietAdvice(ctx, dataDir, date) {
 }
 
 // 晚餐后窗口重算结果 →「深蓝 / 浅蓝」全天段每条产品的状态。
-// 返回 { 蛋白, 纤维, 能量段, 上限句_蛋白?, 上限句_纤维? }：'过'=核对通过给了行；'挡:上限'=单日上限（回复上限句）；
-// '挡:静默'=过敏、档位上沿、UL（不出句，原因在助手字段）；'够'=缺口不在；null=结果拿不到（不出句）。
-function allDayAdviceParts(全天建议, calc) {
+// 返回 { 蛋白, 纤维, 能量段 }：'过'=这条产品这次给出了（原句照抄）；'挡:静默'=没给出（当天已提过 / 已记到量 /
+// 过敏 / 档位上沿 / UL，不出句，原因在助手字段）；'够'=缺口不在；null=结果拿不到（不出句）。
+// 到顶份数句已删（2026-12-18 定稿 v0.2）：到量后只说够不够，不出已喝份数句。
+function allDayAdviceParts(全天建议) {
   const gaps = 全天建议.缺口 || { 蛋白: false, 纤维: false };
   const parts = { 蛋白: null, 纤维: null };
-  const capOf = (产品) => (calc && calc.单日上限 && typeof calc.单日上限[产品] === 'number' ? calc.单日上限[产品] : null);
   for (const [线, 产品] of [['蛋白', '深蓝'], ['纤维', '浅蓝']]) {
     if (!gaps[线]) {
       parts[线] = '够';
@@ -1067,22 +1039,26 @@ function allDayAdviceParts(全天建议, calc) {
       continue;
     }
     const b = (全天建议.挡下的 || []).find((x) => x.产品 === 产品);
-    if (b && (b.挡 === 'daily_cap' || (b.原因 && b.原因.indexOf('上限') >= 0)) && capOf(产品) !== null) {
-      parts[线] = '挡:上限';
-      parts['上限句_' + 线] = reply.capLine(产品, capOf(产品));
-    } else if (b) {
-      parts[线] = '挡:静默';
-    }
+    if (b) parts[线] = '挡:静默';
   }
   parts.能量段 = 全天建议.三条 && 全天建议.三条.能量 ? 全天建议.三条.能量.段 : null;
   return parts;
 }
 
+// 「深蓝 / 浅蓝」全天段的句子出处（条件句来自 panel.MEAL_ADVICE_SENTENCES，到位来自 DINNER_ADVICE_LINES）。
+function allDaySentences() {
+  return {
+    深蓝: panel.MEAL_ADVICE_SENTENCES.深蓝.条件句,
+    浅蓝: panel.MEAL_ADVICE_SENTENCES.浅蓝.条件句,
+    到位: panel.DINNER_ADVICE_LINES.到位
+  };
+}
+
 // product add 的回复稿（重算后的状态两三行，不出段标题、不出能量、不出「这一餐」）。
 // 只在全天建议写入时给；返回行数组或 null。
-function buildProductReply(全天建议, calc) {
-  const parts = allDayAdviceParts(全天建议, calc);
-  const sec = reply.allDayProductLines(parts, panel.DINNER_ADVICE_LINES);
+function buildProductReply(全天建议) {
+  const parts = allDayAdviceParts(全天建议);
+  const sec = reply.allDayProductLines(parts, allDaySentences());
   return sec && sec.length ? sec.map((l) => '· ' + l) : null;
 }
 
@@ -1141,12 +1117,9 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
       // 补发：日期行已经说了「只做分析」，产品段不再出
     } else if (MEAL_TRIGGER_MEALS.includes(rec.餐次)) {
       // 早餐、午餐：单餐口径。「过」的行只认 advice.单子（写进账本才说）；判不出只不出句、也不说「够」
-      let calc = null;
-      try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
       const parts = { 深蓝: null, 浅蓝: null };
       const in单子 = (产品) => Boolean(advice && (advice.单子 || []).some((x) => x.产品 === 产品));
       const blockedOf = (产品) => (advice && (advice.挡下的 || []).find((x) => x.产品 === 产品)) || null;
-      const capOf = (产品) => (calc && calc.单日上限 && typeof calc.单日上限[产品] === 'number' ? calc.单日上限[产品] : null);
       for (const [产品, 线] of [['深蓝', '蛋白'], ['浅蓝', '纤维']]) {
         const 判缺 = Boolean(judge && judge.触发.some((t) => t.线 === 线));
         const 判不出 = Boolean(judge && judge.未判.some((x) => x.线 === 线 || x.线 === '蛋白、纤维'));
@@ -1154,12 +1127,7 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
           parts[产品] = '过';
         } else if (判缺) {
           const b = blockedOf(产品);
-          if (b && (b.挡 === 'daily_cap' || (b.原因 && b.原因.indexOf('上限') >= 0)) && capOf(产品) !== null) {
-            parts[产品] = '挡:上限';
-            parts['上限句_' + 线] = reply.capLine(产品, capOf(产品));
-          } else if (b) {
-            parts[产品] = '挡:静默';
-          }
+          if (b) parts[产品] = '挡:静默';
           // advice 块出错被兜住时 b 为 null：触发但说不了原句，也不说「够」——不出行
         } else if (!判不出) {
           parts[产品] = '够';
@@ -1175,10 +1143,8 @@ function buildMealReply(ctx, dataDir, rec, date, replyBlock, advice, 全天建�
         showSec = !alldaySameAsPrevious(ctx, dataDir, date, 全天建议.建议.记录编号);
       }
       if (showSec) {
-        let calc = null;
-        try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
-        const parts = allDayAdviceParts(全天建议, calc);
-        const secLines = reply.allDayProductLines(parts, panel.DINNER_ADVICE_LINES);
+        const parts = allDayAdviceParts(全天建议);
+        const secLines = reply.allDayProductLines(parts, allDaySentences());
         if (secLines && secLines.length) sec.push(...secLines);
       }
     }
@@ -1428,8 +1394,8 @@ function planAdd(ctx, opts) {
 
 // ---------- 4. product add ----------
 // 「今天」还是具体哪一天。这里的「今天」是按日界线算的：凌晨 4 点以前，前一天还没有过完，还是「今天」。
-// 上限按那一天的份数算：拍卡记份数看饮用时间归属的日子，给建议看归属日期。
-// 补发更早的一天（或建议归属别的日子）时不说「今天」，说清是哪一天，免得用户以为是今天记满了。
+// 份数与建议都按归属日期算：拍卡记份数看饮用时间归属的日子，给建议看归属日期。
+// 补发更早的一天（或建议归属别的日子）时不说「今天」，说清是哪一天，免得用户以为是今天的事。
 // 不是今天的，返回值以空格开头，和前面的产品名隔开。
 function dayWord(date) {
   const todayDate = today();
@@ -1452,69 +1418,19 @@ function whereWords(dt, slot) {
   return { 归属日期: date, 归到: slot, 算在: day === '今天' ? slot : day + slot, 记在: day === '今天' ? '今天' + slot : day + slot };
 }
 
-// 单日上限那句话（拍卡记份数和更正被拒时用）。拒绝话用用户听得懂的说法，
-// 「深蓝今天已经记满 3 份，这一份没有记。」浅蓝同理。
-// 拍卡记份数、更正都用这一句，改口径只改这里。尾巴按场景传：拍卡记份数是「这一份没有记」，更正是「这一条没有更正」。
-// 给建议（suggest add）不用这一句：它数的是已记加已建议，有自己的句子，见 suggestCapSentence。
-function capSentence(产品, cap, date, 尾巴) {
-  return 产品 + dayWord(date) + '已经记满 ' + cap + ' 份，' + 尾巴;
-}
-
-// 给建议时单日上限的那句话：给建议数的是「已记 + 已建议」，
-// 话是「深蓝今天已记 X 份、已建议 Y 份，已到 3 份上限，不再建议」这类说清楚的话，不再和拍卡的拒绝话共用一句。
-// 还没到、只是这一次建议的份数会超：说清最多还能建议几份。记的不是今天时，日期的说法和拍卡记份数一样。
-function suggestCapSentence(产品, cap, date, recorded, suggested, thisTime) {
-  const head = 产品 + dayWord(date) + '已记 ' + recorded + ' 份、已建议 ' + suggested + ' 份，';
-  if (recorded + suggested >= cap) return head + '已到 ' + cap + ' 份上限，不再建议';
-  return head + '最多还能建议 ' + (cap - recorded - suggested) + ' 份，这次要建议 ' + thisTime + ' 份，超过了上限，这条建议没有记下';
-}
-
-// 记产品之前的两道检查。
-// 这两道检查挡在写入这一层，不只靠建议接口。拍卡记份数每次都查；更正产品服用的记录每次都查，只改时间也查。
-// 拒绝时不写记录、不复制照片。config/calc.json 读不出来时直接报错、不写入：这两道检查不能悄悄跳过
-// （给建议那边读不到就不查，这里不一样，是有意的）。
-// 给用户看的话由脚本拼好，放在错误「详情」的「回复原话」里，智能体照着说，不自己组句。
-
-// 第一道：乳过敏 + 深蓝。档案里标了「乳」，深蓝不记。拦哪几项看 config/calc.json 的「产品过敏」；
-// 浅蓝、乳糖不耐受、大豆不拦。它和几点喝的无关，所以拍卡记份数时在问时间之前就查：过敏直接拒，不问时间。
-// 按当前档案查，不看喝的时候档案是什么样；没有档案时不拦。
-function assertNoProductAllergy(ctx, all, 产品, 尾巴) {
+// 产品过敏命中查询（记录层）：档案标了对应的过敏项时返回过敏项的键（如「乳」），没标返回 null。
+// 2026-12-18 起（定稿 v0.2 §3.3）：拍卡记录层不再拒记——乳过敏拍深蓝照记，返回里带「过敏提醒」
+//（「档案里标了乳过敏，深蓝含乳。」），由回复照念。拦哪几项看 config/calc.json 的「产品过敏」；
+// 浅蓝、乳糖不耐受、大豆不拦。按当前档案查，不看喝的时候档案是什么样；没有档案时不拦。
+// 建议层（能不能提）仍然挡乳过敏 + 深蓝，见 assertSuggestionLimits。
+function productAllergyHit(ctx, all, 产品) {
   const calc = targets.loadCalc(ctx.skillDir);
   const profile = q.currentProfile(all);
   const allergy = profile && profile.过敏;
   for (const key of (calc.产品过敏 || {})[产品] || []) {
-    if (allergy && allergy[key] === true) {
-      // 陈述产品事实，不用「不建议」这类说法（R1 丙-5）：「档案里记着乳过敏，深蓝含乳，这一份没有记。」
-      const 话 = '档案里记着' + key + '过敏，' + 产品 + '含' + key + '，' + 尾巴;
-      throw new DataError('allergy_conflict', 话 + '。', {
-        产品,
-        过敏: key,
-        回复原话: 话 + '。'
-      });
-    }
+    if (allergy && allergy[key] === true) return key;
   }
-}
-
-// 第二道：单日上限。这一天这款产品已记的份数到了上限，不再记。数在 config/calc.json 的「单日上限」。
-// 只数已记的份数（拍过卡、还没被更正或撤销的），和当日账本的「已服用」是同一个数；
-// 已建议还没打卡的份数不在这里扣。
-// excludeId：正在被更正的那一条的编号，只有更正时传。数份数时不数它自己，因为更正写下去以后它就被新的那一条替代了。
-// 所以同一天里只改钟点，不会被它自己占着的那个份数拦住；挪到另一天，则按那一天已记的份数算。
-// 「那一天」按归属日期算（日界线凌晨 4 点）：凌晨 1 点喝的那一份占的是前一天的名额。
-function assertUnderDailyCap(ctx, all, 产品, 发生时间, 尾巴, excludeId) {
-  const calc = targets.loadCalc(ctx.skillDir);
-  const cap = (calc.单日上限 || {})[产品];
-  if (typeof cap !== 'number') return;
-  const date = belongDate(发生时间);
-  const served = ledger.productCounts(all, date, excludeId).已服用[产品] || 0;
-  if (served >= cap) {
-    throw new DataError('daily_cap', capSentence(产品, cap, date, 尾巴), {
-      产品,
-      已记: served,
-      上限: cap,
-      回复原话: capSentence(产品, cap, date, 尾巴) + '。'
-    });
-  }
+  return null;
 }
 
 function productAdd(ctx, opts) {
@@ -1524,8 +1440,9 @@ function productAdd(ctx, opts) {
   const all = q.withStatus(loaded.records);
 
   const 产品 = a.reqStr(opts, '产品');
-  // 第一道：乳过敏。和几点喝的无关，在问时间之前就查：过敏直接拒，不问时间。
-  assertNoProductAllergy(ctx, all, 产品, '这一份没有记');
+  // 记录层不设上限、不拒过敏（2026-12-18 定稿 v0.2 §3.3：拍多少记多少）。
+  // 乳过敏拍深蓝照记，写入后返回里带「过敏提醒」，回复照念；浅蓝、乳糖不耐受、大豆不提醒。
+  const allergyKey = productAllergyHit(ctx, all, 产品);
   const photoFiles = a.many(opts, '照片');
   const timeInfo = resolveEventTime(opts, photoFiles);
   assertNotFuture(timeInfo.发生时间);
@@ -1550,9 +1467,6 @@ function productAdd(ctx, opts) {
       throw new DataError('product_mismatch', '这条建议里没有推荐「' + 产品 + '」', { id: sug.id, 产品建议: sug.产品建议 });
     }
   }
-
-  // 第二道：单日上限。时间定下来以后才查（按饮用时间的日期算），过了才往下写。乳过敏那道已经在问时间之前查过了。
-  assertUnderDailyCap(ctx, all, 产品, timeInfo.发生时间, '这一份没有记');
 
   const now = nowIso();
   const rec = Object.assign(
@@ -1607,7 +1521,7 @@ function productAdd(ctx, opts) {
   // 晚餐后重算写入了 → 回复稿给重算后的状态（两三行，不出段标题、不出能量）
   if (全天建议.结果 === '已写入') {
     try {
-      res.回复稿 = buildProductReply(全天建议, targets.loadCalc(ctx.skillDir));
+      res.回复稿 = buildProductReply(全天建议);
     } catch (e) {
       res.回复稿 = null;
     }
@@ -1615,9 +1529,11 @@ function productAdd(ctx, opts) {
   // 算在哪一餐：深蓝、浅蓝按同一张钟点表，回复里都要说出来。
   //   早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前。上午加餐、下午加餐那两段只计入全天（只计入全天 = true），睡前那一段不加这句。
   // 和当日账本用同一段配置（calc.json 的「钟点分界」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
-  // 单日上限、乳过敏和归哪一餐无关，照查。
+  // 乳过敏照记 + 事实提醒（回复在「已记一份 X，算在 Y」后面带这句，见 project/产品卡.md）。
   const slot = productSlotName(timeInfo.发生时间, ctx.skillDir);
-  return Object.assign(res, whereWords(timeInfo.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
+  const out2 = Object.assign(res, whereWords(timeInfo.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
+  if (allergyKey) out2.过敏提醒 = '档案里标了' + allergyKey + '过敏，' + 产品 + '含' + allergyKey + '。';
+  return out2;
 }
 
 // ---------- 4a. weight add（体重卡） ----------
@@ -1987,32 +1903,33 @@ function supplementAdd(ctx, opts) {
 }
 
 // ---------- 6. suggest add（营养卡，首期命令） ----------
-function assertSuggestionLimits(ctx, all, date, advice, replaced) {
+// 建议前置（2026-12-18 定稿 v0.2 §3.2：提到产品只有三种场合，每款一天最多提一次）。
+// 逐条检查，任一不过就抛错：自动路径（meal add / 晚餐后全天建议）接住记进「挡下的」静默不出句，
+// 人工 suggest add 直接失败。这些原因都是给助手看的，不出现在给用户的回复里。
+// 顺序：当天已记 < 每日推荐量 → 当天还没提过 → 乳过敏（深蓝不提）→ UL（含补剂）→ 所选档上沿。
+// 旧的份数叠加核对（已记 + 已建议叠到上限为止）作废：份数口径只剩「已记 < 推荐量」，
+// 「提过」由建议记录本身作标记（提了就写一条建议记录），不再数建议份数。
+function assertSuggestionLimits(ctx, all, date, advice) {
   if (!advice.length) return;
   let calc = null;
   try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { calc = null; }
   if (!calc) return;
   const counts = ledger.productCounts(all, date);
-  const used = {};
-  for (const name of targets.productNames(calc)) {
-    used[name] = (counts.已服用[name] || 0) + (counts.已建议[name] || 0);
-  }
-  for (const old of replaced.values()) {
-    if (old.当前状态 !== '已建议') continue;
-    for (const item of old.产品建议 || []) used[item.产品] = (used[item.产品] || 0) - item.份数;
+  // 当天已经提过的产品：任何一条建议记录（含已取消 / 已被替换的历史）列了它就算——「提过」就是提过
+  const mentioned = new Set();
+  for (const s of q.effective(all, '建议')) {
+    if (s.归属日期 !== date) continue;
+    for (const item of s.产品建议 || []) mentioned.add(item.产品);
   }
   for (const item of advice) {
-    const cap = calc.单日上限[item.产品];
-    const next = (used[item.产品] || 0) + item.份数;
-    if (typeof cap === 'number' && next > cap) {
-      // 给建议的拒绝话是单独一句，说清这一天已记几份、已建议几份。
-      // 已记 = 拍过卡的份数；已建议 = 这里数进去的建议份数（已经扣掉这次被替代的旧建议）。
-      const recorded = counts.已服用[item.产品] || 0;
-      const suggested = Math.max(0, (used[item.产品] || 0) - recorded);
-      const sentence = suggestCapSentence(item.产品, cap, date, recorded, suggested, item.份数);
-      throw new DataError('daily_cap', sentence, { 产品: item.产品, 已记: recorded, 已建议: suggested, 上限: cap, 这次: item.份数, 回复原话: sentence + '。' });
+    const rec = (calc.每日推荐量 || {})[item.产品];
+    const taken = counts.已服用[item.产品] || 0;
+    if (typeof rec === 'number' && taken + item.份数 > rec) {
+      throw new DataError('daily_recommended', item.产品 + dayWord(date) + '已记 ' + taken + ' 份，到了每日推荐量（' + rec + ' 份），当天不提这款', { 产品: item.产品, 已记: taken, 每日推荐量: rec, 这次: item.份数 });
     }
-    used[item.产品] = next;
+    if (mentioned.has(item.产品)) {
+      throw new DataError('already_mentioned', item.产品 + dayWord(date) + '已经提过一次，当天不重复提', { 产品: item.产品 });
+    }
   }
 
   const profile = q.currentProfile(all);
@@ -2022,7 +1939,7 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     for (const item of advice) {
       for (const key of map[item.产品] || []) {
         if (allergy[key] === true) {
-          throw new DataError('allergy_conflict', '档案里标了「' + key + '」，不建议「' + item.产品 + '」', { 产品: item.产品, 过敏: key });
+          throw new DataError('allergy_conflict', '档案里标了「' + key + '」，「' + item.产品 + '」在哪种场合都不提', { 产品: item.产品, 过敏: key });
         }
       }
     }
@@ -2039,9 +1956,6 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
   if (contentKnown && !process.env.BWH_PARAMS_FILE) {
     const ul = loadUl(ctx.skillDir);
     const projected = ledger.productTotals(counts);
-    for (const old of replaced.values()) {
-      for (const item of old.产品建议 || []) projected[item.产品] = Math.max(0, (projected[item.产品] || 0) - item.份数);
-    }
     for (const item of advice) projected[item.产品] = (projected[item.产品] || 0) + item.份数;
     const noUl = new Set(Array.isArray(ul.未制定UL) ? ul.未制定UL : []);
     const supplements = q.supplementsOn(all, date);
@@ -2059,15 +1973,15 @@ function assertSuggestionLimits(ctx, all, date, advice, replaced) {
     }
   }
 
-  // 所选档的上沿按「那一天有效的档案」算（和当日账本用的同一条）；
-  // 过敏照旧按当前档案查（见 assertNoProductAllergy）。
+  // 所选档的上沿按「那一天有效的档案」算（和当日账本用的同一条）。
+  // 这次建议的能量只算这次的一份（每款最多提一次，没有叠加名额这回事了）。
   const slot = targets.computeTargets(q.profileOn(all, date), calc);
   if (slot.可用 && slot.所选 && contentKnown) {
     const meals = q.mealsOn(all, date);
     const taken = q.productsOn(all, date);
     const intake = targets.accumulateIntake(meals, taken, calc, content);
     let extra = 0;
-    for (const name of ledger.PRODUCTS) extra += (used[name] - (counts.已服用[name] || 0)) * (Number(content[name] && content[name].能量) || 0);
+    for (const item of advice) extra += item.份数 * (Number(content[item.产品] && content[item.产品].能量) || 0);
     if (intake.全天.能量 + extra > slot.所选.上沿) {
       throw new DataError('band_upper', '加上这次建议会超过所选档上沿', { 已摄入能量: intake.全天.能量, 建议能量: extra, 上沿: slot.所选.上沿, 所选档: slot.所选档实际 });
     }
@@ -2111,7 +2025,7 @@ function suggestAdd(ctx, opts) {
   const 产品建议 = parseProductAdviceOpts(opts);
   const 依据 = a.reqStr(opts, '依据');
   if (范围 === '全天' && 产品建议.length && q.dayConfirmation(all, 归属日期) !== true) {
-    throw new DataError('day_not_complete', '用户还没确认这一天记全了，不做全天产品推荐', { 日期: 归属日期 });
+    throw new DataError('day_not_complete', '用户还没确认这一天记全了，不收这一条全天产品建议', { 日期: 归属日期 });
   }
   const replacePlan = a.flagBool(opts, '替换计划', false);
   const now = nowIso();
@@ -2149,7 +2063,7 @@ function suggestAdd(ctx, opts) {
     }
   }
 
-  assertSuggestionLimits(ctx, all, 归属日期, 产品建议, toReplaceMap);
+  assertSuggestionLimits(ctx, all, 归属日期, 产品建议);
 
   const rec = Object.assign(
     makeCommon(ctx.schema, '建议', { 发生时间: dt, 记录时间: now, 时间来源: null, 状态, 照片: [] }),
@@ -2180,10 +2094,10 @@ function suggestStatus(ctx, opts) {
 
   const sugId = a.reqStr(opts, 'id');
   const 新状态 = a.reqStr(opts, '新状态');
-  // 「已被替换」只由写入命令在晚餐后的全天建议落账时自动追加；人工入口不收。
-  // 挡在最前面：传了直接报错，不产生任何写入。自动路径（writeDinnerAdvice）自己拼记录，不走这里，不受影响。
+  // 「已被替换」是旧版（07h～0.3.11）由全天建议落账时自动追加的状态；2026-12-18 起自动路径不再产生它，
+  // 状态值保留只为读旧数据。人工入口照旧不收：传了直接报错，不产生任何写入。
   if (新状态 === '已被替换') {
-    throw new DataError('invalid_arg', '「已被替换」不由人工写入：它是晚餐后全天建议落账时由命令自动追加的。人工改状态请用 已服用 / 已取消 / 被替代', { 新状态 });
+    throw new DataError('invalid_arg', '「已被替换」不由人工写入（旧版自动状态的遗留值，只作读取兼容）。人工改状态请用 已服用 / 已取消 / 被替代', { 新状态 });
   }
   const sug = q.findById(all, sugId);
   if (!sug) throw new DataError('suggestion_not_found', '找不到这条建议：' + sugId, { id: sugId });
@@ -2464,19 +2378,18 @@ function correctRecord(ctx, opts) {
   rec.schema = ctx.schema.版本;
 
   assertValid(ctx.schema, type, rec);
-  // 更正产品服用的记录（改换产品也查；只改时间、把记录挪到已记满的那天也要拦）。
-  // - 单日上限：每一次更正都查，只改时间、只换照片也查。上限按更正后的时间算，被更正的这一条自己不数：
-  //   同一天里只改钟点不会被拦（它本来就占着这一天的一个份数）。
-  // - 乳过敏：只拦「更正为深蓝」，也就是原来不是深蓝、更正以后是深蓝。
-  //   深蓝的记录只改时间、只换照片，或者 --产品 传的还是深蓝（产品没变），不查，放行。
-  // 被拒时不写更正记录、不存照片。
-  if (type === '产品服用') {
-    if (rec.产品 === '深蓝' && old.产品 !== '深蓝') assertNoProductAllergy(ctx, all, rec.产品, '这一条没有更正');
-    assertUnderDailyCap(ctx, all, rec.产品, rec.发生时间, '这一条没有更正', old.id);
+  // 更正产品服用的记录（2026-12-18 定稿 v0.2 §3.3）：不设份数检查，改成深蓝也不再拒——
+  // 乳过敏的场合照记，返回里带「过敏提醒」（「档案里标了乳过敏，深蓝含乳。」），回复照念。
+  // 只在「原来不是深蓝、更正以后是深蓝」时提醒；深蓝的记录只改时间、只换照片，不提醒。
+  // （先记下要不要提醒；res 在下面才建，这里不能碰。）
+  let correctAllergyKey = null;
+  if (type === '产品服用' && rec.产品 === '深蓝' && old.产品 !== '深蓝') {
+    correctAllergyKey = productAllergyHit(ctx, all, rec.产品);
   }
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, type), [rec]);
   const res = { 记录: rec, 更正自: old.id, 文件: 'data/' + spec.文件 };
+  if (correctAllergyKey) res.过敏提醒 = '档案里标了' + correctAllergyKey + '过敏，' + rec.产品 + '含' + correctAllergyKey + '。';
   // 改了时间、餐次或产品，但沿用了原来的照片：照片文件名是按原来那次记录起的，这里不改名
   const keptPhotos = rec.照片.length - plans.length;
   if (keptPhotos > 0 && (rec.发生时间 !== old.发生时间 || rec.餐次 !== old.餐次 || rec.产品 !== old.产品)) {
@@ -2568,7 +2481,7 @@ function correctRecord(ctx, opts) {
       res.回复稿 = 回复块.回复稿;
       if (回复块.说明) res.回复稿说明 = 回复块.说明;
     } else if (type === '产品服用' && res.全天建议.结果 === '已写入') {
-      res.回复稿 = buildProductReply(res.全天建议, targets.loadCalc(ctx.skillDir));
+      res.回复稿 = buildProductReply(res.全天建议);
     }
   } catch (e) {
     res.回复稿 = null;

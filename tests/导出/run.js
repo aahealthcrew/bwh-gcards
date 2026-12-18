@@ -174,7 +174,7 @@ test('日志目录不可写（日志/ 是一个同名文件）：命令照常成
   go(['user', 'new', '--data-dir', dir, '--昵称', '甲']);
   go(profileArgs(dir, '甲'));
   const ud = currentUdir(dir);
-  fs.rmSync(path.join(ud, '日志'), { recursive: true, force: true }); // 写命令已经建了 日志/，先挪走再换成同名文件
+  h.rmStable(path.join(ud, '日志')); // 写命令已经建了 日志/，先挪走再换成同名文件（个别机器删除被挂起，rmStable 保证让出路径）
   fs.writeFileSync(path.join(ud, '日志'), '占位：本该是目录');
   const d = go(mealArgs(dir, '午餐', '甲的午餐', D1 + 'T12:00:00+08:00'));
   assert.ok(d.记录.id, '命令照常成功');
@@ -196,7 +196,7 @@ test('删掉 日志/ 以后：validate、当日账本、面板重建的结果都
   go(['view', '--data-dir', dir]);
   const tree1 = h.readTree(path.join(ud, '派生'));
 
-  fs.rmSync(path.join(ud, '日志'), { recursive: true, force: true });
+  h.rmStable(path.join(ud, '日志'));
 
   const v2 = go(['validate', '--data-dir', dir]);
   const l2 = go(['ledger', '--data-dir', dir, '--日期', D2]);

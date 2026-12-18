@@ -139,7 +139,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 
 - 本项目内容为**健康科普，不构成诊疗建议**。BlueWeight 是记录和饮食参考工具，不承诺减重效果，不做用药决策，不替代医生或营养师。
 - 所有能量、营养数字都是根据照片和描述做的估算，仅供参考。
-- 深蓝含乳，对乳制品过敏的请不要饮用；告诉过助手自己乳过敏的，助手不会再建议深蓝，也不会记深蓝。
+- 深蓝含乳，对乳制品过敏的请不要饮用；告诉过助手自己乳过敏的，助手不会再建议深蓝，但拍了深蓝卡仍会照实记录，并提醒「档案里标了乳过敏，深蓝含乳。」
 - 怀孕、哺乳、正在治疗慢性病或用药的人，开始控制饮食前请先咨询医生。身体不适请及时就医。
 
 ---
@@ -270,12 +270,16 @@ For users and for AI assistants: pick any one of the three methods below.
 
 - This project is **health education, not medical advice**. BlueWeight is a logging and dietary reference tool. It does not promise weight loss results, does not make medication decisions, and does not replace a doctor or dietitian.
 - All energy and nutrition numbers are estimates from photos and descriptions, for reference only.
-- Deep Blue contains milk. If you are allergic to dairy, do not drink it. If you have told the assistant you have a milk allergy, it will neither suggest nor log Deep Blue.
+- Deep Blue contains milk. If you are allergic to dairy, do not drink it. If you have told the assistant you have a milk allergy, it will not suggest Deep Blue, but a scanned Deep Blue card is still logged as taken, with a factual reminder that your profile lists a milk allergy.
 - If you are pregnant, breastfeeding, being treated for a chronic condition or taking medication, talk to your doctor before changing your diet. If you feel unwell, see a doctor promptly.
 
 ---
 
 ## 开发 / Development
+
+### 版本说明
+
+- **0.3.12（2026-12-18）**：工具只负责记录和告诉你营养够不够；蛋白、膳食纤维不够时，深蓝、浅蓝只作为可选项提一次。拍卡照实记录，不再按份数拒记（包装每日推荐量：深蓝 1 份、浅蓝 2 份，只用于「能不能提」）。乳过敏拍深蓝照记并附事实提醒；面板不再显示产品行；卡面与面板页脚减少版权标注露出，完整版权与许可见面板说明页。
 
 测试套件（只写系统临时目录，不动数据目录）/ Test suites (write only to the system temp directory, never to the data folder):
 

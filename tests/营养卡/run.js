@@ -420,7 +420,7 @@ test('纤维下限按档案选档：没问过、跳过、答规律用一档；�
   assert.strictEqual(ok(['ledger', '--data-dir', dir]).能量槽.排便规律, false);
 });
 
-test('未确认完整日不做全天产品推荐；单日上限先到先停；未制定 UL 的项不比较', (root) => {
+test('未确认完整日不收全天产品建议；每款一天最多提一次；未制定 UL 的项不比较', (root) => {
   const dir = path.join(root, '营养卡');
   ok([
     'profile', 'set', '--data-dir', dir,
@@ -432,7 +432,8 @@ test('未确认完整日不做全天产品推荐；单日上限先到先停；�
   ]);
   fail(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '全天', '--产品建议', '浅蓝:1', '--依据', '还没确认'], 'day_not_complete');
   ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '单餐可以']);
-  fail(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:3', '--依据', '超上限'], 'daily_cap');
+  fail(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:3', '--依据', '份数一次到位也超推荐量'], 'daily_recommended');
+  fail(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '提过一次就不再提'], 'already_mentioned');
   ok(['day', 'complete', '--data-dir', dir, '--日期', '2026-12-03', '--完整', 'true']);
   const day = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']);
   assert.strictEqual(day.全天判断.已做全天判断, true);
