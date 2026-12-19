@@ -206,6 +206,23 @@ function resolveEventTime(opts, photoFiles, forMeal) {
   }));
 }
 
+// 产品服用的取时（0.3.13，负责人 2026-12-19 定：拍产品卡不再问「几点喝的」）：
+//   显式传时间（--发生时间 / --钟点）的行为一字不变——--钟点 还没到照旧返回 time_required 先问一句，
+//   那是用户说明的时间，不能悄悄改成当前时间；
+//   照片读得到拍摄时间照旧用照片时间（早于前天照旧先确认 photo_date_confirm）；
+//   读不到（照片没有 EXIF、拍摄时间晚于现在、或者根本没有照片）→ 不再问，记当前时间、标「推定」。
+//   返回里带「推定」和「推定原因」，productAdd 据此在返回里给「时间一句」，回复里说一句记在几点、不对可以改。
+function resolveProductTime(opts, photoFiles) {
+  const d = resolveEventTimeDecision(opts, photoFiles);
+  // 照片早于前天：照旧抛 photo_date_confirm，先问一句（resolveEventTime 里的话和「详情」一字不改）
+  if (d.kind === 'confirm') return resolveEventTime(opts, photoFiles);
+  if (d.kind === 'ok') return d;
+  // 用户只说了钟点但还没到：这是用户说明的时间，照旧返回 time_required 先问，不悄悄改记当前时间
+  if (d.extra && d.extra.钟点) return resolveEventTime(opts, photoFiles);
+  // 其余（没有照片 / 照片没有拍摄时间 / 拍摄时间晚于现在）：不再问，记当前时间、标推定
+  return { kind: 'ok', 发生时间: nowIso(), 时间来源: '推定', 推定: true, 推定原因: d.原因 };
+}
+
 // meal precheck 的返回（只读预检，bw.js 注册为「meal precheck」，compute.js 的 mealPrecheckCmd 调这里）。
 // 和 meal add 的写入用同一份判断（resolveEventTimeDecision），结果只有三种，速查「时间和餐次」照这三种写：
 //   有时间：带发生时间、时间来源和归餐结果（记在、归属日期、归到），写入时不用传时间参数，让脚本再读一遍照片；
@@ -1444,7 +1461,7 @@ function productAdd(ctx, opts) {
   // 乳过敏拍深蓝照记，写入后返回里带「过敏提醒」，回复照念；浅蓝、乳糖不耐受、大豆不提醒。
   const allergyKey = productAllergyHit(ctx, all, 产品);
   const photoFiles = a.many(opts, '照片');
-  const timeInfo = resolveEventTime(opts, photoFiles);
+  const timeInfo = resolveProductTime(opts, photoFiles);
   assertNotFuture(timeInfo.发生时间);
   const plans = planPhotos(info.dir, photoFiles, timeInfo.发生时间, a.one(opts, '照片类别') || (产品 + '卡'), true);
 
@@ -1532,6 +1549,15 @@ function productAdd(ctx, opts) {
   // 乳过敏照记 + 事实提醒（回复在「已记一份 X，算在 Y」后面带这句，见 project/产品卡.md）。
   const slot = productSlotName(timeInfo.发生时间, ctx.skillDir);
   const out2 = Object.assign(res, whereWords(timeInfo.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
+  // 记在几点、时间来源：回复「依据」一栏照这两个说，不自己看钟、不自己推算（0.3.13）。
+  // 时间一句：只有没问到时间、按当前时间记的这一种才有——回复里照说，说清记在几点、不对可以改；
+  //   措辞是给助手转述用的事实句，不含健康含义。显式传时间（用户说明 / 照片时间）不带这句。
+  out2.记在几点 = timeInfo.发生时间.slice(11, 16);
+  out2.时间来源 = timeInfo.时间来源;
+  if (timeInfo.推定) {
+    out2.时间一句 = '没读到拍摄时间，先按现在 ' + out2.记在几点 + ' 记上了；记错了几点就说一声，我改。';
+    out2.推定原因 = timeInfo.推定原因;
+  }
   if (allergyKey) out2.过敏提醒 = '档案里标了' + allergyKey + '过敏，' + 产品 + '含' + allergyKey + '。';
   return out2;
 }

@@ -24,21 +24,27 @@ const users = require('./lib/users');
 const log = require('./lib/log');
 const store = require('./lib/store');
 const time = require('./lib/time');
+const compact = require('./lib/compact');
+const onboard = require('./lib/onboard');
 
 // 写入成功以后自动重建：所有写数据的命令，写入成功后在同一次调用里
 // 全量重建派生文件和健康面板数据。按权限一栏判断：权限是「写」的命令都带，以后新增的写命令不用另外写代码。
-// 不带的只有下面三个，它们不记东西或不走当前用户：init（只建根目录布局）、view（自己就是重建）、
-// user use / user new / user delete（它们自己在换人后重建根目录外壳）。
-const NO_AUTO_REBUILD = new Set(['init', 'view', 'user use', 'user new', 'user delete']);
+// 不带的只有下面几个：init（只建根目录布局）、view（自己就是重建）、
+// user use / user new / user delete（它们只动注册表/目录，自己重建根目录外壳）、
+// onboard（可能只是返回「缺项」没有写入，不能盲目重建；真正写入的那条路径自己在 lib/onboard.js 里调 afterWrite）。
+// onboard 不在豁免里：它写了第一条档案，写入后照常走 afterWrite 重建（ctx 已被 onboard 指到新用户）。
+const NO_AUTO_REBUILD = new Set(['init', 'view', 'user use', 'user new', 'user delete', 'onboard']);
 
-// 多用户：写入命令在这几个之外都要求有当前用户（说明 4）。init 只建布局；user new/use 本身就是定当前用户；
+// 多用户：写入命令在这几个之外都要求有当前用户（说明 4）。init 只建布局；user new / onboard 本身就是建用户并设为当前；
 // user delete 按名字点名，不需要当前用户。
-const NO_CURRENT_OK = new Set(['init', 'user new', 'user use', 'user delete']);
+const NO_CURRENT_OK = new Set(['init', 'user new', 'user use', 'user delete', 'onboard']);
 
 // 子命令一经发布就不再改名。权限一栏：「写」的命令会在数据目录不存在时建立它；
 // 「写设置」的命令不碰数据目录，只改用户级设置文件（rules add：用户同意后追加两条允许规则，写前备份）。
 const COMMANDS = {
   help: { run: helpCmd, 权限: '无', 期: '首期辅助', 说明: '列出全部命令' },
+  start: { run: onboard.startCmd, 权限: '只读', 期: '首期', 说明: '一条命令看开场（0.3.13 新增）：有没有用户、当前是谁、名单、当前档案缺哪几项必填、允许规则配了没有、下一步该做什么（建档 / 补档案 / 换人 / 可以直接记）。合并了建档开场要跑的 user list、user current、where、profile get，模型不用再连跑四条只读命令。读不到档案时「缺项」就是建档要问的全部项' },
+  onboard: { run: onboard.onboardCmd, 权限: '写', 期: '首期', 说明: '建档一条命令（0.3.13 新增）：带昵称和全部建档项（--昵称 --性别 --出生年份 --身高 --当前体重 --目标体重 --运动习惯 --活动档 --目标方向，减重选档再带 --所选档），一次建用户（重名等处理照 user new 现有规则）并写入档案，返回里带头像名称、首次评估句和建档收尾要说的话。缺必填项时什么都没有写，返回「缺项」照着问；减重且没选档时顺带把节奏三档问话（bw pace 同一份现算）带回来，照「问话」问、答了带 --所选档 再调一次。运动习惯没传就写活动档的原词。选填项（排便规律、腰围、过敏、期望时间、体脂率、头像、照片）照 profile set 的参数名传' },
   where: { run: compute.whereCmd, 权限: '只读', 期: '首期辅助', 说明: '数据根目录在哪、在不在、版本对不对；多用户后报用户数、当前用户' },
   'rules add': { run: compute.rulesAddCmd, 权限: '写设置', 期: '首期辅助', 说明: '用户同意后，把两条允许规则追加进用户级设置（只追加这两条，写前备份，不输出设置文件的内容）' },
   init: { run: compute.initCmd, 权限: '写', 期: '首期辅助', 说明: '建立数据根目录布局（注册表 + 布局版本；不建用户——建档先拍身份卡）' },
@@ -218,8 +224,18 @@ function pluginVersion() {
 }
 
 function main() {
+  // --version：只打印版本号（丙级问题，0.3.13 修）。以前会落到 help。
+  if (process.argv.slice(2).includes('--version')) {
+    process.stdout.write(pluginVersion() + '\n');
+    return;
+  }
   const parsed = a.parseArgv(process.argv.slice(2));
   const opts = parsed.opts;
+  // --详细：输出精简的总开关（0.3.13）。默认精简，带 --详细 恢复全量（和 0.3.12 逐字段一致）。
+  // 在这里收走，各命令的 checkAllowed 不用改；L0 回放和既有测试要全量字段时带上它。
+  const 详细 = a.flagBool(opts, '详细', false);
+  delete opts['详细'];
+  compact.setDetailed(详细);
   if (a.has(opts, 'help') || !parsed.pos.length) {
     emit({ ok: true, data: helpCmd() }, 0);
     return;
@@ -331,7 +347,10 @@ function main() {
         用户数: data && data.用户数 !== undefined ? data.用户数 : ctx.userCount
       })
     : data;
-  emit({ ok: true, data: def.权限 === '写' && !NO_AUTO_REBUILD.has(cmd.name) ? Object.assign({}, withUser, rebuild.afterWrite(ctx)) : withUser }, 0);
+  let finalData = def.权限 === '写' && !NO_AUTO_REBUILD.has(cmd.name) ? Object.assign({}, withUser, rebuild.afterWrite(ctx)) : withUser;
+  // 输出精简（0.3.13）：默认投影，--详细 原样返回。在重建键合并之后做，健康面板那几个键保留。
+  finalData = compact.apply(cmd.name, finalData);
+  emit({ ok: true, data: finalData }, 0);
 }
 
 try {

@@ -595,7 +595,8 @@ test('文字守卫：启动卡已开放走 user new；身份卡三种情况；�
   assert.ok(panel && panel.id === 'BWH-BLUEWEIGHT-08' && panel.name === '健康面板卡' && panel.phase === '本期', 'cards.json 有 08 健康面板卡');
 
   const setup = readSkill('project/建档.md');
-  assert.ok(setup.includes('分轮提问') && setup.includes('bw pace') && setup.includes('头像'), '建档.md 是抽出来的共用细则');
+  // 0.3.13 建档一轮问完（bw start + bw onboard），「分轮提问」的叫法随流程一起改成「一轮问完」
+  assert.ok(setup.includes('一轮问完') && setup.includes('bw pace') && setup.includes('头像'), '建档.md 是抽出来的共用细则');
 });
 
 t.done();

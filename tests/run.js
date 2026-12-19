@@ -104,7 +104,7 @@ test('② 同一张深蓝卡发 3 次：记 3 份，不去重', (root) => {
 });
 
 // ③ 产品卡的时间取照片的拍摄时间；没有拍摄时间先问用户
-test('③ 产品卡的饮用时间取照片的拍摄时间；没有拍摄时间时不带时间会被拒绝，问了用户或估一个才写入', (root) => {
+test('③ 产品卡的饮用时间取照片的拍摄时间；没有拍摄时间不再问时间，按当前时间记、标推定；显式传时间的行为不变', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const cardExif = path.join(root, '深蓝卡原图.jpg');
   const cardNoExif = path.join(root, '无时间产品卡.jpg');
@@ -117,13 +117,18 @@ test('③ 产品卡的饮用时间取照片的拍摄时间；没有拍摄时间�
   assert.ok(p1.记录.发生时间.startsWith('2026-12-03T15:20:00'));
   assert.strictEqual(p1.记录.照片[0], '照片/2026-12-03/1520_深蓝卡_01.jpg');
 
-  // 没有拍摄时间，又不带时间：拒绝写入（让智能体去问用户）
-  fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', cardNoExif], 'time_required');
-  // 问到了：记「用户说明」
+  // 0.3.13（拍产品卡不再问时间）：没有拍摄时间，又不带时间 → 按当前时间记、标推定，返回「时间一句」
+  const pNo = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', cardNoExif]);
+  assert.strictEqual(pNo.记录.时间来源, '推定');
+  assert.ok(pNo.记录.发生时间.startsWith('2026-12-04T10:00:00'), '按当前时间（BWH_NOW）记');
+  assert.strictEqual(pNo.记在几点, '10:00');
+  assert.ok(pNo.时间一句.includes('10:00'), '时间一句里带着钟点：' + pNo.时间一句);
+  assert.strictEqual(pNo.推定原因, '照片里没有拍摄时间（EXIF）');
+  // 显式传时间：行为不变。问到了记「用户说明」；用户同意估一个记「推定」
   const p2 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', cardNoExif, '--发生时间', '2026-12-03T16:00:00+08:00', '--时间来源', '用户说明']);
   assert.strictEqual(p2.记录.时间来源, '用户说明');
   assert.ok(p2.记录.发生时间.startsWith('2026-12-03T16:00:00'));
-  // 用户同意估一个：记「推定」
+  assert.strictEqual(p2.时间一句, undefined, '显式传时间不带「时间一句」');
   const p3 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', cardNoExif, '--发生时间', '2026-12-03T16:30:00+08:00', '--时间来源', '推定']);
   assert.strictEqual(p3.记录.时间来源, '推定');
 
@@ -1148,7 +1153,7 @@ test('产品卡记录层（乳过敏）：拍深蓝照记，返回带「过敏�
   assert.strictEqual(ok(servedArgs(noProfile, '深蓝', '2026-12-03T09:00:00+08:00')).过敏提醒, undefined);
 });
 
-test('产品卡没有拍摄时间：先问时间，用户回答后要完成写入；乳过敏拍没有拍摄时间的深蓝卡也照记、带提醒', (root) => {
+test('产品卡没有拍摄时间：不再问时间，按当前时间记、标推定；显式时间照旧；乳过敏拍没有拍摄时间的深蓝卡也照记、带提醒', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-03T08:00:00+08:00' });
   const noTimeCard = (tag) => {
@@ -1157,13 +1162,15 @@ test('产品卡没有拍摄时间：先问时间，用户回答后要完成写�
     return f;
   };
 
-  // 1. 浅蓝，照片没有拍摄时间：脚本要求去问时间，什么都没写
+  // 1. 浅蓝，照片没有拍摄时间，没说时间：0.3.13 起不再问，按当前时间记、标推定，照片存进去
   const lightCard = noTimeCard('no-time-light');
-  fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard], 'time_required');
-  assert.strictEqual(productFileText(dir), '');
-  assert.deepStrictEqual(photoList(dir), []);
+  const first = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard], { BWH_NOW: '2026-12-03T08:00:00+08:00' });
+  assert.strictEqual(first.记录.时间来源, '推定');
+  assert.ok(first.记录.发生时间.startsWith('2026-12-03T08:00:00'));
+  assert.ok(first.时间一句.includes('08:00'));
+  assert.deepStrictEqual(photoList(dir), ['2026-12-03/0800_浅蓝卡_01.jpg'], '照片照存');
 
-  // 2. 用户答了时间：写入完成，照片存进去，归到午餐
+  // 2. 用户说了时间：写入完成，时间照用户说的，归到午餐
   const p = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard, '--发生时间', '2026-12-03T12:30:00+08:00', '--时间来源', '用户说明']);
   assert.ok(p.记录.发生时间.startsWith('2026-12-03T12:30:00'));
   assert.strictEqual(p.记录.时间来源, '用户说明');
@@ -1171,22 +1178,24 @@ test('产品卡没有拍摄时间：先问时间，用户回答后要完成写�
   assert.ok(fs.existsSync(path.join(ud(dir), ...p.记录.照片[0].split('/'))));
   assert.strictEqual(p.归到, '午餐');
 
-  // 3. 深蓝、没有拍摄时间：还是先问时间；用户答了，照记（记录层没有份数检查，哪一天都放行）
+  // 3. 深蓝、没有拍摄时间：同样按当前时间记、标推定（记录层没有份数检查，哪一天都放行）
   const deepCard = noTimeCard('no-time-deep');
-  fail(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard], 'time_required');
-  const deep1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard, '--发生时间', '2026-12-03T22:00:00+08:00', '--时间来源', '用户说明']);
+  const deep1 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard], { BWH_NOW: '2026-12-03T22:00:00+08:00' });
   assert.strictEqual(deep1.记录.产品, '深蓝');
+  assert.strictEqual(deep1.记录.时间来源, '推定');
   assert.strictEqual(deep1.过敏提醒, undefined);
 
-  // 4. 乳过敏拍深蓝照记（含没有拍摄时间的写法）：写入成功、带过敏提醒；浅蓝照旧没有提醒、没拍摄时间照旧先问时间
+  // 4. 乳过敏拍深蓝照记（含没有拍摄时间的写法）：写入成功、带过敏提醒；浅蓝照旧没有提醒
   ok(['profile', 'set', '--data-dir', dir, '--过敏-乳', 'true', '--变更说明', '测试改档案']);
   const deepCard2 = noTimeCard('no-time-deep-2');
   const deep2 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard2, '--发生时间', '2026-12-04T09:00:00+08:00', '--时间来源', '用户说明']);
   assert.strictEqual(deep2.过敏提醒, '档案里标了乳过敏，深蓝含乳。');
   const deep3 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', 'now', '--时间来源', '推定'], { BWH_NOW: '2026-12-04T10:00:00+08:00' });
   assert.strictEqual(deep3.过敏提醒, '档案里标了乳过敏，深蓝含乳。', '不带照片也一样照记带提醒');
-  // 浅蓝和乳过敏无关：没有拍摄时间，照旧先问时间
-  fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard], 'time_required');
+  // 浅蓝和乳过敏无关：没有拍摄时间、没说时间 → 按当前时间记、标推定，没有提醒
+  const deep4 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard], { BWH_NOW: '2026-12-04T10:05:00+08:00' });
+  assert.strictEqual(deep4.记录.时间来源, '推定');
+  assert.strictEqual(deep4.过敏提醒, undefined);
   ok(['validate', '--data-dir', dir]);
 });
 
@@ -1513,25 +1522,26 @@ test('发生时间的取法：拍摄时间晚于现在当作没有、去问时�
   const product = (name, extra) => ['product', 'add', '--data-dir', dir, '--产品', name, ...(extra || [])];
   const shotAt = (f) => ok(['photo', 'time', '--data-dir', dir, '--文件', f]).拍摄时间;
 
-  // 5. 拍摄时间晚于现在（测试的「现在」是 12-04 上午 10 点）：当作没有拍摄时间，脚本要求去问时间。什么都不写，照片不存
+  // 5. 拍摄时间晚于现在（测试的「现在」是 12-04 上午 10 点）：当作没有拍摄时间。
+  //    产品 0.3.13 起不再问：按当前时间记、标推定，返回里带「推定原因」和照片的拍摄时间；
+  //    饭照旧要问时间（记一餐本批不动）
   const soon = jpg('半小时后', '2026:12:04 10:30:00');
   const later = jpg('两天后', '2026:12:06 09:00:00');
-  for (const f of [soon, later]) {
-    const e = fail(product('浅蓝', ['--照片', f]), 'time_required');
-    assert.ok(e.message.includes('请先问用户'), '报错里要告诉助手去问时间');
-    const got = Object.assign({}, e.详情);
-    const shot = got.拍摄时间;
-    delete got.拍摄时间;
-    assert.deepStrictEqual(got, { 原因: '照片的拍摄时间晚于现在，不当作发生时间', 当前时间: NOW });
-    assert.strictEqual(shot, shotAt(f), '详情里照实带上照片的拍摄时间');
+  const soonShot = shotAt(soon);
+  const laterShot = shotAt(later);
+  for (const [f, shot] of [[soon, soonShot], [later, laterShot]]) {
+    const d = ok(product('浅蓝', ['--照片', f]));
+    assert.strictEqual(d.记录.时间来源, '推定', '拍摄时间晚于现在：按当前时间记、标推定');
+    assert.ok(d.记录.发生时间.startsWith('2026-12-04T10:00:00'), '按当前时间（BWH_NOW）记');
+    assert.strictEqual(d.推定原因, '照片的拍摄时间晚于现在，不当作发生时间');
+    assert.strictEqual(d.时间来源, '推定');
+    assert.ok(d.时间一句.includes('10:00'));
   }
-  assert.strictEqual(productFileText(dir), '');
-  assert.deepStrictEqual(photoList(dir), []);
-  // 饭也一样
+  // 饭不一样：拍摄时间晚于现在照旧问时间，不写入、不存照片
   const em = fail(mealArgs(dir, '午餐', '午饭', [400, 20, 50, 12, 4], ['--来源', '照片', '--照片', soon]), 'time_required');
   assert.strictEqual(em.详情.原因, '照片的拍摄时间晚于现在，不当作发生时间');
   assert.strictEqual(em.详情.当前时间, NOW);
-  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 0);
+  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 2, '产品记上了按推定的那两份，饭没有写');
   // 用户答了时间：带上照片再记，按用户说的记，时间来源是「用户说明」
   const answered = ok(product('浅蓝', ['--照片', soon, '--发生时间', '2026-12-04T09:40:00+08:00', '--时间来源', '用户说明']));
   assert.strictEqual(answered.记录.时间来源, '用户说明');
@@ -1553,8 +1563,10 @@ test('发生时间的取法：拍摄时间晚于现在当作没有、去问时�
   // 饭也一样。--确认日期 传 false 还是问
   fail(mealArgs(dir, '午餐', '旧饭', [300, 10, 30, 8, 2], ['--来源', '照片', '--照片', fiveDays]), 'photo_date_confirm');
   fail(product('浅蓝', ['--照片', fiveDays, '--确认日期', 'false']), 'photo_date_confirm');
-  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 1, '只写了答过时间的那一份');
-  assert.deepStrictEqual(photoList(dir), ['2026-12-04/0940_浅蓝卡_01.jpg'], '等确认的那张照片不存');
+  assert.strictEqual(ok(['list', '--data-dir', dir]).条数, 3, '按推定记上的两份 + 答过时间的一份');
+  // 等确认的那张照片不存；推定两份的照片在写入时就存了（1000 两张按写入顺序编号）
+  assert.deepStrictEqual(photoList(dir).filter((p) => p.startsWith('2026-11-29/')), [], '等确认的那张照片不存');
+  assert.ok(photoList(dir).filter((p) => p === '2026-12-04/1000_浅蓝卡_01.jpg' || p === '2026-12-04/1000_浅蓝卡_02.jpg').length === 2, '推定两份的照片照存');
   // 那一天（11-29）已经有深蓝也不拦：用户确认以后照记（记录层没有份数检查）
   for (let h = 0; h < 2; h++) ok(servedArgs(dir, '深蓝', '2026-11-29T' + String(8 + h).padStart(2, '0') + ':00:00+08:00'));
   const oldDeep = ok(product('深蓝', ['--照片', fiveDays, '--确认日期', 'true']));
@@ -1614,16 +1626,15 @@ test('当前时间由脚本提供：--发生时间 now 由脚本换成当前时�
   // 一张 1×1 像素的 PNG，没有拍摄时间
   const card = path.join(root, '浅蓝卡.png');
   fs.writeFileSync(card, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
-  // 7. 产品卡没有拍摄时间、用户没说时间：脚本不猜，要求去问。报错里带着当前时间，助手不用另外跑取时间的命令
-  const ask = fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card], 'time_required');
-  assert.strictEqual(ask.详情.原因, '照片里没有拍摄时间（EXIF）');
-  assert.strictEqual(ask.详情.当前时间, NOW);
-  assert.ok(ask.message.includes('--发生时间 now --时间来源 推定'), '报错里写明记不清的时候怎么传');
-  // 用户说记不清、同意估一个：产品取当前时间，时间来源「推定」。算在哪一餐由脚本按这个时间算
-  const guessed = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card, '--发生时间', 'now', '--时间来源', '推定']);
+  // 7. 产品卡没有拍摄时间、用户没说时间：0.3.13 起不再问，按当前时间记、标推定，
+  //    返回里带「记在几点」「时间来源」「时间一句」，助手不用另外跑取时间的命令
+  const guessed = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card]);
   assert.strictEqual(guessed.记录.发生时间, NOW);
   assert.strictEqual(guessed.记录.时间来源, '推定');
   assert.strictEqual(guessed.记录.记录时间, NOW);
+  assert.strictEqual(guessed.记在几点, '10:00');
+  assert.strictEqual(guessed.推定原因, '照片里没有拍摄时间（EXIF）');
+  assert.ok(guessed.时间一句.includes('10:00'), '时间一句里带着钟点：' + guessed.时间一句);
   assert.strictEqual(guessed.归属日期, '2026-12-04');
   assert.strictEqual(guessed.归到, slotAt(NOW));
   assert.strictEqual(guessed.算在, slotAt(NOW));
@@ -1831,33 +1842,30 @@ test('旧数据（旧钟点表、旧日界线时写的）读取时按新表、�
   assert.strictEqual(fs.readFileSync(path.join(ud(dir), 'data', '饮食.jsonl'), 'utf8'), before.饭);
 });
 
-test('浅蓝写入被打断后补记：照片没有拍摄时间，脚本要先问时间，什么都没写；用户答了时间，带上照片再记一次就写进去，算在下午加餐、只计入全天', (root) => {
-  // 之前一轮里有一份浅蓝写入被打断（照片没有拍摄时间），补记流程和归餐说明要复测。
-  // 这里测脚本这一层。被打断 = 照片没有拍摄时间，脚本要求先问时间。钟点照真机上试出来的那一份：下午 3 点 55。
-  // 助手在对话里接不接着记，脚本测不了
+test('浅蓝卡没有拍摄时间直接记上（推定），显式时间照旧：归餐、照片、账本对得上', (root) => {
+  // 0.3.13 起拍产品卡不再问时间：照片没有拍摄时间、又没说时间 → 按当前时间记、标推定；
+  // 用户说了时间的照旧按用户说的记。这里测脚本这一层；钟点照真机上试出来的那一份：下午 3 点 55。
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: '2026-12-06T16:10:00+08:00' };
   ok(profileBaseArgs(dir), now);
   const D = '2026-12-06';
   const content = calcConf.产品含量.浅蓝;
-  const cap = calcConf.每日推荐量.浅蓝;
   // 一张 1×1 像素的 PNG，没有拍摄时间。真实对话里贴进来的就是没有拍摄时间的 PNG 样图
   const card = path.join(root, '浅蓝卡.png');
   fs.writeFileSync(card, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
   const add = (extra) => ['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card, ...(extra || [])];
   const lines = () => productFileText(dir).trim().split(/\r?\n/).filter(Boolean).length;
 
-  // 1. 第一回合：贴了一张没有拍摄时间的浅蓝卡，没说时间。脚本要求去问时间，不写记录、不存照片
-  const e = fail(add(), 'time_required', now);
-  assert.ok(e.message.includes('请先问用户'), '报错里要告诉助手去问时间');
-  assert.strictEqual(productFileText(dir), '');
-  assert.deepStrictEqual(photoList(dir), []);
-  // 没问到时间又调一次：还是要问时间，照旧什么都没写，不会留下半截记录
-  fail(add(), 'time_required', now);
-  assert.strictEqual(productFileText(dir), '');
-  assert.deepStrictEqual(photoList(dir), []);
+  // 1. 第一回合：贴了一张没有拍摄时间的浅蓝卡，没说时间。直接记上：按当前时间、标推定，照片存进去
+  const auto = intakeShift(dir, D, now, () => ok(add(), now));
+  assert.strictEqual(auto.res.记录.时间来源, '推定');
+  assert.strictEqual(auto.res.记录.发生时间, '2026-12-06T16:10:00+08:00');
+  assert.strictEqual(auto.res.记在几点, '16:10');
+  assert.ok(auto.res.时间一句.includes('16:10'));
+  assert.deepStrictEqual(photoList(dir), ['2026-12-06/1610_浅蓝卡_01.png'], '照片照存');
+  assert.strictEqual(lines(), 1, '写下了这一条');
 
-  // 2. 第二回合：用户答「下午 3 点 55」。带上照片和时间再记一次：写进去了，只有这一条
+  // 2. 用户说了时间（下午 3 点 55）：按用户说的记，归餐和全天账对得上
   const at = (hm) => D + 'T' + hm + ':00+08:00';
   const first = intakeShift(dir, D, now, () => ok(add(['--发生时间', at('15:55'), '--时间来源', '用户说明']), now));
   assert.strictEqual(first.res.记录.产品, '浅蓝');
@@ -1865,29 +1873,28 @@ test('浅蓝写入被打断后补记：照片没有拍摄时间，脚本要先�
   assert.strictEqual(first.res.记录.时间来源, '用户说明');
   assert.deepStrictEqual(first.res.记录.照片, ['照片/' + D + '/1555_浅蓝卡_01.png']);
   assert.ok(fs.existsSync(path.join(ud(dir), ...first.res.记录.照片[0].split('/'))));
-  assert.strictEqual(lines(), 1, '只写下补记的这一条');
+  assert.strictEqual(lines(), 2);
   // 3. 归餐：15:55 算在下午加餐，只计入全天，不进任何节点
   assert.strictEqual(first.res.归到, '下午加餐');
   for (const n of INTAKE_NUTS) assert.ok(Math.abs(first.全天多出[n] - content[n]) < 1e-9, '全天' + n);
   assert.deepStrictEqual(first.变化的节点, []);
   assert.strictEqual(first.节点状态没变, true);
-  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D], now).产品.已服用.浅蓝, 1);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D], now).产品.已服用.浅蓝, 2);
 
-  // 4. 同一天又喝了一份，还是同样没有拍摄时间的卡：流程一样，先问时间，答了再记
-  fail(add(), 'time_required', now);
+  // 4. 同一天又喝了一份，说了钟点的照旧按用户说的记
   const second = intakeShift(dir, D, now, () => ok(add(['--发生时间', at('16:05'), '--时间来源', '用户说明']), now));
   assert.strictEqual(second.res.归到, '下午加餐');
   assert.deepStrictEqual(second.res.记录.照片, ['照片/' + D + '/1605_浅蓝卡_01.png']);
   assert.deepStrictEqual(second.变化的节点, []);
-  assert.strictEqual(lines(), 2);
+  assert.strictEqual(lines(), 3);
   // 5. 用户说记不清、同意估一个：按细则用「推定」，一样记得上
   ok(add(['--发生时间', at('16:20'), '--时间来源', '推定']), now);
-  assert.strictEqual(lines(), 3);
-  // 6. 超过每日推荐量也照记：再补一份（问完时间才定得下来）照样写进去，不评价
+  assert.strictEqual(lines(), 4);
+  // 6. 超过每日推荐量也照记：再补一份照样写进去，不评价
   const more = ok(add(['--发生时间', at('16:30'), '--时间来源', '用户说明']), now);
   assert.strictEqual(more.记录.产品, '浅蓝');
-  assert.strictEqual(lines(), 4);
-  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D], now).产品.已服用.浅蓝, 4);
+  assert.strictEqual(lines(), 5);
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', D], now).产品.已服用.浅蓝, 5);
   ok(['validate', '--data-dir', dir], now);
 });
 
@@ -2292,10 +2299,14 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
       );
     }
   }
-  // 编号只写在 cards.json 里，入口和细则都不重复
-  for (const rel of ['SKILL.md', ...fs.readdirSync(path.join(SKILL_DIR, 'project')).map((n) => 'project/' + n), ...fs.readdirSync(path.join(SKILL_DIR, 'references')).map((n) => 'references/' + n)]) {
+  // 卡号对照（0.3.13 技能瘦身起）写进 SKILL.md 的认卡段和路由表，不再读 cards.json；
+  // 各细则文件里仍不重复编号（只认 SKILL.md 这一处）
+  for (const rel of [...fs.readdirSync(path.join(SKILL_DIR, 'project')).map((n) => 'project/' + n), ...fs.readdirSync(path.join(SKILL_DIR, 'references')).map((n) => 'references/' + n)]) {
     assert.strictEqual(/BWH-BLUEWEIGHT-0\d/.test(readSkill(rel).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')), false, rel + ' 里重复写了卡片编号');
   }
+  // SKILL.md 的认卡段有编号对照；config/cards.json 本身留给别处用，不改不删
+  assert.ok(/BWH-BLUEWEIGHT-两位/.test(skill), 'SKILL.md 的认卡段应当写明编号样式');
+  assert.ok(readSkill('config/cards.json').includes('BWH-BLUEWEIGHT-00'), 'config/cards.json 保留编号对照（别处还要用）');
 
   // 细则里写的参数名，bw.js 都认得（防止细则和脚本写岔）
   const dir = path.join(root, '参数检查');
@@ -2324,10 +2335,10 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // help：每个命令都带「期」
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
-  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'export', 'ledger', 'meal add', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
+  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'export', 'ledger', 'meal add', 'onboard', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'start', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
   assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 35);
+  assert.strictEqual(help.命令.length, 37);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
@@ -2991,11 +3002,11 @@ test('写入后自动重建：每一种写入命令成功后，健康面板和�
   // where 报出健康面板在哪
   assert.strictEqual(ok(['where', '--data-dir', dir]).查看页, path.join(dir, '健康面板.html'));
 
-  // 「所有写数据的命令都自动重建」：help 里权限为「写」的命令，除了 init、view（它们不记东西），就是上面走过的这几种。
-  // 以后新增写命令时，要在这里和上表各加一行
+  // 「所有写数据的命令都自动重建」：help 里权限为「写」的命令，除了 init、view、onboard（onboard 自己在写入路径里重建，
+  // 且缺项时不写不能盲目重建），就是上面走过的这几种。以后新增写命令时，要在这里和上表各加一行
   const help = ok(['help']);
   const writers = help.命令.filter((c) => c.权限 === '写').map((c) => c.命令).sort();
-  assert.deepStrictEqual(writers, ['correct', 'day complete', 'init', 'meal add', 'plan add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'user delete', 'user new', 'view', 'weight add']);
+  assert.deepStrictEqual(writers, ['correct', 'day complete', 'init', 'meal add', 'onboard', 'plan add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'user delete', 'user new', 'view', 'weight add']);
   assert.ok(help.命令.find((c) => c.命令 === 'view').说明.includes('手动兜底'), 'view 的说明写着它只作手动兜底');
   assert.ok(help.说明.includes('查看页已更新') && help.说明.includes('回复时加一句'), 'help 的说明里写着自动重建和那两个字段');
 });
@@ -4647,7 +4658,7 @@ test('裁定：--自检-触发第二次 每次必传——缺了先于 time_requ
   ok(['validate', '--data-dir', dir], now);
 });
 
-test('记一餐读不到时间：报错里写明需要问时间，带「读到的情况」和「怎么接着记」，不写入；产品服用的那一份报错没变；--发生时间 不写时区也认', (root) => {
+test('记一餐读不到时间：报错里写明需要问时间，带「读到的情况」和「怎么接着记」，不写入；产品服用不再问时间、按当前时间记推定；--发生时间 不写时区也认', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const now = { BWH_NOW: NOW };
   const est = [400, 20, 50, 12, 4];
@@ -4706,15 +4717,20 @@ test('记一餐读不到时间：报错里写明需要问时间，带「读到�
   assert.strictEqual(guess.记录.时间来源, '按餐次推定');
   assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 2);
 
-  // 5. 产品服用的那一份报错没变（话、详情都和以前一样）
+  // 5. 产品服用 0.3.13 起不再问时间：照片没有拍摄时间 → 按当前时间记、标推定，返回「时间一句」；
+  //    拍摄时间晚于现在的照片也一样按当前时间记，「推定原因」写明照片时间为什么没用
   const card = path.join(root, '浅蓝卡.png');
   fs.writeFileSync(card, pngBytes);
-  const p = fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card], 'time_required', now);
-  assert.strictEqual(p.message, '不知道发生时间：照片里没有拍摄时间（EXIF）。请先问用户（问到就记「用户说明」）；用户说记不清、同意估时间时，用 --发生时间 now --时间来源 推定');
-  assert.deepStrictEqual(p.详情, { 原因: '照片里没有拍摄时间（EXIF）', 当前时间: NOW });
-  const p2 = fail(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', soon], 'time_required', now);
-  assert.deepStrictEqual(Object.keys(p2.详情).sort(), ['原因', '当前时间', '拍摄时间'].sort());
-  assert.strictEqual(p2.message.includes('这一餐'), false, '产品的报错里不该出现「这一餐」');
+  const p = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', card], now);
+  assert.strictEqual(p.记录.时间来源, '推定');
+  assert.strictEqual(p.记录.发生时间, NOW);
+  assert.strictEqual(p.记在几点, '10:00');
+  assert.strictEqual(p.推定原因, '照片里没有拍摄时间（EXIF）');
+  assert.ok(p.时间一句.includes('10:00'), '时间一句里带着钟点：' + p.时间一句);
+  const p2 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', soon], now);
+  assert.strictEqual(p2.记录.时间来源, '推定');
+  assert.strictEqual(p2.推定原因, '照片的拍摄时间晚于现在，不当作发生时间');
+  assert.ok(p2.时间一句.includes('10:00'));
 });
 
 // ---------- 记一餐第二轮提速 ----------

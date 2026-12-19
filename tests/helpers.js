@@ -19,13 +19,16 @@ const NOW = '2026-12-04T10:00:00+08:00';
 // 健康面板分两个文件：外壳 健康面板.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
 const VIEW_DATA_REL = '派生/查看页数据.js';
 
-function runBw(args, envExtra) {
+function runBw(args, envExtra, raw) {
   const env = Object.assign({}, process.env, { BWH_NOW: NOW }, envExtra || {});
   delete env.BWH_DATA_DIR;
   if (envExtra && envExtra.BWH_DATA_DIR) env.BWH_DATA_DIR = envExtra.BWH_DATA_DIR;
   // envExtra 里传 null 表示「把这个变量从子进程环境里删掉」，用来模拟没有某环境标记的机器（如非 Claude Code 环境）
   for (const k of Object.keys(env)) if (env[k] === null) delete env[k];
-  const r = spawnSync(process.execPath, [BW, ...args], { encoding: 'utf8', env });
+  // 0.3.13 输出精简：命令默认只给精简字段，--详细 恢复 0.3.12 的全量输出。
+  // 既有断言都建立在全量字段上，这里统一注入 --详细；测「默认精简」的用例传 raw=true 自己控制。
+  const full = raw || args.includes('--详细') ? args : [...args, '--详细'];
+  const r = spawnSync(process.execPath, [BW, ...full], { encoding: 'utf8', env });
   let json = null;
   try {
     json = JSON.parse((r.stdout || '').trim());

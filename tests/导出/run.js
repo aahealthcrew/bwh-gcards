@@ -131,7 +131,7 @@ test('日志三态：成功、参数错误、崩溃各写一行；字段齐全�
   assert.ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(okLine.开始时间), '开始时间是带时区偏移的 ISO 时间');
   assert.strictEqual(typeof okLine.耗时ms, 'number');
   assert.strictEqual(okLine.子命令, 'meal add');
-  assert.deepStrictEqual(okLine.参数, args1, '参数 = bw.js 之后的原始参数数组');
+  assert.deepStrictEqual(okLine.参数, [...args1, '--详细'], '参数 = bw.js 之后的原始参数数组（测试经 runBw 统一注入 --详细，0.3.13 起默认精简输出）');
   assert.deepStrictEqual(okLine.附带文件, []);
   assert.strictEqual(okLine.写入id.length, 1);
   assert.strictEqual(okLine.输出字节, Buffer.byteLength(r1.stdout, 'utf8'), '输出字节 = stdout 字节数');
@@ -151,7 +151,7 @@ test('日志三态：成功、参数错误、崩溃各写一行；字段齐全�
   assert.strictEqual(errLine.结果, 'error');
   assert.strictEqual(errLine.错误.code, 'schema_invalid');
   assert.ok(errLine.错误.message, '错误带 message');
-  assert.deepStrictEqual(errLine.参数, badArgs, '失败的原始参数照记（这是判断模型是否照规则调用的关键）');
+  assert.deepStrictEqual(errLine.参数, [...badArgs, '--详细'], '失败的原始参数照记（这是判断模型是否照规则调用的关键）');
   assert.deepStrictEqual(errLine.写入id, []);
 
   // 崩溃：用户文件夹里有一个叫「导出」的文件（本该是目录），写入包时 mkdir 抛异常
