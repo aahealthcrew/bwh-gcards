@@ -93,7 +93,7 @@ test('start：允许规则状态在返回里（非 Claude Code 环境标「跳�
     const d2 = slim(['start', '--data-dir', dir], { CLAUDECODE: '1', CLAUDE_CONFIG_DIR: cfg }).json.data;
     assert.strictEqual(d2.允许规则.已配, false);
     assert.ok(!d2.允许规则.跳过);
-    assert.ok(Array.isArray(d2.允许规则.建议规则) && d2.允许规则.建议规则.length === 2, '应当给两条建议规则');
+    assert.ok(Array.isArray(d2.允许规则.建议规则) && d2.允许规则.建议规则.length === 9, '应当给九条建议规则（8 种 bw.js 写法 + 1 条读细则）');
   } finally {
     h.rmStable(root);
   }

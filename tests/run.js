@@ -618,8 +618,9 @@ test('身份卡：没档案时查询返回空、不建目录；补选填和从�
   fs.mkdirSync(fakeCfg);
   const wNo = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
   assert.strictEqual(wNo.允许规则已配, false);
-  assert.strictEqual(wNo.建议允许规则.length, 2, '建议规则应当是两条：一条运行 bw.js，一条读卡片细则');
-  const [bashRule, readRule] = wNo.建议允许规则;
+  assert.strictEqual(wNo.建议允许规则.length, 9, '建议规则应当是九条：运行 bw.js 的 8 种分隔符/引号写法 + 读卡片细则 1 条');
+  const [bashRule, readRule] = [wNo.建议允许规则[0], wNo.建议允许规则[8]];
+  const allRules = wNo.建议允许规则;
   assert.ok(bashRule.startsWith('Bash(node "') && bashRule.endsWith('/scripts/bw.js" *)'), bashRule);
   assert.ok(readRule.startsWith('Read(') && readRule.endsWith('/skills/bwh-blueweight/**)'), readRule);
   assert.strictEqual(wNo.已配规则, undefined, '一条都没配时不输出「已配规则」');
@@ -638,16 +639,30 @@ test('身份卡：没档案时查询返回空、不建目录；补选填和从�
   assert.strictEqual(wHalf.允许规则已配, false);
   assert.deepStrictEqual(wHalf.已配规则, [bashRule]);
 
-  // 两条都配了：已配
+  // 只配旧的两条（正斜杠运行 + 读细则）：只盖 FF 一种写法，不算配齐
   setAllow(['Bash(git status *)', bashRule, readRule]);
   const wYes = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
-  assert.strictEqual(wYes.允许规则已配, true);
+  assert.strictEqual(wYes.允许规则已配, false);
   assert.deepStrictEqual(wYes.已配规则, [bashRule, readRule]);
 
-  // 等价写法也认得：Bash 路径用反斜杠；Read 规则写完整路径；Read 规则覆盖更大的目录
+  // 8 种写法 + 读细则全齐：已配
+  setAllow(['Bash(git status *)', ...allRules]);
+  const wFull = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wFull.允许规则已配, true);
+  assert.deepStrictEqual(wFull.已配规则, allRules);
+
+  // 分隔符敏感（0.3.14 丙级修法）：一条反斜杠规则只盖 NN 一种写法，配不齐不算已配
   setAllow([bashRule.replace(/\//g, '\\'), `Read(${skillPosix}/**)`]);
-  assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, true);
-  setAllow([bashRule, 'Read(~/Desktop/bwh-gcards/**)']);
+  let wSep = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wSep.允许规则已配, false);
+  assert.deepStrictEqual(wSep.已配规则, [allRules[4], `Read(${skillPosix}/**)`]);
+  // 混合形态（反斜杠目录+正斜杠尾，实测被拒形态）单独一条也只盖自己
+  setAllow([allRules[2], `Read(${skillPosix}/**)`]);
+  wSep = ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg });
+  assert.strictEqual(wSep.允许规则已配, false);
+  assert.deepStrictEqual(wSep.已配规则, [allRules[2], `Read(${skillPosix}/**)`]);
+  // 8 种写法 + 读细则齐：已配；Read 规则覆盖更大的目录照样算 Read 那条已配
+  setAllow([...allRules.slice(0, 8), 'Read(~/Desktop/bwh-gcards/**)']);
   assert.strictEqual(ok(['where', '--data-dir', dir], { CLAUDE_CONFIG_DIR: fakeCfg }).允许规则已配, true);
 
   // Read 规则不带 ** 时不当作已配（不保证能放行目录里的文件）
@@ -1899,9 +1914,9 @@ test('浅蓝卡没有拍摄时间直接记上（推定），显式时间照旧�
 });
 
 // 规则改由脚本写入（bw rules add）——
-// 只追加两条规则、写前备份、不把设置文件的内容输出给模型。
+// 只追加缺的规则（建议 9 条里没配齐的）、写前备份、不把设置文件的内容输出给模型。
 // 本用例全程用隔离的 CLAUDE_CONFIG_DIR（临时目录）里的假设置文件，不读、不碰真实的用户级设置文件。
-test('rules add：只追加两条规则、写前备份、不输出设置文件的内容；文件不是严格 JSON 或结构不对时拒绝', (root) => {
+test('rules add：只追加缺的规则、写前备份、不输出设置文件的内容；文件不是严格 JSON 或结构不对时拒绝', (root) => {
   const crypto = require('crypto');
   const util = require('util');
   const SENTINEL_KEY = 'FAKE_TOKEN_FOR_TEST';
@@ -1936,12 +1951,15 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
   const w0 = ok(['where', '--data-dir', noData], env());
   assert.strictEqual(w0.允许规则已配, false);
   assert.strictEqual(w0.用户级设置, file);
-  const [bashRule, readRule] = w0.建议允许规则;
+  const rules9 = w0.建议允许规则;
+  const bashRule = rules9[0];
+  const readRule = rules9[8];
+  assert.strictEqual(rules9.length, 9);
   assert.strictEqual(fs.existsSync(file), false);
 
-  // 1. 设置文件不存在：新建一个只有这两条规则的；没有东西可备份
+  // 1. 设置文件不存在：新建一个只有这组规则的；没有东西可备份
   let res = run();
-  assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+  assert.deepStrictEqual(res.追加, rules9);
   assert.deepStrictEqual(res.已有, []);
   assert.strictEqual(res.备份文件, null);
   assert.strictEqual(res.新建了设置文件, true);
@@ -1949,51 +1967,52 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
   assert.strictEqual(res.允许规则已配, true);
   assert.strictEqual(res.设置文件, file);
   leakFree(res);
-  assert.strictEqual(fs.readFileSync(file, 'utf8'), J({ permissions: { allow: [bashRule, readRule] } }, null, 2) + '\n');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), J({ permissions: { allow: rules9 } }, null, 2) + '\n');
   assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
   const wYes = ok(['where', '--data-dir', noData], env());
   assert.strictEqual(wYes.允许规则已配, true);
-  assert.deepStrictEqual(wYes.已配规则, [bashRule, readRule]);
+  assert.deepStrictEqual(wYes.已配规则, rules9);
 
-  // 2. 再运行一次：两条都在了，什么都不写，也不产生备份
+  // 2. 再运行一次：这组规则都在了，什么都不写，也不产生备份
   const sha1 = sha(file);
   const mtime1 = fs.statSync(file).mtimeMs;
   res = run();
   assert.deepStrictEqual(res.追加, []);
-  assert.deepStrictEqual(res.已有, [bashRule, readRule]);
+  assert.deepStrictEqual(res.已有, rules9);
   assert.strictEqual(res.设置文件改动, false);
   assert.strictEqual(res.备份文件, null);
   assert.strictEqual(res.新建了设置文件, undefined);
   assert.ok(res.提示);
   leakFree(res);
-  assert.strictEqual(sha(file), sha1, '两条都在时不改文件');
-  assert.strictEqual(fs.statSync(file).mtimeMs, mtime1, '两条都在时不改文件（修改时间也不变）');
+  assert.strictEqual(sha(file), sha1, '这组规则都在时不改文件');
+  assert.strictEqual(fs.statSync(file).mtimeMs, mtime1, '这组规则都在时不改文件（修改时间也不变）');
   assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json']);
 
   // 3. 已有的设置文件：各种排版都只在原位置插入缺的规则，别的一个字符不动；备份和原文件逐字节相同
   const skillPosix = SKILL_DIR.replace(/\\/g, '/');
-  // addLines：多行文件里多出的行数（写成一行的空数组 [] 展开成三行：左括号、两条规则、右括号）
+  // addLines：多行文件里多出的行数（写成一行的空数组 [] 展开成多行：左括号、各条规则、右括号）
+  const bashOnly = rules9.filter((r) => r.startsWith('Bash('));
   const cases = [
-    { name: '两格缩进', text: J(base(['Bash(git status *)']), null, 2) + '\n', addLines: 2 },
-    { name: '四格缩进、末尾没有换行', text: J(base([]), null, 4), addLines: 3 },
-    { name: 'Tab 缩进', text: J(base(['Bash(git status *)', 'Read(~/Documents/**)']), null, '\t') + '\n', addLines: 2 },
-    { name: 'CRLF 换行', text: J(base([]), null, 2).replace(/\n/g, '\r\n') + '\r\n', addLines: 3 },
-    { name: 'allow 是空数组', text: '{\n  "model": "fake-model",\n  "permissions": {\n    "allow": []\n  }\n}\n', addLines: 3 },
-    { name: '只缺读细则那一条（运行规则写的是反斜杠）', text: J({ permissions: { allow: [bashRule.replace(/\//g, '\\')] } }, null, 2) + '\n', addLines: 1, append: [readRule] },
-    { name: '只缺运行那一条（读规则写的是完整路径）', text: J({ permissions: { allow: [`Read(${skillPosix}/**)`] } }, null, 2) + '\n', addLines: 1, append: [bashRule] },
-    { name: '读规则覆盖更大的目录', text: J({ permissions: { allow: [bashRule, 'Read(~/Desktop/bwh-gcards/**)'] } }, null, 2) + '\n', append: [] },
+    { name: '两格缩进', text: J(base(['Bash(git status *)']), null, 2) + '\n', addLines: 9 },
+    { name: '四格缩进、末尾没有换行', text: J(base([]), null, 4), addLines: 10 },
+    { name: 'Tab 缩进', text: J(base(['Bash(git status *)', 'Read(~/Documents/**)']), null, '\t') + '\n', addLines: 9 },
+    { name: 'CRLF 换行', text: J(base([]), null, 2).replace(/\n/g, '\r\n') + '\r\n', addLines: 10 },
+    { name: 'allow 是空数组', text: '{\n  "model": "fake-model",\n  "permissions": {\n    "allow": []\n  }\n}\n', addLines: 10 },
+    { name: '运行规则只写了全反斜杠一条（分隔符敏感：只盖 NN 写法）', text: J({ permissions: { allow: [bashRule.replace(/\//g, '\\')] } }, null, 2) + '\n', addLines: 8, append: rules9.filter((r) => r !== rules9[4]) },
+    { name: '只缺运行那几条（读规则写的是完整路径）', text: J({ permissions: { allow: [`Read(${skillPosix}/**)`] } }, null, 2) + '\n', addLines: 8, append: bashOnly },
+    { name: '读规则覆盖更大的目录', text: J({ permissions: { allow: [bashRule, 'Read(~/Desktop/bwh-gcards/**)'] } }, null, 2) + '\n', append: rules9.filter((r) => r.startsWith('Bash(') && r !== rules9[0]) },
     { name: '单行紧凑', text: J(base([])), compact: true },
-    { name: '单行紧凑、只缺一条', text: J(base([bashRule])), compact: true, append: [readRule] },
+    { name: '单行紧凑、只缺一条', text: J(base([bashRule])), compact: true, append: rules9.filter((r) => r !== rules9[0]) },
     { name: '没有 permissions', text: J({ model: 'fake-model', env: { [SENTINEL_KEY]: SENTINEL_VAL } }, null, 2) + '\n', multi: true },
     { name: 'permissions 是空对象、写在同一行', text: '{\n  "model": "fake-model",\n  "permissions": {}\n}\n', multi: true },
     { name: '没有 allow', text: '{\n  "model": "fake-model",\n  "permissions": {\n    "deny": [\n      "Bash(rm *)"\n    ]\n  }\n}\n', multi: true },
     { name: '最外层是空对象', text: '{}\n', multi: true },
     { name: '最外层是空的多行对象', text: '{\n}\n', multi: true },
-    { name: '带 BOM', text: '﻿' + J(base(['Bash(git status *)']), null, 2) + '\n', addLines: 2 },
+    { name: '带 BOM', text: '﻿' + J(base(['Bash(git status *)']), null, 2) + '\n', addLines: 9 },
     { name: '最外层是空对象、Tab 缩进、CRLF', text: '{\r\n}\r\n', multi: true },
     // 内容刁钻的文件：字符串里有括号、引号、转义；各种写法的数字；嵌套的空容器；allow 里混着不是字符串的项
     {
-      name: '内容刁钻', multi: true, append: [bashRule],
+      name: '内容刁钻', multi: true, append: bashOnly,
       text: J({
         model: 'x{[]}:",\\\'',
         env: { A: 'quote" and back\\slash {[]} :,', B: '\u0001\t\n\r', C: '中文 😀 é', D: 'C:\\Users\\someone\\戴尔 的电脑' },
@@ -2003,21 +2022,21 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
         permissions: { allow: ['Read(~/Desktop/**)', 42, null, { a: 1 }, [1]], additionalDirectories: {}, defaultMode: 'default', deny: ['Bash(rm -rf *)'] }
       }, null, 2) + '\n'
     },
-    { name: '同名键出现两次（后一个为准）', compact: true, append: [bashRule], text: '{"permissions":{"allow":[]},"x":1,"permissions":{"allow":["Read(~/Desktop/**)"]}}\n' }
+    { name: '同名键出现两次（后一个为准）', compact: true, append: bashOnly, text: '{"permissions":{"allow":[]},"x":1,"permissions":{"allow":["Read(~/Desktop/**)"]}}\n' }
   ];
   for (const c of cases) {
     reset(c.text);
     const before = fs.readFileSync(file);
     res = run();
     const after = fs.readFileSync(file, 'utf8');
-    const want = c.append || [bashRule, readRule];
+    const want = c.append || rules9;
     assert.deepStrictEqual(res.追加, want, c.name);
-    assert.deepStrictEqual(res.已有, [bashRule, readRule].filter((r) => !want.includes(r)), c.name);
+    assert.deepStrictEqual(res.已有, rules9.filter((r) => !want.includes(r)), c.name);
     assert.strictEqual(res.允许规则已配, true, c.name);
     leakFree(res);
     const names = fs.readdirSync(cfg).sort();
     if (!want.length) {
-      // 两条都等价地存在：不写、不备份
+      // 这组规则都等价地配齐：不写、不备份
       assert.strictEqual(res.设置文件改动, false, c.name);
       assert.strictEqual(after, c.text, c.name);
       assert.deepStrictEqual(names, ['settings.json'], c.name);
@@ -2059,13 +2078,13 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
     assert.deepStrictEqual(fs.readdirSync(cfg).sort(), names, c.name);
   }
 
-  // 4. 空文件、只有空白的文件：写一个只有两条规则的设置；原文件照样备份
+  // 4. 空文件、只有空白的文件：写一个只有这组规则的设置；原文件照样备份
   for (const t of ['', '  \n\r\n\t']) {
     reset(t);
     res = run();
-    assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+    assert.deepStrictEqual(res.追加, rules9);
     assert.strictEqual(res.新建了设置文件, false);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { permissions: { allow: [bashRule, readRule] } });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { permissions: { allow: rules9 } });
     const names = fs.readdirSync(cfg);
     assert.strictEqual(names.length, 2);
     assert.ok(fs.readFileSync(path.join(cfg, names.find((n) => n.includes('.bak-')))).equals(Buffer.from(t)));
@@ -2113,7 +2132,7 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
   const dataDir = path.join(root, '不该出现的数据目录');
   const envData = path.join(root, '环境指定的数据目录');
   res = ok(['rules-add', '--data-dir', dataDir], Object.assign({}, env(), { BWH_DATA_DIR: envData }));
-  assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+  assert.deepStrictEqual(res.追加, rules9);
   assert.strictEqual(fs.existsSync(dataDir), false, 'rules add 不得碰数据目录');
   assert.strictEqual(fs.existsSync(envData), false, 'rules add 不得碰数据目录');
   assert.strictEqual(fs.existsSync(noData), false);
@@ -2136,11 +2155,11 @@ test('rules add：只追加两条规则、写前备份、不输出设置文件�
   if (linked) {
     const rp = fs.realpathSync.native(realFile);
     res = run();
-    assert.deepStrictEqual(res.追加, [bashRule, readRule]);
+    assert.deepStrictEqual(res.追加, rules9);
     assert.strictEqual(res.设置文件, file);
     assert.strictEqual(res.实际文件, rp);
     assert.strictEqual(fs.lstatSync(file).isSymbolicLink(), true, '链接本身要保留，不能换成普通文件');
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(realFile, 'utf8')).permissions.allow, ['Bash(git status)', bashRule, readRule]);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(realFile, 'utf8')).permissions.allow, ['Bash(git status)', ...rules9]);
     assert.strictEqual(res.备份文件.startsWith(rp + '.bak-'), true, '备份放在链接指向的那个文件旁边');
     assert.strictEqual(fs.readFileSync(res.备份文件, 'utf8'), realText);
     assert.deepStrictEqual(fs.readdirSync(cfg), ['settings.json'], '配置目录里只多不了东西：临时文件、备份都不在这儿');
@@ -2210,23 +2229,38 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   assert.ok(/(?:^|\n)effort: medium\r?\n/.test(fm[1]), 'SKILL.md 的 effort 应当是 medium（记一餐沿用拆分前的推理档位）');
   const tools = /(?:^|\n)allowed-tools:[ \t]*(.+)/.exec(fm[1])[1].trim().split(/,[ \t]*(?=(?:Read|Skill|Bash|PowerShell)\()/);
   const p = '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js';
+  const pn = '${CLAUDE_PLUGIN_ROOT}\\skills\\bwh-blueweight\\scripts\\bw.js';
   const s = '${CLAUDE_SKILL_DIR}/scripts/bw.js';
+  const sn = '${CLAUDE_SKILL_DIR}\\scripts\\bw.js';
+  // 每条正斜杠写法都带一条反斜杠孪生（0.3.14 丙级修法）：变量展开方向不管正反，四种具体形态都被盖住
   assert.deepStrictEqual(tools, [
     'Read(${CLAUDE_PLUGIN_ROOT}/**)',
     `Bash(node "${p}" *)`,
+    `Bash(node "${pn}" *)`,
     `Bash(node ${p} *)`,
+    `Bash(node ${pn} *)`,
     `Bash(node '${p}' *)`,
+    `Bash(node '${pn}' *)`,
     `PowerShell(node "${p}" *)`,
+    `PowerShell(node "${pn}" *)`,
     `PowerShell(node ${p} *)`,
+    `PowerShell(node ${pn} *)`,
     `PowerShell(node '${p}' *)`,
+    `PowerShell(node '${pn}' *)`,
     // 单独技能装法（不是插件）也放行：${CLAUDE_SKILL_DIR} 在插件技能里指技能子目录、单独装时指技能目录
     'Read(${CLAUDE_SKILL_DIR}/**)',
     `Bash(node "${s}" *)`,
+    `Bash(node "${sn}" *)`,
     `Bash(node ${s} *)`,
+    `Bash(node ${sn} *)`,
     `Bash(node '${s}' *)`,
+    `Bash(node '${sn}' *)`,
     `PowerShell(node "${s}" *)`,
+    `PowerShell(node "${sn}" *)`,
     `PowerShell(node ${s} *)`,
-    `PowerShell(node '${s}' *)`
+    `PowerShell(node ${sn} *)`,
+    `PowerShell(node '${s}' *)`,
+    `PowerShell(node '${sn}' *)`
   ]);
 
   // 写死的 ${CLAUDE_PLUGIN_ROOT} 只允许出现在 frontmatter 的 allowed-tools 里；正文和速查都改成「本技能目录」占位符

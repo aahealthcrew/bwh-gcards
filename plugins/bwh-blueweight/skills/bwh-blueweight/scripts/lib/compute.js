@@ -2,7 +2,7 @@
 'use strict';
 // 只读、计算、派生和校验命令：where / rules add / init / photo time / meal precheck / profile get / list / get / ledger / check-ul / plan / week / month / view / validate。
 // 所有只读命令都不建目录、不写文件；计算命令只从 data/ 算，不读派生文件。
-// rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加两条允许规则（写前备份，不输出文件内容）。
+// rules add 不碰数据目录，只在用户同意后往用户级设置文件里追加一组允许规则（8 条 Bash 写法 + 1 条 Read；写前备份，不输出文件内容）。
 // view 重建派生文件和健康面板（落盘在 lib/rebuild.js）；写入命令成功以后的自动重建由 bw.js 调用同一个模块。
 // 分期（以 `bw.js` 每个命令的「期」一栏为准）：ledgerCmd、checkUlCmd（营养卡）是首期命令；
 // weekCmd、monthCmd 是第二期命令（第二期，首期不调用），代码已经写好、测试能过，留着不删；其余是首期和首期辅助的命令。
@@ -55,7 +55,7 @@ function readAll(dataDir) {
 // ---------- 用户级允许规则：检测（只读）与追加（rules add） ----------
 // 背景（第 4、5 步实测）：SKILL.md 的 allowed-tools 只在调用技能的那一轮生效，不跨用户回合。
 // 多轮对话里，之后回合要运行 bw.js（Bash）和读卡片细则（Read），靠用户级 settings.json 的
-// permissions.allow 放行。where 只回答「配了没有、建议配什么」；rules add 在用户同意后把这两条规则追加进去。
+// permissions.allow 放行。where 只回答「配了没有、建议配什么」；rules add 在用户同意后把这组规则里缺的追加进去。
 
 const HOME_POSIX = os.homedir().replace(/\\/g, '/');
 const IS_WIN = process.platform === 'win32';
@@ -124,8 +124,23 @@ function readRuleMatches(rule, normDir) {
   return new RegExp('^' + globToRegexSource(normalizeRulePath(pattern)) + '$', IS_WIN ? 'i' : '').test(normDir + '/x');
 }
 
-// 建议的两条规则原文。市场安装的路径里版本号目录换成 *，以后升级插件不用重配。
-// Bash 规则里的路径要和模型实际敲的命令一致，所以写完整路径；Read 规则在主目录下时写成 ~/ 开头。
+// bw.js 路径的 4 种分隔符组合。模型抄写路径时分隔符不统一（实测把目录写成反斜杠、
+// 尾巴照文档写成正斜杠，命令被权限检查整条拒掉），四种都放行，同一命令同一脚本，不扩围。
+function bwPathForms(dirWithWildcard) {
+  const dirsF = dirWithWildcard;
+  const dirsN = dirWithWildcard.replace(/\//g, '\\');
+  return [
+    dirsF + '/scripts/bw.js',
+    dirsN + '/scripts/bw.js',
+    dirsN + '\\scripts\\bw.js',
+    dirsF + '\\scripts\\bw.js',
+  ];
+}
+
+// 建议的规则原文（9 条 = 4 种分隔符组合 × {双引号, 裸} 共 8 条 Bash + 1 条 Read）。
+// 市场安装的路径里版本号目录换成 *，以后升级插件不用重配。
+// Bash 规则里的路径要和模型实际敲的命令逐字符一致（含分隔符和引号），所以每种写法各一条；
+// Read 规则在主目录下时写成 ~/ 开头。
 function suggestedRules(skillDir) {
   const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
   const marketRe = /(\/bwh-blueweight\/)[^/]+(\/skills\/bwh-blueweight)/i;
@@ -133,7 +148,11 @@ function suggestedRules(skillDir) {
   const homePrefix = HOME_POSIX + '/';
   const underHome = IS_WIN ? dir.toLowerCase().startsWith(homePrefix.toLowerCase()) : dir.startsWith(homePrefix);
   const shown = underHome ? '~' + dir.slice(HOME_POSIX.length) : dir;
-  return [`Bash(node "${dir}/scripts/bw.js" *)`, `Read(${shown}/**)`];
+  const bash = [];
+  for (const f of bwPathForms(dir)) {
+    bash.push(`Bash(node "${f}" *)`, `Bash(node ${f} *)`);
+  }
+  return [...bash, `Read(${shown}/**)`];
 }
 
 // 用户级设置文件的位置：CLAUDE_CONFIG_DIR/settings.json；没有这个环境变量时是 ~/.claude/settings.json（和 Claude Code 读的是同一个文件）
@@ -152,15 +171,30 @@ function isClaudeCodeEnv() {
   return process.env.CLAUDECODE === '1' || Boolean(process.env.CLAUDE_CONFIG_DIR);
 }
 
-// 两条建议规则各自有没有被 allow 里现成的规则放行（写法可以不同，作用相同就算）。返回 [运行 bw.js 的那条, 读细则的那条]。
+// 分隔符敏感的逐条覆盖判断：Claude Code 对命令是逐字符匹配，正斜杠规则放行不了反斜杠写法的命令，
+// 所以「这条建议规则已配」必须引号形态和每个 / 或 \ 都一致才算（路径里的 * 通配、Windows 不分大小写）。
+function bashRuleCoversVariant(rule, suggested) {
+  const body = ruleBody(rule, 'Bash');
+  const want = /^Bash\(node\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*\*\)$/.exec(suggested);
+  if (!body || !want) return false;
+  const m = /^node\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*\*$/.exec(body);
+  if (!m) return false;
+  const quote = m[1] !== undefined ? 'double' : m[2] !== undefined ? 'single' : 'bare';
+  const wantQuote = want[1] !== undefined ? 'double' : want[2] !== undefined ? 'single' : 'bare';
+  if (quote !== wantQuote) return false;
+  const have = m[1] || m[2] || m[3];
+  const path = want[1] || want[2] || want[3];
+  return new RegExp('^' + globToRegexSource(have) + '$', IS_WIN ? 'i' : '').test(path);
+}
+
+// 建议的每条规则各自有没有被 allow 里现成的规则放行（Bash 逐形态核对，Read 沿用等价判断）。
 // where 的检测和 rules add 的「原本就有」都用这一个判断，两处口径一致。
 function coveredFlags(skillDir, allow) {
-  const normScript = path.join(skillDir, 'scripts', 'bw.js').replace(/\\/g, '/');
   const normDir = path.join(skillDir).replace(/\\/g, '/');
-  return [
-    allow.some((r) => bashRuleMatches(r, normScript)),
-    allow.some((r) => readRuleMatches(r, normDir))
-  ];
+  return suggestedRules(skillDir).map((rule) => {
+    if (ruleBody(rule, 'Read')) return allow.some((e) => readRuleMatches(e, normDir));
+    return allow.some((e) => bashRuleCoversVariant(e, rule));
+  });
 }
 
 function inspectAllowRule(skillDir) {
@@ -179,8 +213,8 @@ function inspectAllowRule(skillDir) {
   }
   const perms = parsed.json.permissions;
   const allow = perms && Array.isArray(perms.allow) ? perms.allow : [];
-  const [hasBash, hasRead] = coveredFlags(skillDir, allow);
-  return Object.assign(base, { 已配: hasBash && hasRead, 已配规则: allow.filter((r) => bashRuleMatches(r, normScript) || readRuleMatches(r, normDir)) });
+  const covered = coveredFlags(skillDir, allow);
+  return Object.assign(base, { 已配: covered.length > 0 && covered.every(Boolean), 已配规则: allow.filter((r) => bashRuleMatches(r, normScript) || readRuleMatches(r, normDir)) });
 }
 
 function whereCmd(ctx, opts) {
@@ -235,8 +269,8 @@ function whereCmd(ctx, opts) {
   return out;
 }
 
-// ---------- rules add：往用户级设置文件的 permissions.allow 追加两条建议规则 ----------
-// 规则改由脚本写入：只追加两条规则、写前备份、不把设置文件的内容输出给模型。
+// ---------- rules add：往用户级设置文件的 permissions.allow 追加建议规则里还缺的条目 ----------
+// 规则改由脚本写入：只追加缺的条目、写前备份、不把设置文件的内容输出给模型。
 // 做法：
 //   1. 读出用户级设置文件，按严格 JSON 解析；解析不了（带注释、多余逗号等）或结构不对，一律拒绝，文件不动。
 //   2. 只在原文本里插入缺的那几条规则，别的一个字符不动（缩进、换行、键的顺序、别的内容都原样保留）。
@@ -253,7 +287,7 @@ function settingsInvalid(file, why, text, err) {
     details.行 = before.split('\n').length;
     details.列 = pos - before.lastIndexOf('\n');
   }
-  return new DataError('settings_invalid', '用户级设置文件' + why + '，没有改动。请手动把这两条规则加进它的 permissions.allow', details);
+  return new DataError('settings_invalid', '用户级设置文件' + why + '，没有改动。请手动把这组规则加进它的 permissions.allow', details);
 }
 
 function backupStamp(d) {
@@ -451,13 +485,13 @@ function rulesAddCmd(ctx, opts) {
     return Object.assign(shown, {
       追加: [], 已有: had, 备份文件: null, 设置文件改动: false,
       允许规则已配: inspectAllowRule(ctx.skillDir).已配,
-      提示: '这两条规则原本就在，设置文件没有改动'
+      提示: '这组规则原本都在，设置文件没有改动'
     });
   }
 
   let newText;
   if (text.trim() === '') {
-    // 文件不存在，或者是空文件：写一个只有这两条规则的设置
+    // 文件不存在，或者是空文件：写一个只有这组规则的设置
     newText = JSON.stringify({ permissions: { allow: missing } }, null, 2) + '\n';
   } else {
     let located;
@@ -999,7 +1033,7 @@ function validateCmd(ctx, opts) {
   return summary;
 }
 
-// 给导出包的环境层用：只回「两条允许规则配了没有」，不输出设置文件内容。
+// 给导出包的环境层用：只回「这组允许规则配齐了没有」，不输出设置文件内容。
 function allowRuleStatus(skillDir) {
   try {
     return inspectAllowRule(skillDir).已配;
