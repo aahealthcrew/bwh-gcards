@@ -2642,25 +2642,33 @@ test('bw pace：三档问话照固定句式现算，A/B/C 按少吃从小到大�
 
 // 写入成功后自动重建，助手不再单独运行 view；重建失败不影响记录，另加一句。
 // 这里盯的是对话层（入口和三份细则）；脚本那一层见下面「写入后自动重建」那几项。
+// 0.3.14 守卫话术迁移：入口只留「自动更新、不单独运行 view」两行；异常分支的细节
+// （没更新那句、改名提示、手动兜底、打开面板）搬到 project/面板卡.md，守卫跟着搬过去。
 test('入口和细则里写明：健康面板在写入后自动更新，不单独运行 view；没更新时另加的那一句和脚本返回的是同一句', (root) => {
   const skill = readSkill('SKILL.md');
+  const panel = readSkill('project/面板卡.md');
   const { NOT_UPDATED_SENTENCE } = require(path.join(SKILL_DIR, 'scripts', 'lib', 'rebuild.js'));
   const sentence = '健康面板这次没更新，下次记录时会自动补上。';
   assert.strictEqual(NOT_UPDATED_SENTENCE, sentence);
   for (const s of [
-    '写入成功后健康面板自动更新', '**不单独运行 `view`**', '只作手动兜底',
-    '带 `查看页已更新` 和 `查看页`', '`回复时加一句`', '请用户按刷新，页面不会自己更新', // 首期不做自动刷新：页面开着时要用户按刷新
-    '运行一次 `view`（手动兜底', '`where` 返回的 `查看页` 是 null', '派生/查看页数据.js', '两个文件要放在一起'
+    '写入成功后健康面板自动更新', '**不单独运行 `view`**', '只作手动兜底', '带 `查看页已更新` 和 `查看页`'
   ]) {
     assert.ok(skill.includes(s), 'SKILL.md 里缺少：「' + s + '」');
   }
-  assert.strictEqual(skill.split(sentence).length, 2, 'SKILL.md 里「健康面板这次没更新」那一句应当恰好出现一次');
+  // 从 SKILL.md 搬到面板卡细则的那几条，逐字不变，守卫查新位置
+  for (const s of [
+    '`回复时加一句`', '请用户按刷新，页面不会自己更新', '运行一次 `view`（手动兜底',
+    '`where` 返回的 `查看页` 是 null', '派生/查看页数据.js', '两个文件要放在一起'
+  ]) {
+    assert.ok(panel.includes(s), 'project/面板卡.md 里缺少：「' + s + '」');
+  }
+  assert.strictEqual(panel.split(sentence).length, 2, 'project/面板卡.md 里「健康面板这次没更新」那一句应当恰好出现一次');
   for (const s of ['用户想看记录就运行 `view`', '由 `view` 使用', '重新运行 view 命令']) {
     assert.strictEqual(skill.includes(s), false, 'SKILL.md 不应当再写：「' + s + '」');
   }
-  // 入口里提到 view 的每一行，都说清了不用单独运行、它只是手动兜底
+  // 入口里提到 view 的行，都说清了不用单独运行、它只是手动兜底（0.3.14 起入口只此一处）
   const viewLines = skill.split(/\r?\n/).filter((line) => line.includes('`view`'));
-  assert.ok(viewLines.length >= 2, 'SKILL.md 里应当有提到 view 的地方');
+  assert.ok(viewLines.length >= 1, 'SKILL.md 里应当有提到 view 的地方');
   for (const line of viewLines) {
     assert.ok(line.includes('不单独运行 `view`') && line.includes('手动兜底'), 'SKILL.md 提到 view 的一行里要写明「不单独运行」和「手动兜底」：' + line);
   }
@@ -4145,7 +4153,10 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
   assert.ok(statusLine && statusLine.includes('已开放'), '速查开头应当有一行「状态：已开放」');
   const row = lines(skill).find((l) => l.startsWith('| 营养卡 |'));
   assert.ok(row && row.includes('`references/记一餐速查.md`') && row.includes('`project/营养卡.md`'), '入口卡片表的营养卡一行应当列出速查和细则');
-  for (const s of ['**记一餐分流（最先看）**', '只读 `references/记一餐速查.md` 这一份，照它做，不加载其他 references', '**营养卡记一餐（拍饭、食物照片，或者用文字说记一餐）只读 `references/记一餐速查.md` 这一份**', '**记一餐时不读 `scripts/`**', '命令格式以 `references/记一餐速查.md` 为准']) need(skill, s, 'SKILL.md');
+  // 0.3.14 守卫话术迁移：分流段去重（「营养卡记一餐（拍饭、食物照片，或者用文字说记一餐）只读…」一句
+  // 与前半句重复，D 类删掉）——原来钉重复句的那条断言反转为钉去重，条数不变
+  for (const s of ['**记一餐分流（最先看）**', '只读 `references/记一餐速查.md` 这一份，照它做，不加载其他 references', '**记一餐时不读 `scripts/`**', '命令格式以 `references/记一餐速查.md` 为准']) need(skill, s, 'SKILL.md');
+  assert.strictEqual(skill.includes('营养卡记一餐（拍饭、食物照片，或者用文字说记一餐）只读'), false, 'SKILL.md 分流段的重复句应当已删（D 类）；删错了就是分流句本身丢了');
 
   // 要写进速查的句子
   for (const s of [
