@@ -582,9 +582,9 @@ function mealReplyBlock(ctx, dataDir, rec, date) {
 //           → 深蓝一份。
 //   纤维线：这一餐估算膳食纤维 < 单餐触发.纤维下限 → 浅蓝一份。便秘用户的单餐纤维线也按同一个数。
 // 只对早餐、午餐判：加餐、睡前不判；晚餐不判单餐线——晚餐记完按全天算，走 writeDinnerAdvice 的「全天建议」。
-// 2026-12-18 起（产品提示原则，定稿 v0.2 §3.2）：触发只说明「能不能提」，还有三道前置——
-//   当天这款已记 < 每日推荐量、当天还没提过（有一条款产品的建议记录就是提过，含已取消 / 已被替换的历史）、
-//   深蓝要求档案没标乳过敏；UL、所选档上沿照旧作前置。都过了才写一条建议记录（「提了就写一条」就是「提过」的标记）。
+// 2026-12-18 起（产品提示原则，定稿 v0.2 §3.2）：触发只说明「能不能提」，还有前置——
+//   当天这款已记 < 每日推荐量、当天还没提过（有一条款产品的建议记录就是提过，含已取消 / 已被替换的历史）；
+//   UL、所选档上沿照旧作前置。都过了才写一条建议记录（「提了就写一条」就是「提过」的标记）。
 //   每款产品一天最多提一次；原句只剩 panel.MEAL_ADVICE_SENTENCES 的两种，时间和份数的说法全部删除。
 // 档案算不出计算体重：蛋白这一条不判，纤维照判。不是当天的餐（补发）：不给建议。
 // 触发之后照 suggest add 同一套前置（assertSuggestionLimits）。被挡的不报错、更不让命令失败——这一餐已经记上了，
@@ -676,8 +676,8 @@ function singleMealAdvice(ctx, dataDir, rec, date) {
         ? '蛋白 ' + t.摄入 + ' 低于线 ' + t.线值 + '（' + judge.系数 + ' × 计算体重 ' + judge.计算体重 + '）'
         : '膳食纤维 ' + t.摄入 + ' 低于线 ' + t.线值);
     } catch (e) {
-      // 「挡」是错误码（daily_recommended / already_mentioned / allergy_conflict / ul_exceeded / band_upper）：
-      // 回复稿用它区分「不出句」的那几类（被挡一律静默不出句，到顶份数句已删）
+      // 「挡」是错误码（daily_recommended / already_mentioned / ul_exceeded / band_upper）：
+      // 回复稿用它区分「不出句」的那几类（被挡一律静默不出句，到顶份数句已删；allergy_conflict 已于 0.3.15 删除）
       out.挡下的.push({ 产品: t.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
@@ -779,7 +779,7 @@ function rejudgeMealAdvice(ctx, dataDir, all, old, rec) {
 //   ① 不要求「当天已确认完整」——这是晚餐后窗口的自动重算，「确认后」这条不适用于它；
 //   ② 没有开放的 bw 命令：全天建议由脚本算、脚本写，助手不手写（避免同一口径两处真相）。
 // 产品建议照过 suggest add 同一套前置（assertSuggestionLimits：当天已记 < 每日推荐量、当天还没提过、
-//   深蓝不提给乳过敏，UL、所选档上沿）；被挡的不报错，原因记在返回的「挡下的」里给助手看，不给用户念。
+//   UL、所选档上沿）；被挡的不报错，原因记在返回的「挡下的」里给助手看，不给用户念。
 // 旧的「全天建议」按重算结果处理：产品缺口还在的（提不了只是因为「当天最多提一次」）不动——它还是站着的那次「提过」；
 //   缺口已经补上的标「已取消」（原因「缺口已补上」）。用户标了「计划」的不动。
 //   单餐建议不再自动标「已被替换」（2026-12-18：每款一天最多提一次之后，全天建议接不住单餐建议的产品，
@@ -869,7 +869,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
       assertSuggestionLimits(ctx, all, date, [...accepted, item]);
       accepted.push(item);
     } catch (e) {
-      // 「挡」是错误码（daily_recommended / already_mentioned / allergy_conflict / ul_exceeded / band_upper）
+      // 「挡」是错误码（daily_recommended / already_mentioned / ul_exceeded / band_upper）
       blocked.push({ 产品: item.产品, 原因: e && e.message ? e.message : String(e), 挡: (e && e.code) || null });
     }
   }
@@ -1041,7 +1041,7 @@ function writeDietAdvice(ctx, dataDir, date) {
 
 // 晚餐后窗口重算结果 →「深蓝 / 浅蓝」全天段每条产品的状态。
 // 返回 { 蛋白, 纤维, 能量段 }：'过'=这条产品这次给出了（原句照抄）；'挡:静默'=没给出（当天已提过 / 已记到量 /
-// 过敏 / 档位上沿 / UL，不出句，原因在助手字段）；'够'=缺口不在；null=结果拿不到（不出句）。
+// 档位上沿 / UL，不出句，原因在助手字段）；'够'=缺口不在；null=结果拿不到（不出句）。
 // 到顶份数句已删（2026-12-18 定稿 v0.2）：到量后只说够不够，不出已喝份数句。
 function allDayAdviceParts(全天建议) {
   const gaps = 全天建议.缺口 || { 蛋白: false, 纤维: false };
@@ -1435,20 +1435,9 @@ function whereWords(dt, slot) {
   return { 归属日期: date, 归到: slot, 算在: day === '今天' ? slot : day + slot, 记在: day === '今天' ? '今天' + slot : day + slot };
 }
 
-// 产品过敏命中查询（记录层）：档案标了对应的过敏项时返回过敏项的键（如「乳」），没标返回 null。
-// 2026-12-18 起（定稿 v0.2 §3.3）：拍卡记录层不再拒记——乳过敏拍深蓝照记，返回里带「过敏提醒」
-//（「档案里标了乳过敏，深蓝含乳。」），由回复照念。拦哪几项看 config/calc.json 的「产品过敏」；
-// 浅蓝、乳糖不耐受、大豆不拦。按当前档案查，不看喝的时候档案是什么样；没有档案时不拦。
-// 建议层（能不能提）仍然挡乳过敏 + 深蓝，见 assertSuggestionLimits。
-function productAllergyHit(ctx, all, 产品) {
-  const calc = targets.loadCalc(ctx.skillDir);
-  const profile = q.currentProfile(all);
-  const allergy = profile && profile.过敏;
-  for (const key of (calc.产品过敏 || {})[产品] || []) {
-    if (allergy && allergy[key] === true) return key;
-  }
-  return null;
-}
+// 0.3.15 起（负责人 2026-12-20 裁定）：乳制品过敏不再做判断——记录层、建议层都不再看过敏，
+// 原「产品过敏命中查询」（productAllergyHit）和过敏提醒（「过敏提醒」返回字段）一并删除；
+// 过敏仍照常询问、照常入档（schema「过敏」），只是不再据此分支。
 
 function productAdd(ctx, opts) {
   a.checkAllowed(opts, ['产品', '关联建议', '照片', '照片类别', '发生时间', '钟点', '时间来源', '确认日期']);
@@ -1458,8 +1447,6 @@ function productAdd(ctx, opts) {
 
   const 产品 = a.reqStr(opts, '产品');
   // 记录层不设上限、不拒过敏（2026-12-18 定稿 v0.2 §3.3：拍多少记多少）。
-  // 乳过敏拍深蓝照记，写入后返回里带「过敏提醒」，回复照念；浅蓝、乳糖不耐受、大豆不提醒。
-  const allergyKey = productAllergyHit(ctx, all, 产品);
   const photoFiles = a.many(opts, '照片');
   const timeInfo = resolveProductTime(opts, photoFiles);
   assertNotFuture(timeInfo.发生时间);
@@ -1546,7 +1533,6 @@ function productAdd(ctx, opts) {
   // 算在哪一餐：深蓝、浅蓝按同一张钟点表，回复里都要说出来。
   //   早餐 / 上午加餐 / 午餐 / 下午加餐 / 晚餐 / 睡前。上午加餐、下午加餐那两段只计入全天（只计入全天 = true），睡前那一段不加这句。
   // 和当日账本用同一段配置（calc.json 的「钟点分界」）、同一个函数，所以回复里说的「算在哪一餐」和账本里的节点一定是同一个。
-  // 乳过敏照记 + 事实提醒（回复在「已记一份 X，算在 Y」后面带这句，见 project/产品卡.md）。
   const slot = productSlotName(timeInfo.发生时间, ctx.skillDir);
   const out2 = Object.assign(res, whereWords(timeInfo.发生时间, slot), { 只计入全天: slot !== null && targets.snackOnly(slot) });
   // 记在几点、时间来源：回复「依据」一栏照这两个说，不自己看钟、不自己推算（0.3.13）。
@@ -1558,7 +1544,6 @@ function productAdd(ctx, opts) {
     out2.时间一句 = '没读到拍摄时间，先按现在 ' + out2.记在几点 + ' 记上了；记错了几点就说一声，我改。';
     out2.推定原因 = timeInfo.推定原因;
   }
-  if (allergyKey) out2.过敏提醒 = '档案里标了' + allergyKey + '过敏，' + 产品 + '含' + allergyKey + '。';
   return out2;
 }
 
@@ -1932,7 +1917,8 @@ function supplementAdd(ctx, opts) {
 // 建议前置（2026-12-18 定稿 v0.2 §3.2：提到产品只有三种场合，每款一天最多提一次）。
 // 逐条检查，任一不过就抛错：自动路径（meal add / 晚餐后全天建议）接住记进「挡下的」静默不出句，
 // 人工 suggest add 直接失败。这些原因都是给助手看的，不出现在给用户的回复里。
-// 顺序：当天已记 < 每日推荐量 → 当天还没提过 → 乳过敏（深蓝不提）→ UL（含补剂）→ 所选档上沿。
+// 顺序：当天已记 < 每日推荐量 → 当天还没提过 → UL（含补剂）→ 所选档上沿。
+// 0.3.15 起：乳过敏不再挡深蓝（负责人 2026-12-20 裁定，allergy_conflict 删除）。
 // 旧的份数叠加核对（已记 + 已建议叠到上限为止）作废：份数口径只剩「已记 < 推荐量」，
 // 「提过」由建议记录本身作标记（提了就写一条建议记录），不再数建议份数。
 function assertSuggestionLimits(ctx, all, date, advice) {
@@ -1955,19 +1941,6 @@ function assertSuggestionLimits(ctx, all, date, advice) {
     }
     if (mentioned.has(item.产品)) {
       throw new DataError('already_mentioned', item.产品 + dayWord(date) + '已经提过一次，当天不重复提', { 产品: item.产品 });
-    }
-  }
-
-  const profile = q.currentProfile(all);
-  const allergy = profile && profile.过敏;
-  const map = calc.产品过敏 || {};
-  if (allergy) {
-    for (const item of advice) {
-      for (const key of map[item.产品] || []) {
-        if (allergy[key] === true) {
-          throw new DataError('allergy_conflict', '档案里标了「' + key + '」，「' + item.产品 + '」在哪种场合都不提', { 产品: item.产品, 过敏: key });
-        }
-      }
     }
   }
 
@@ -2404,18 +2377,11 @@ function correctRecord(ctx, opts) {
   rec.schema = ctx.schema.版本;
 
   assertValid(ctx.schema, type, rec);
-  // 更正产品服用的记录（2026-12-18 定稿 v0.2 §3.3）：不设份数检查，改成深蓝也不再拒——
-  // 乳过敏的场合照记，返回里带「过敏提醒」（「档案里标了乳过敏，深蓝含乳。」），回复照念。
-  // 只在「原来不是深蓝、更正以后是深蓝」时提醒；深蓝的记录只改时间、只换照片，不提醒。
-  // （先记下要不要提醒；res 在下面才建，这里不能碰。）
-  let correctAllergyKey = null;
-  if (type === '产品服用' && rec.产品 === '深蓝' && old.产品 !== '深蓝') {
-    correctAllergyKey = productAllergyHit(ctx, all, rec.产品);
-  }
+  // 更正产品服用的记录（2026-12-18 定稿 v0.2 §3.3）：不设份数检查，改成深蓝也不再拒。
+  // 0.3.15 起：过敏不再分支，改成深蓝不再返回「过敏提醒」（负责人 2026-12-20 裁定）。
   commitPhotos(plans);
   store.append(fileOf(info.dir, ctx.schema, type), [rec]);
   const res = { 记录: rec, 更正自: old.id, 文件: 'data/' + spec.文件 };
-  if (correctAllergyKey) res.过敏提醒 = '档案里标了' + correctAllergyKey + '过敏，' + rec.产品 + '含' + correctAllergyKey + '。';
   // 改了时间、餐次或产品，但沿用了原来的照片：照片文件名是按原来那次记录起的，这里不改名
   const keptPhotos = rec.照片.length - plans.length;
   if (keptPhotos > 0 && (rec.发生时间 !== old.发生时间 || rec.餐次 !== old.餐次 || rec.产品 !== old.产品)) {

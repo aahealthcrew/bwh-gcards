@@ -26,11 +26,9 @@ const AVATAR_NAMES = {
   otter: '水獭', bird: '小鸟', hedgehog: '刺猬', mouse: '小鼠'
 };
 
-// 首次评估的那一句（建档.md「写入和回复」第 5 条，2026-12-18 定稿 v0.2；一生只说一次，句子原文照抄）。
-const FIRST_ASSESS = {
-  一般: '蛋白和膳食纤维不够的时候，可以从饭菜里补，也可以选深蓝、浅蓝。',
-  乳过敏: '蛋白和膳食纤维不够的时候，可以从饭菜里补，也可以选浅蓝。'
-};
+// 首次评估的那一句（建档.md「写入和回复」第 5 条；一生只说一次，句子原文照抄）。
+// 0.3.15 起（负责人 2026-12-20 裁定）：乳制品过敏不再做判断，统一用普通句，不再按档案过敏分支。
+const FIRST_ASSESS = '蛋白和膳食纤维不够的时候，可以从饭菜里补，也可以选深蓝、浅蓝。';
 
 // 建档要收的项（0.3.12 建档.md 现有项目；腰围、过敏、期望时间 2026-12-09 起不问，仍是选填）。
 // 运动习惯不单列必填：只选了档、没说别的，就写活动档的原词（建档.md「分轮提问」）。
@@ -211,14 +209,13 @@ function onboardCmd(ctx, opts) {
   }
   const prof = write.profileSet(ctx, opts);
   const rec = prof.记录;
-  const allergyMilk = Boolean(rec.过敏 && rec.过敏.乳 === true);
   const out = {
     写入: true,
     用户: made.用户,
     用户数: made.用户数,
     档案: compact.profileSlim(rec),
     头像: rec.头像 ? { id: rec.头像, 名称: AVATAR_NAMES[rec.头像] || null } : null,
-    首次评估句: allergyMilk ? FIRST_ASSESS.乳过敏 : FIRST_ASSESS.一般,
+    首次评估句: FIRST_ASSESS,
     下一步: '建档完成：用昵称打招呼、逐项回显（换算过的写出原话和换算后的数请对方核对）、末尾带免责声明，再照「首次评估句」原文加那一句'
   };
   // 写入成功后重建派生和健康面板（onboard 在 NO_AUTO_REBUILD 豁免里，main 不会代跑；失败不影响这条记录）

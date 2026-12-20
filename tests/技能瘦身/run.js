@@ -168,7 +168,7 @@ test('onboard：一次建用户并写入档案；返回头像名称、首次评�
     assert.strictEqual(d.写入, true);
     assert.ok(d.用户 && d.用户.短码 && d.用户.昵称 === '小蓝');
     assert.strictEqual(d.档案.运动习惯, '有规律运动', '运动习惯没传时写活动档的原词');
-    assert.strictEqual(d.首次评估句, onboardLib.FIRST_ASSESS.一般);
+    assert.strictEqual(d.首次评估句, onboardLib.FIRST_ASSESS);
     assert.ok(d.头像 && d.头像.id && d.头像.名称 === onboardLib.AVATAR_NAMES[d.头像.id], '头像名称应当对上对照表');
     assert.ok(!('还要问的一句' in d), '排便规律答了就不再问');
     assert.strictEqual(d.查看页已更新, true, '建档写入后健康面板应当自动更新');
@@ -183,12 +183,13 @@ test('onboard：一次建用户并写入档案；返回头像名称、首次评�
   }
 });
 
-test('onboard：乳过敏 → 首次评估句用浅蓝版；排便规律没答 → 返回「还要问的一句」', () => {
+test('onboard：乳过敏 → 首次评估句也是普通句（0.3.15 统一，不按过敏分支）；排便规律没答 → 返回「还要问的一句」', () => {
   const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob5-'));
   try {
     const dir = path.join(root, 'data');
     const d = ok(onboardArgs(['--目标方向', '减重', '--所选档', '正常减重', '--过敏-乳', 'true', '--data-dir', dir]));
-    assert.strictEqual(d.首次评估句, onboardLib.FIRST_ASSESS.乳过敏);
+    assert.strictEqual(d.首次评估句, onboardLib.FIRST_ASSESS);
+    assert.strictEqual(d.首次评估句, '蛋白和膳食纤维不够的时候，可以从饭菜里补，也可以选深蓝、浅蓝。');
     assert.strictEqual(d.还要问的一句, '最近排便规律吗？（可以跳过）');
   } finally {
     h.rmStable(root);

@@ -1116,7 +1116,7 @@ test('产品卡记录层（浅蓝）：连拍超过每日推荐量也全部记�
   ok(['validate', '--data-dir', dir]);
 });
 
-test('产品卡记录层（乳过敏）：拍深蓝照记，返回带「过敏提醒」；correct 改成深蓝同样照记加提醒；建议层任何场合都不提深蓝', (root) => {
+test('产品卡记录层（过敏不再分支，0.3.15）：乳过敏拍深蓝照记、无提醒；correct 改成深蓝照记无提醒；建议层照提深蓝', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const base = profileBaseArgs(dir);
   base[base.indexOf('--过敏-乳') + 1] = 'true';
@@ -1128,47 +1128,45 @@ test('产品卡记录层（乳过敏）：拍深蓝照记，返回带「过敏�
   // 改档案的时间各不相同，像真实使用里一轮对话改一次
   const setAllergy = (args, clock) => ok(['profile', 'set', '--data-dir', dir, ...args, '--变更说明', '测试改档案'], { BWH_NOW: clock });
 
-  // 浅蓝不提醒。这张卡的拍摄时间是 21 点：按钟点表算在睡前
+  // 浅蓝照记、无提醒。这张卡的拍摄时间是 21 点：按钟点表算在睡前
   const light = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard]);
   assert.strictEqual(light.记录.产品, '浅蓝');
-  assert.strictEqual(light.过敏提醒, undefined, '浅蓝、乳糖不耐受、大豆都不提醒');
+  assert.strictEqual(light.过敏提醒, undefined, '任何过敏都不再有提醒字段');
   assert.strictEqual(light.归到, '睡前');
   assert.strictEqual(light.只计入全天, false, '睡前那一段不另加「只计入全天」');
 
-  // 建议层：乳过敏的档案不接受深蓝的建议（任何场合都不提；量还没到，挡下的是过敏这道）；浅蓝照旧
-  fail(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '对照用'], 'allergy_conflict');
+  // 建议层：过敏不再分支（0.3.15）——乳过敏的档案深蓝、浅蓝都照提
+  ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '深蓝:1', '--依据', '对照用']);
   ok(['suggest', 'add', '--data-dir', dir, '--归属日期', '2026-12-03', '--范围', '单餐', '--产品建议', '浅蓝:1', '--依据', '对照用']);
 
-  // 拍深蓝照记，带事实提醒（在建议层检查之后拍，量、提过这两道都还没占）
+  // 拍深蓝照记、无提醒（在建议层检查之后拍）
   const deep = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard]);
   assert.strictEqual(deep.记录.产品, '深蓝');
-  assert.strictEqual(deep.过敏提醒, '档案里标了乳过敏，深蓝含乳。');
+  assert.strictEqual(deep.过敏提醒, undefined, '0.3.15 起「过敏提醒」字段删除');
 
-  // correct 把浅蓝改成深蓝：照记，同样带提醒；把深蓝改成浅蓝没有提醒
+  // correct 把浅蓝改成深蓝：照记、无提醒；把深蓝改成浅蓝同样没有提醒
   const lightRec = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-03']).记录.find((r) => r.产品 === '浅蓝');
   const toDeep = ok(['correct', '--data-dir', dir, '--id', lightRec.id, '--产品', '深蓝']);
   assert.strictEqual(toDeep.记录.产品, '深蓝');
-  assert.strictEqual(toDeep.过敏提醒, '档案里标了乳过敏，深蓝含乳。');
+  assert.strictEqual(toDeep.过敏提醒, undefined, '改成深蓝也不再提醒');
   const toLight = ok(['correct', '--data-dir', dir, '--id', deep.记录.id, '--产品', '浅蓝']);
   assert.strictEqual(toLight.过敏提醒, undefined, '改成浅蓝没有提醒');
 
-  // 档案里不再标乳过敏：新的深蓝写入不再提醒（按当前档案查，不看喝的时候档案是什么样）
+  // 档案过敏怎么改都一样：新的深蓝写入一律照记、无提醒（按当前档案查早已不成立——根本不查了）
   setAllergy(['--过敏-乳', 'false'], '2026-12-04T09:00:00+08:00');
   assert.strictEqual(ok(servedArgs(dir, '深蓝', '2026-12-03T21:30:00+08:00')).过敏提醒, undefined);
-  // 乳糖不耐受、大豆：深蓝也不提醒
   setAllergy(['--过敏-乳糖不耐受', 'true', '--过敏-大豆', 'true'], '2026-12-04T09:00:10+08:00');
   assert.strictEqual(ok(servedArgs(dir, '深蓝', '2026-12-03T21:45:00+08:00')).过敏提醒, undefined);
-  // 又标回乳过敏：再带提醒；建议层也不提
   setAllergy(['--过敏-乳', 'true'], '2026-12-04T09:00:20+08:00');
-  assert.strictEqual(ok(servedArgs(dir, '深蓝', '2026-12-03T22:00:00+08:00')).过敏提醒, '档案里标了乳过敏，深蓝含乳。');
+  assert.strictEqual(ok(servedArgs(dir, '深蓝', '2026-12-03T22:00:00+08:00')).过敏提醒, undefined);
   ok(['validate', '--data-dir', dir]);
 
-  // 没有档案：没有过敏项可查，不提醒（对话里没档案时先引导建档，见细则）
+  // 没有档案：照记、无提醒（对话里没档案时先引导建档，见细则）
   const noProfile = path.join(root, '没有档案');
   assert.strictEqual(ok(servedArgs(noProfile, '深蓝', '2026-12-03T09:00:00+08:00')).过敏提醒, undefined);
 });
 
-test('产品卡没有拍摄时间：不再问时间，按当前时间记、标推定；显式时间照旧；乳过敏拍没有拍摄时间的深蓝卡也照记、带提醒', (root) => {
+test('产品卡没有拍摄时间：不再问时间，按当前时间记、标推定；显式时间照旧；乳过敏拍没有拍摄时间的深蓝卡也照记、无提醒', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   ok(profileBaseArgs(dir), { BWH_NOW: '2026-12-03T08:00:00+08:00' });
   const noTimeCard = (tag) => {
@@ -1200,13 +1198,13 @@ test('产品卡没有拍摄时间：不再问时间，按当前时间记、标�
   assert.strictEqual(deep1.记录.时间来源, '推定');
   assert.strictEqual(deep1.过敏提醒, undefined);
 
-  // 4. 乳过敏拍深蓝照记（含没有拍摄时间的写法）：写入成功、带过敏提醒；浅蓝照旧没有提醒
+  // 4. 乳过敏拍深蓝照记（含没有拍摄时间的写法）：写入成功、无提醒（0.3.15 过敏不再分支）；浅蓝照旧没有提醒
   ok(['profile', 'set', '--data-dir', dir, '--过敏-乳', 'true', '--变更说明', '测试改档案']);
   const deepCard2 = noTimeCard('no-time-deep-2');
   const deep2 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', deepCard2, '--发生时间', '2026-12-04T09:00:00+08:00', '--时间来源', '用户说明']);
-  assert.strictEqual(deep2.过敏提醒, '档案里标了乳过敏，深蓝含乳。');
+  assert.strictEqual(deep2.过敏提醒, undefined, '0.3.15 起「过敏提醒」字段删除');
   const deep3 = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--发生时间', 'now', '--时间来源', '推定'], { BWH_NOW: '2026-12-04T10:00:00+08:00' });
-  assert.strictEqual(deep3.过敏提醒, '档案里标了乳过敏，深蓝含乳。', '不带照片也一样照记带提醒');
+  assert.strictEqual(deep3.过敏提醒, undefined, '不带照片也一样照记无提醒');
   // 浅蓝和乳过敏无关：没有拍摄时间、没说时间 → 按当前时间记、标推定，没有提醒
   const deep4 = ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', lightCard], { BWH_NOW: '2026-12-04T10:05:00+08:00' });
   assert.strictEqual(deep4.记录.时间来源, '推定');
@@ -1214,7 +1212,7 @@ test('产品卡没有拍摄时间：不再问时间，按当前时间记、标�
   ok(['validate', '--data-dir', dir]);
 });
 
-test('产品卡更正：改产品、改时间都放行（记录层没有份数检查）；乳过敏改成深蓝照记、带过敏提醒', (root) => {
+test('产品卡更正：改产品、改时间都放行（记录层没有份数检查）；乳过敏改成深蓝照记、无提醒（0.3.15 过敏不再分支）', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const capDeep = calcConf.每日推荐量.深蓝;
   // 全程把「现在」固定在 12-03 晚上
@@ -1262,12 +1260,12 @@ test('产品卡更正：改产品、改时间都放行（记录层没有份数�
   assert.ok(/深蓝卡_01.jpg$/.test(photoOnly.记录.照片[0]), '换上的照片按这一条的发生时间起名：' + photoOnly.记录.照片[0]);
   assert.ok(fs.existsSync(path.join(ud(dir), ...photoOnly.记录.照片[0].split('/'))));
 
-  // 3. 乳过敏：把浅蓝改成深蓝照记，返回带过敏提醒；改时间、只换照片不提醒；改成浅蓝没有提醒
+  // 3. 乳过敏：把浅蓝改成深蓝照记，无提醒（0.3.15 过敏不再分支）；改时间、只换照片、改成浅蓝同样没有提醒
   ok(['profile', 'set', '--data-dir', dir, '--过敏-乳', 'true', '--变更说明', '测试改档案'], { BWH_NOW: '2026-12-03T21:00:10+08:00' });
   const light2 = ok3(servedArgs(dir, '浅蓝', at(D, 13, 0))).记录;
   const aToDeep = ok3(correctArgs(light2.id, ['--产品', '深蓝']));
   assert.strictEqual(aToDeep.记录.产品, '深蓝');
-  assert.strictEqual(aToDeep.过敏提醒, '档案里标了乳过敏，深蓝含乳。');
+  assert.strictEqual(aToDeep.过敏提醒, undefined, '0.3.15 起改成深蓝不再带过敏提醒');
   const deepNow = deepOn(D).find((r) => r.发生时间 === at(D, 22, 30));
   const aTimeOnly = ok3(correctArgs(deepNow.id, ['--发生时间', at(D, 22, 50), '--时间来源', '用户说明']));
   assert.strictEqual(aTimeOnly.过敏提醒, undefined, '深蓝的记录只改时间不提醒');
@@ -2412,11 +2410,9 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
   }
   assert.ok(skill.includes('多拍了一张用 `correct --撤销 true`'), 'SKILL.md 里缺少撤销那一句');
-  // 记录层的规矩（2026-12-18 起）：拍多少记多少；乳过敏照记带提醒；问用法统一回句
+  // 记录层的规矩（2026-12-18 起；过敏分支已于 0.3.15 删除）：拍多少记多少；问用法统一回句
   for (const s of [
     '拍多少记多少，没有份数检查', // 记录层没有份数检查
-    '档案里标了乳过敏，深蓝含乳。', // 过敏提醒照念
-    '`过敏提醒`', // 返回里带提醒字段
     '不评价数量', // 不评价、不做安全提示
     '今天已经喝了 X 份', // 到量后不出这句（细则里点名禁止）
     '这个看包装说明，或者问医生。我这边只负责记录。', // 问用法、功效统一回句
@@ -2429,9 +2425,11 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   ]) {
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
   }
-  // 旧口径的话术不再出现在细则里
+  // 旧口径的话术不再出现在细则里（0.3.15 加两行：过敏提醒句、过敏提醒字段——过敏不再分支）
   for (const s of [
     '档案里记着乳过敏，深蓝含乳，这一份没有记。',
+    '档案里标了乳过敏，深蓝含乳。', // 过敏提醒句（0.3.15 删除）
+    '`过敏提醒`', // 提醒字段（0.3.15 删除）
     '今天已经记满 3 份，这一份没有记',
     '已到 3 份上限，不再建议',
     '两道检查',
@@ -4971,7 +4969,7 @@ test('单餐建议的触发线：蛋白、纤维各三条边界（低于/正好/
   assert.ok(r5.建议.未判[0].原因.includes('计算体重'), '蛋白没判要说明是计算体重算不出');
 });
 
-test('单餐建议的前置：当天已提过挡下并写原因（每款一天最多提一次）；乳过敏挡深蓝不挡浅蓝；超所选档上沿挡下；已记到推荐量也挡', (root) => {
+test('单餐建议的前置：当天已提过挡下并写原因（每款一天最多提一次）；乳过敏不再挡深蓝（0.3.15）；超所选档上沿挡下；已记到推荐量也挡', (root) => {
   const now = { BWH_NOW: NOW };
   const at = (h) => D4 + 'T' + String(h).padStart(2, '0') + ':00:00';
 
@@ -4992,14 +4990,12 @@ test('单餐建议的前置：当天已提过挡下并写原因（每款一天�
   const led1 = ok(['ledger', '--data-dir', dir1, '--日期', D4], now);
   assert.strictEqual(led1.产品.已建议['深蓝'], 1, '每款一天最多一条建议');
 
-  // 乳过敏：深蓝挡下（挡下的原因给助手看），浅蓝照建议
+  // 乳过敏：过敏不再分支（0.3.15）——深蓝、浅蓝照常给建议，挡下的为空
   const dir2 = path.join(root, '乳过敏');
   ok(mealTriggerProfileArgs(dir2, true), now);
   const r3 = ok(mealArgs(dir2, '早餐', '测试餐', TRIG_EST_LOW, ['--发生时间', at(8), '--时间来源', '用户说明']), now);
-  assert.deepStrictEqual(r3.建议.单子.map((x) => x.产品), ['浅蓝']);
-  assert.strictEqual(r3.建议.挡下的.length, 1);
-  assert.strictEqual(r3.建议.挡下的[0].产品, '深蓝');
-  assert.ok(r3.建议.挡下的[0].原因.includes('乳'), '挡下的原因要写明过敏');
+  assert.deepStrictEqual(r3.建议.单子.map((x) => x.产品), ['深蓝', '浅蓝']);
+  assert.strictEqual(r3.建议.挡下的.length, 0);
 
   // 已记到推荐量：拍过一份深蓝（推荐量 1）以后，蛋白再低也不提深蓝；浅蓝照旧
   const dir4 = path.join(root, '已记到量');
@@ -6238,21 +6234,18 @@ test('晚餐后的重算：打卡补上纤维缺口 → 旧建议标已取消、
   else assert.deepStrictEqual(r2.全天建议.行, [], '能量不在槽里：行里没有产品行，也不说「都到位」');
 });
 
-test('全天建议的核对照旧：乳过敏挡深蓝不挡浅蓝；能量贴着上沿时两条都被挡、不写建议；面板状态行只看缺口', (root) => {
+test('全天建议的核对照旧：乳过敏不再挡深蓝（0.3.15）；能量贴着上沿时两条都被挡、不写建议；面板状态行只看缺口', (root) => {
   const D = '2026-12-03';
   const P = PANEL_LIB.DINNER_ADVICE_LINES;
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
-  // 乳过敏：深蓝的建议被挡 → 回复不出深蓝句，浅蓝照给；面板状态行照写（定稿 §3.7 面板只显示状态）
+  // 乳过敏：过敏不再分支——深蓝、浅蓝两条建议都给出（定稿 §3.7 面板只显示状态，状态行只看缺口）
   const dir1 = path.join(root, '乳过敏');
   ok(mealTriggerProfileArgs(dir1, true), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot1 = ok(['ledger', '--data-dir', dir1, '--日期', D], evening).能量槽;
   const r1 = ok(mealArgs(dir1, '晚餐', '缺口晚餐', [300, slot1.蛋白.下限 - 60, 40, 5, slot1.纤维下限 - 5].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
   assert.deepStrictEqual(r1.全天建议.行, [P.蛋白, P.纤维], '面板状态行只看缺口，不看产品给没给出');
-  assert.deepStrictEqual(r1.全天建议.建议.产品建议, [{ 产品: '浅蓝', 份数: 1 }]);
-  assert.strictEqual(r1.全天建议.挡下的.length, 1);
-  assert.strictEqual(r1.全天建议.挡下的[0].产品, '深蓝');
-  assert.ok(r1.全天建议.挡下的[0].原因.includes('乳'));
-  assert.ok(!r1.回复稿.join('\n').includes('选一份深蓝'), '乳过敏回复里不出现深蓝产品句');
+  assert.deepStrictEqual(r1.全天建议.建议.产品建议, [{ 产品: '深蓝', 份数: 1 }, { 产品: '浅蓝', 份数: 1 }]);
+  assert.strictEqual(r1.全天建议.挡下的.length, 0);
   // 档上沿：晚餐的能量贴着上沿，加上产品就越过 → 两条都被挡，不写建议；状态行照写
   const dir2 = path.join(root, '档上沿');
   ok(mealTriggerProfileArgs(dir2, false), { BWH_NOW: D + 'T09:00:00+08:00' });

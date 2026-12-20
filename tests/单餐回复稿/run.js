@@ -136,16 +136,15 @@ test('深蓝已记到每日推荐量：当天不再提深蓝（不出深蓝句�
   for (const bad of ['上限', '记满', '不再加', '不再建议', '今天已经喝了']) assert.ok(!稿.join('').includes(bad), '回复稿不出现：「' + bad + '」');
 });
 
-test('乳过敏：没有深蓝句，原因在助手字段里；浅蓝照判', (root) => {
+test('乳过敏不再分支（0.3.15）：深蓝句照出（蛋白触发在先）、浅蓝句在后，无 allergy_conflict', (root) => {
   const dir = path.join(root, '戊');
   const env = { BWH_NOW: D + 'T12:30:00+08:00' };
   ok(profileArgs(dir, ['--过敏-乳', 'true']), { BWH_NOW: D + 'T08:00:00+08:00' });
   const r = meal(dir, '午餐', '低蛋白午餐', [500, 10, 60, 12, 3], ['--主食', '1', '--发生时间', D + 'T12:00:00+08:00', '--时间来源', '用户说明'], env);
   const 稿 = r.回复稿;
   const sec = sectionOf(稿);
-  assert.strictEqual(sectionLines(稿, sec.产品).length, 1, '只有浅蓝那句');
-  assert.ok(!稿.some((l) => !l.startsWith('【') && l.includes('深蓝')), '回复稿内容行不出现深蓝（段标题是固定字样）');
-  assert.strictEqual(r.建议.挡下的[0].挡, 'allergy_conflict', '原因在助手字段（挡下的）');
+  assert.deepStrictEqual(sectionLines(稿, sec.产品), ['· ' + SENT.深蓝.条件句, '· ' + SENT.浅蓝.条件句], '深蓝、浅蓝两条照常给（过敏不再挡）');
+  assert.strictEqual(r.建议.挡下的.length, 0, '没有 allergy_conflict 这道了');
 });
 
 // ---------- 6：晚餐 ----------
