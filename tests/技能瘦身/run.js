@@ -28,9 +28,11 @@ function okSlim(args, envExtra) {
 }
 
 // 一次建档带全必填（假数）。extra 接在后面。
+// 0.3.15 v3（负责人 2026-12-20 裁定②③）：必填 6 项 = 性别、出生年份、身高、当前体重、运动习惯、目标体重；
+// 运动习惯用固定问法答「有 / 没有」，答案映射 --活动档（有 → 有规律运动）。
 function onboardArgs(extra) {
   return ['onboard', '--昵称', '小蓝', '--性别', '女', '--出生年份', '1994', '--身高', '173',
-    '--当前体重', '68', '--目标体重', '60', '--活动档', '有规律运动', ...(extra || [])];
+    '--当前体重', '68', '--运动习惯', '有规律运动', '--活动档', '有规律运动', '--目标体重', '60', ...(extra || [])];
 }
 
 // —— --version（丙级问题：只打印版本号） ——
@@ -52,9 +54,10 @@ test('start：空目录 → 下一步是建档，「缺项」是要问的全部�
     assert.strictEqual(d.档案, null);
     assert.strictEqual(d.下一步.indexOf('建档'), 0, '下一步应当是建档：' + d.下一步);
     const items = d.缺项.map((x) => x.项);
-    for (const name of ['昵称', '性别', '出生年份', '身高', '当前体重', '目标体重', '活动档']) {
+    for (const name of ['昵称', '性别', '出生年份', '身高', '当前体重', '运动习惯', '目标体重']) {
       assert.ok(items.includes(name), '缺项里应当有 ' + name);
     }
+    assert.ok(!items.includes('活动档'), '活动档跟运动习惯的答案走，不再是单独一问（0.3.15 v3 裁定③）');
     assert.ok(!fs.existsSync(path.join(root, 'data')), 'start 是只读命令，不能建目录');
   } finally {
     h.rmStable ? h.rmStable(root) : fs.rmSync(root, { recursive: true, force: true });
@@ -109,11 +112,112 @@ test('onboard：缺必填项 → 什么都没有写，返回缺哪几项', () =>
     const d = r.json.data;
     assert.strictEqual(d.写入, false);
     const items = d.缺项.map((x) => x.项);
-    for (const name of ['性别', '出生年份', '身高', '当前体重', '目标体重', '活动档', '目标方向']) {
+    for (const name of ['性别', '出生年份', '身高', '当前体重', '运动习惯', '目标体重', '目标方向']) {
       assert.ok(items.includes(name), '缺项里应当有 ' + name);
     }
+    assert.ok(!items.includes('活动档'), '活动档跟运动习惯的答案走，不算缺项（0.3.15 v3 裁定③）');
     assert.ok(!fs.existsSync(path.join(root, 'data', '用户.json')), '缺项时不该建用户（注册表不该出现）');
     assert.ok(!fs.existsSync(dir) || fs.readdirSync(dir).length === 0, '缺项时不该写任何数据');
+  } finally {
+    h.rmStable(root);
+  }
+});
+
+// 0.3.15 v3（负责人 2026-12-20 裁定②）：必填 6 项写入门——缺任一项不写，返回缺项。
+test('onboard：缺 6 项中任一项 → 拒写，缺项指到那一项，不建用户不写档案（裁定②）', () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob8-'));
+  try {
+    const dir = path.join(root, 'data');
+    const six = { 性别: '女', 出生年份: '1994', 身高: '173', 当前体重: '68', 运动习惯: '有', 目标体重: '60' };
+    for (const k of Object.keys(six)) {
+      const args = ['onboard', '--昵称', '小缺'];
+      for (const k2 of Object.keys(six)) if (k2 !== k) args.push('--' + k2, six[k2]);
+      const r = slim([...args, '--data-dir', dir]);
+      assert.strictEqual(r.status, 0);
+      const d = r.json.data;
+      assert.strictEqual(d.写入, false, '缺 ' + k + ' 应当拒写');
+      assert.ok(d.缺项.some((x) => x.项 === k), '缺项里应当有 ' + k + '：' + JSON.stringify(d.缺项));
+    }
+    assert.ok(!fs.existsSync(path.join(dir, '用户.json')), '缺项时不该建用户');
+    assert.ok(!fs.existsSync(dir) || fs.readdirSync(dir).length === 0, '缺项时不该写任何数据');
+  } finally {
+    h.rmStable(root);
+  }
+});
+
+// 0.3.15 v3（裁定②③）：称呼 + 6 项即写入；运动习惯是固定问法答「有 / 没有」；建档不问排便 / 便秘。
+test('onboard：称呼 + 6 项 → 写入；目标方向自动减重；建档不再问排便（裁定②③）', () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob9-'));
+  try {
+    const dir = path.join(root, 'data');
+    const d = ok(['onboard', '--昵称', '小六', '--性别', '女', '--出生年份', '1994', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--目标体重', '60', '--data-dir', dir]);
+    assert.strictEqual(d.写入, true, '只有 6 项也应当写入');
+    assert.strictEqual(d.档案.目标方向, '减重', '目标体重低于当前体重自动按减重');
+    assert.strictEqual(d.档案.运动习惯, '有', '运动习惯照用户说的写');
+    assert.ok(!('活动档' in d.档案), '没传 --活动档 就不写活动档（映射是助手按答案传的）');
+    assert.ok(!('还要问的一句' in d), '0.3.15 v3 起建档不问排便 / 便秘（裁定②：选填项不问）');
+  } finally {
+    h.rmStable(root);
+  }
+});
+
+// 0.3.15 v3（裁定②）：选填项建档不问，之后对话里提到就 bw profile set 记下。
+test('选填项（腰围 / 过敏 / 排便 / 期望时间）建档不问，之后 profile set 随时补（裁定②）', () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob10-'));
+  try {
+    const dir = path.join(root, 'data');
+    ok(['onboard', '--昵称', '小补', '--性别', '女', '--出生年份', '1994', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '没有', '--活动档', '没有规律运动', '--目标体重', '65', '--目标方向', '减重', '--所选档', '正常减重', '--data-dir', dir]);
+    const d = slim(['profile', 'set', '--腰围', '80', '--过敏-乳', 'true', '--排便规律', 'true',
+      '--期望时间', '三个月', '--变更说明', '补充选填', '--data-dir', dir]).json.data;
+    assert.strictEqual(d.档案.腰围, 80);
+    assert.strictEqual(d.档案.过敏.乳, true);
+    assert.strictEqual(d.档案.排便规律, true);
+    assert.strictEqual(d.档案.期望时间, '三个月');
+  } finally {
+    h.rmStable(root);
+  }
+});
+
+// 0.3.15 v3（裁定④）：出生年份可以直接答年龄，脚本按当前年份换算；两项同传报错。
+test('onboard：--年龄 30 → 出生年份 1996（BWH_NOW=2026）；--出生年份 与 --年龄 同传 → invalid_arg（裁定④）', () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob11-'));
+  try {
+    const dir = path.join(root, 'data');
+    const d = ok(['onboard', '--昵称', '小龄', '--性别', '女', '--年龄', '30', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--目标体重', '60', '--data-dir', dir]);
+    assert.strictEqual(d.档案.出生年份, 1996, '2026 − 30 = 1996');
+    fail(['onboard', '--昵称', '小龄2', '--性别', '女', '--出生年份', '1994', '--年龄', '30', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--目标体重', '60', '--data-dir', dir], 'invalid_arg');
+  } finally {
+    h.rmStable(root);
+  }
+});
+
+// 0.3.15 v3（裁定④）：目标体重可以答「减多少斤 / 公斤」或「保持」，脚本换算；互斥冲突报错。
+test('onboard：--减重 10 斤 → 63、--减重 8 公斤 → 60、--保持 → 68+维持；冲突与缺单位 → invalid_arg（裁定④）', () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob12-'));
+  try {
+    const dir = path.join(root, 'data');
+    const d1 = ok(['onboard', '--昵称', '小减1', '--性别', '女', '--出生年份', '1994', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--减重', '10', '--减重单位', '斤', '--data-dir', dir]);
+    assert.strictEqual(d1.档案.目标体重, 63, '68 − 10/2 = 63');
+    assert.strictEqual(d1.档案.目标方向, '减重');
+    const d2 = ok(['onboard', '--昵称', '小减2', '--性别', '男', '--出生年份', '1990', '--身高', '175',
+      '--当前体重', '80', '--运动习惯', '没有', '--活动档', '没有规律运动', '--减重', '8', '--减重单位', '公斤', '--目标方向', '减重', '--所选档', '正常减重', '--data-dir', dir]);
+    assert.strictEqual(d2.档案.目标体重, 72, '80 − 8 = 72');
+    const d3 = ok(['onboard', '--昵称', '小持', '--性别', '男', '--出生年份', '1988', '--身高', '178',
+      '--当前体重', '75', '--运动习惯', '有', '--活动档', '有规律运动', '--保持', 'true', '--data-dir', dir]);
+    assert.strictEqual(d3.档案.目标体重, 75, '保持 = 当前体重');
+    assert.strictEqual(d3.档案.目标方向, '维持', '保持记 维持');
+    assert.ok(!('所选档' in d3.档案), '维持不该有所选档');
+    fail(['onboard', '--昵称', '小冲1', '--性别', '女', '--出生年份', '1994', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--目标体重', '60', '--减重', '10', '--减重单位', '斤', '--data-dir', dir], 'invalid_arg');
+    fail(['onboard', '--昵称', '小冲2', '--性别', '女', '--出生年份', '1994', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--保持', 'true', '--减重', '10', '--减重单位', '斤', '--data-dir', dir], 'invalid_arg');
+    fail(['onboard', '--昵称', '小冲3', '--性别', '女', '--出生年份', '1994', '--身高', '173',
+      '--当前体重', '68', '--运动习惯', '有', '--减重', '10', '--data-dir', dir], 'invalid_arg', {});
   } finally {
     h.rmStable(root);
   }
@@ -144,13 +248,13 @@ test('onboard：目标体重不低于当前体重 → 问「想维持还是增�
   try {
     const dir = path.join(root, 'data');
     const miss = slim(['onboard', '--昵称', '小乙', '--性别', '男', '--出生年份', '1990', '--身高', '175',
-      '--当前体重', '70', '--目标体重', '75', '--活动档', '没有规律运动', '--data-dir', dir]).json.data;
+      '--当前体重', '70', '--目标体重', '75', '--运动习惯', '没有', '--活动档', '没有规律运动', '--data-dir', dir]).json.data;
     assert.strictEqual(miss.写入, false);
     const item = miss.缺项.find((x) => x.项 === '目标方向');
     assert.ok(item, '应当缺「目标方向」');
     assert.ok(item.说明.indexOf('想维持还是增重') >= 0, '说明里应当有问法：' + item.说明);
     const d = slim(['onboard', '--昵称', '小乙', '--性别', '男', '--出生年份', '1990', '--身高', '175',
-      '--当前体重', '70', '--目标体重', '75', '--活动档', '没有规律运动', '--目标方向', '增重', '--data-dir', dir]).json.data;
+      '--当前体重', '70', '--目标体重', '75', '--运动习惯', '没有', '--活动档', '没有规律运动', '--目标方向', '增重', '--data-dir', dir]).json.data;
     assert.strictEqual(d.写入, true);
     assert.strictEqual(d.档案.目标方向, '增重');
     assert.ok(!('所选档' in d.档案), '维持/增重不该有所选档');
@@ -167,7 +271,7 @@ test('onboard：一次建用户并写入档案；返回头像名称、首次评�
     const d = ok(onboardArgs(['--目标方向', '减重', '--所选档', '正常减重', '--排便规律', 'true', '--data-dir', dir]));
     assert.strictEqual(d.写入, true);
     assert.ok(d.用户 && d.用户.短码 && d.用户.昵称 === '小蓝');
-    assert.strictEqual(d.档案.运动习惯, '有规律运动', '运动习惯没传时写活动档的原词');
+    assert.strictEqual(d.档案.运动习惯, '有规律运动', '运动习惯照用户说的写（0.3.15 v3 起必填，答「有 / 没有」）');
     assert.strictEqual(d.首次评估句, onboardLib.FIRST_ASSESS);
     assert.ok(d.头像 && d.头像.id && d.头像.名称 === onboardLib.AVATAR_NAMES[d.头像.id], '头像名称应当对上对照表');
     assert.ok(!('还要问的一句' in d), '排便规律答了就不再问');
@@ -183,14 +287,14 @@ test('onboard：一次建用户并写入档案；返回头像名称、首次评�
   }
 });
 
-test('onboard：乳过敏 → 首次评估句也是普通句（0.3.15 统一，不按过敏分支）；排便规律没答 → 返回「还要问的一句」', () => {
+test('onboard：乳过敏 → 首次评估句也是普通句（0.3.15 统一，不按过敏分支）；建档不再问排便（0.3.15 v3 裁定②）', () => {
   const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bwh-ob5-'));
   try {
     const dir = path.join(root, 'data');
     const d = ok(onboardArgs(['--目标方向', '减重', '--所选档', '正常减重', '--过敏-乳', 'true', '--data-dir', dir]));
     assert.strictEqual(d.首次评估句, onboardLib.FIRST_ASSESS);
     assert.strictEqual(d.首次评估句, '蛋白和膳食纤维不够的时候，可以从饭菜里补，也可以选深蓝、浅蓝。');
-    assert.strictEqual(d.还要问的一句, '最近排便规律吗？（可以跳过）');
+    assert.ok(!('还要问的一句' in d), '0.3.15 v3 起建档不问排便 / 便秘（裁定②：便秘改选填、建档不问）');
   } finally {
     h.rmStable(root);
   }
@@ -203,7 +307,7 @@ test('onboard：重名照 user new 现有规则拒绝（user_exists）', () => {
     ok(onboardArgs(['--目标方向', '减重', '--所选档', '正常减重', '--data-dir', dir]));
     // 昵称带首尾空格也算重名（user new 同一口径：去首尾空格、不分大小写）
     const r = slim(['onboard', '--昵称', ' 小蓝 ', '--性别', '女', '--出生年份', '1994', '--身高', '173',
-      '--当前体重', '68', '--目标体重', '60', '--活动档', '有规律运动', '--目标方向', '减重', '--所选档', '正常减重', '--data-dir', dir]);
+      '--当前体重', '68', '--运动习惯', '有规律运动', '--活动档', '有规律运动', '--目标体重', '60', '--目标方向', '减重', '--所选档', '正常减重', '--data-dir', dir]);
     assert.notStrictEqual(r.status, 0, '重名应当失败');
     assert.strictEqual(r.json.error.code, 'user_exists', '错误码应当是 user_exists：' + r.json.error.code);
   } finally {
@@ -378,4 +482,11 @@ test('onboard 的头像名称对照和 project/建档.md 的表逐项一致', ()
     assert.strictEqual(seen[id], name, `建档.md 的 ${id} 应当是 ${name}，实际 ${seen[id]}`);
   }
   assert.strictEqual(Object.keys(seen).length, 12, '对照表应当正好 12 个 id');
+});
+
+// 0.3.15（负责人 2026-12-20 裁定③）：过敏确认话定为「记下了。」，守卫同步——不再承诺「会避开」。
+test('建档.md：过敏确认话是「记下了。」，不再有「以后给建议时会避开」', () => {
+  const md = readSkill('project/建档.md');
+  assert.ok(md.indexOf('说一句「记下了。」') >= 0, '过敏确认话应当是「记下了。」');
+  assert.ok(md.indexOf('会避开') === -1, '建档.md 不该再承诺「以后给建议时会避开」');
 });
