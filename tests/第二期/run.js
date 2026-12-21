@@ -46,10 +46,15 @@ test('产品卡不去重：同一张深蓝卡发 3 次、浅蓝卡 1 次，当�
   fs.writeFileSync(cardExif, makeJpeg('2026:12:03 15:20:00', 'card-1'));
   fs.writeFileSync(cardNoExif, makeJpeg(null, 'card-2'));
 
-  for (let i = 1; i <= 3; i++) ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', cardExif]);
-  ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', cardNoExif, '--发生时间', '2026-12-03T16:00:00+08:00', '--时间来源', '推定']);
+  // 0.3.16 起（v1.0 §4.1）不读照片拍摄时间：一律记收到消息的时间（EXIF 里的 12-03 15:20 不再用），
+  // 归属日期以第一条返回的为准。
+  const first = ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', cardExif]);
+  const day0 = first.归属日期;
+  assert.strictEqual(first.时间来源, '推定');
+  for (let i = 2; i <= 3; i++) ok(['product', 'add', '--data-dir', dir, '--产品', '深蓝', '--照片', cardExif]);
+  ok(['product', 'add', '--data-dir', dir, '--产品', '浅蓝', '--照片', cardNoExif, '--发生时间', day0 + 'T16:00:00+08:00', '--时间来源', '用户说明']);
 
-  const day = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03']);
+  const day = ok(['ledger', '--data-dir', dir, '--日期', day0]);
   assert.strictEqual(day.产品.已服用.深蓝, 3);
   assert.strictEqual(day.产品.已服用.浅蓝, 1);
   ok(['validate', '--data-dir', dir]);

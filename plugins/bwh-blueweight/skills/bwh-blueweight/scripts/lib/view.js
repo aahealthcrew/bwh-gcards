@@ -146,10 +146,10 @@ function fiberCell(条) {
   return null;
 }
 
-// 近 7 天一页的数据（格子口径是「够两餐」）。
-// 完整日 = 那天至少两次正餐打卡（早餐、午餐、晚餐；「早午餐」这类正餐说法在数据里落在这三值之一，
-// 加餐、深蓝浅蓝不算）——和「今天就这些了」的完整确认是两个概念，代码里分开叫：这里叫「够两餐」，
-// 账本的「完整」照旧走 dayComplete 流程，近 7 天不再拿确认与否判断完整日。
+// 近 7 天一页的数据（格子口径是「够三餐」）。
+// 0.3.16 起（v1.0 §6.1）：完整日 = 那天早、午、晚三餐都有记录（取代「至少两次正餐打卡」的旧口径；
+// 「早午餐」这类正餐说法在数据里落在这三值之一，加餐、深蓝浅蓝不算）——和「今天就这些了」的完整确认
+// 是两个概念，代码里分开叫：这里叫「够三餐」，账本的「完整」照旧走 dayComplete 流程，近 7 天不再拿确认与否判断完整日。
 // 旧版的「周小结」统计已随「这一周」面板一起删了，只剩逐日数据。
 function recent7(all, params, asOf, timeline, today) {
   const dates = [];
@@ -169,7 +169,7 @@ function recent7(all, params, asOf, timeline, today) {
       是今天: d === today,
       有记录: (面板.记录条数 || 0) > 0,
       正餐数,
-      够两餐: 正餐数 >= 2,
+      够三餐: 正餐数 >= 3,
       能量: energyCell(面板.三条, 面板.目标类型),
       蛋白: proteinCell(面板.三条 && 面板.三条.蛋白),
       纤维: fiberCell(面板.三条 && 面板.三条.纤维),
@@ -181,7 +181,7 @@ function recent7(all, params, asOf, timeline, today) {
     };
   });
   return {
-    说明: '近 7 天视图（完整日 = 至少两餐打卡，格子口径看「够两餐」；分析在「分析」字段，页面只显示）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。',
+    说明: '近 7 天视图（完整日 = 早、午、晚三餐都有记录，格子口径看「够三餐」；分析在「分析」字段，页面只显示）。首期开关默认关：config/calc.json「面板.近7天页启用」打开后才显示这一页。',
     启用: false,
     今天日期: today,
     各日: rows
@@ -286,15 +286,24 @@ function pageData(all, params, asOf, problems, analyses, who) {
   for (const d of days) {
     page.账本[d] = ledger.buildDay(all, d, params, asOf, profileList);
     page.建议[d] = q.suggestionsOn(all, d).map(pickSuggestion);
-    // 「接下来怎么吃」的落盘记录：同一天追加多条时取记录时间最晚的一条；没有就是空数组
+    // 「接下来怎么吃」的落盘记录：同一天追加多条时取记录时间最晚的一条；没有就是空数组。
+    // v1.0 §6.2：副标题「根据 HH:MM X餐之后的记录」按这条记录的发生时间（= 记这一餐的时刻）+ 钟点表拼，
+    // 由 view 层现算，不进记录（数据格式 1.0 不变）。
     const dietAdvices = q.effective(all, '饮食建议')
       .filter((r) => r.归属日期 === d)
       .sort((x, y) => q.compareTime(x.记录时间, y.记录时间));
     const latestDiet = dietAdvices.length ? dietAdvices[dietAdvices.length - 1] : null;
+    let 饮食副标题 = null;
+    if (latestDiet && latestDiet.发生时间) {
+      let slot = null;
+      try { slot = calc ? targets.clockSlot(latestDiet.发生时间, calc) : null; } catch (e) { slot = null; }
+      饮食副标题 = '根据 ' + latestDiet.发生时间.slice(11, 16) + ' ' + (slot || '') + '之后的记录';
+    }
     page.饮食建议[d] = latestDiet
       ? {
           id: latestDiet.id,
           建议时间: latestDiet.发生时间,
+          副标题: 饮食副标题,
           今天还剩: latestDiet.今天还剩 === undefined ? [] : latestDiet.今天还剩,
           行: viewLineShapes(latestDiet.行),
           关联建议: latestDiet.关联建议 === undefined ? [] : latestDiet.关联建议

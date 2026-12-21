@@ -58,6 +58,7 @@ const COMPACT = {
   'profile set'(d) {
     const o = { 档案: profileSlim(d.记录), 继承自: d.继承自 };
     if (d.记录 && d.记录.头像 !== undefined) o.头像 = d.记录.头像;
+    if (d.固定句 !== undefined) o.固定句 = d.固定句; // v1.0 §3.3 口头改档案的固定句
     return mergeCommon(o, d);
   },
   'user list'(d) {

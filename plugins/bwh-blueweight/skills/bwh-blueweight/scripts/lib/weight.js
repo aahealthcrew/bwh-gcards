@@ -133,32 +133,22 @@ function baselineOf(all) {
   };
 }
 
-// 撤回的压制（用户说「目标先不变」后，直到再次满足条件前不再自动更新）：
-// 最新一条档案快照是「撤回」时，看它变更说明里记的当时参考体重；参考体重还是那个数（四舍五入到 0.1 kg 一样）
-// 就继续压住；参考体重变了（条件是「再次」满足的新情况）就放行，重新判。
-// timeline 是 q.profileTimeline(all) 的结果（baselineOf 已经排过一次，不重排）。
-function undoSuppression(timeline, ref) {
-  const last = timeline.length ? timeline[timeline.length - 1] : null;
-  if (!last || last.r.触发 !== '撤回') return { 压住: false };
-  const m = /当时参考体重 ([0-9.]+)/.exec(last.r.变更说明 || '');
-  const then = m ? round1(Number(m[1])) : null;
-  if (ref !== null && then !== null && round1(ref) === then) {
-    return { 压住: true, 撤回时参考体重: then, 撤回日期: last.day };
-  }
-  return { 压住: false, 撤回时参考体重: then };
-}
-
 // 体重联动的判定。extra 是还没写入的一条体重记录（weight add 判这一条要不要联动时传），
-// 判定把它当最新数据用。返回：
-//   可判 false：档案缺身高或基准体重，BMI 算不出来（联动不判，原因写在「原因」）
-//   满足：{ 触发: '阈值'|'BMI 跨线'（两条同时满足只算一次，优先报「BMI 跨线」——它对用户的解释更直接）, 参考体重, 基准体重 }
-//   不满足时 满足: false，带 各条件的数。压住：撤回的压制在起作用。
+// 判定把它当最新数据用。0.3.16 起（互动类型与数据流 v1.0 §4.3，取代体重卡定义 v1.0 §3.6.3）：
+//   条件 = 最近**连续两次**称重（必须是不同的两天；同一天取最早一条）都和基准体重比达到 BMI 变化条件
+//   （变化满 1，或跨过 BMI 24 / 28——跨线同样要连续两次）。
+//   更新值 = 两次的平均值，从当天起按新体重算目标。**不提供撤回**（v1.0 明确；旧「目标先不变」的压制
+//   逻辑整个删除，undoSuppression 不再有）。固定时钟的行为由单测锁住（tests：同一时刻、同一天、跨两天各一组）。
+// 返回：
+//   可判 false：档案缺身高或基准体重、BMI 算不出来、还没有两个不同日期的称重（联动不判，原因写在「原因」）
+//   满足：{ 触发: '阈值'|'BMI 跨线'（两次里有一次跨线就报「BMI 跨线」——它对用户的解释更直接）, 参考体重（两次平均值）, 基准体重 }
+//   不满足时 满足: false，带 两次（每天一行的判定明细）和 原因。
 function evaluateLinkage(all, extra) {
   const base = baselineOf(all);
-  const daily = dailyValues(all);
+  let daily = dailyValues(all);
   if (extra) {
     const day = q.belongDay(extra);
-    // 参考体重的「当天最早一条」也要算上还没写入的这一条：它比已有那条早（或同刻）才用它，不然照旧用已有的
+    // 参考判定的「当天最早一条」也要算上还没写入的这一条：它比已有那条早（或同刻）才用它，不然照旧用已有的
     const existing = byDayOf(all).get(day) || null;
     const pendingIsEarlier = !existing || q.compareTime(extra.发生时间, existing.发生时间) < 0 || (q.compareTime(extra.发生时间, existing.发生时间) === 0 && (extra._line === undefined || extra._line < existing._line));
     const pick = pendingIsEarlier
@@ -167,9 +157,9 @@ function evaluateLinkage(all, extra) {
     const clone = daily.filter((d) => d.日期 !== day);
     clone.push(pick);
     clone.sort((x, y) => (x.日期 < y.日期 ? -1 : 1));
-    return judge(base, clone, daily);
+    daily = clone;
   }
-  return judge(base, daily, daily);
+  return judge(base, daily);
 }
 
 function byDayOf(all) {
@@ -183,44 +173,64 @@ function byDayOf(all) {
   return byDay;
 }
 
-function judge(base, dailyForRef, dailyAll) {
-  const out = { 可判: false, 满足: false, 触发: null, 被撤回压住: false, 参考体重: null, 基准体重: null, 参考BMI: null, 基准BMI: null, 原因: null, 每日值: dailyForRef };
+// 两次判定的共同部分。比较精度到 6 位：0.996… 这种「差一点不到 1」不能被两位四舍五入抬成 1，
+// 恰好 1 也不能被浮点尾巴压成 0.9999996（bmiOf 本身已取整到 6 位，这里对齐）。
+function judge(base, daily) {
+  const out = { 可判: false, 满足: false, 触发: null, 参考体重: null, 基准体重: null, 参考BMI: null, 基准BMI: null, 原因: null, 两次: null, 每日值: daily };
   if (!base || typeof base.体重 !== 'number' || typeof base.身高 !== 'number') {
     out.原因 = '档案里算不出基准体重或身高，体重联动不判';
     return out;
   }
-  const ref = referenceWeight(dailyForRef);
-  out.参考体重 = ref ? ref.参考体重 : null;
+  const baseBMI = bmiOf(base.体重, base.身高);
   out.基准体重 = base.体重;
-  if (!ref) {
+  out.基准BMI = baseBMI;
+  // 「参考体重」字段照旧给 7 天每日值的平均（面板、问换目标用这个口径，和联动的两次平均值是两个数）；
+  // 联动的触发与更新值用下面的「两次」（不同两天、各日最早），不读它。
+  const ref7 = referenceWeight(daily);
+  out.参考体重 = ref7 ? ref7.参考体重 : null;
+  const withWeight = daily.filter((d) => typeof d.体重 === 'number' && d.来源 === '体重卡');
+  if (!withWeight.length) {
     out.原因 = '还没有可用的体重数据，体重联动不判';
     return out;
   }
-  const refBMI = bmiOf(ref.参考体重, base.身高);
-  const baseBMI = bmiOf(base.体重, base.身高);
-  out.参考BMI = refBMI;
-  out.基准BMI = baseBMI;
-  if (refBMI === null || baseBMI === null) {
+  if (baseBMI === null) {
     out.原因 = 'BMI 算不出来，体重联动不判';
     return out;
   }
-  out.可判 = true;
-  // BMI 差（联动条件 1）的比较精度到 6 位：0.996… 这种「差一点不到 1」不能被两位四舍五入抬成 1，
-  // 恰好 1 也不能被浮点尾巴压成 0.9999996（bmiOf 本身已取整到 6 位，这里对齐）
-  const diff = Math.round(Math.abs(refBMI - baseBMI) * 1e6) / 1e6;
-  const crossed = [24, 28].find((line) => (baseBMI < line && refBMI >= line) || (baseBMI >= line && refBMI < line));
-  if (crossed !== undefined) {
-    out.满足 = true;
-    out.触发 = 'BMI 跨线';
-    out.跨过的线 = crossed;
-  } else if (diff >= 1) {
-    out.满足 = true;
-    out.触发 = '阈值';
+  // 最近两个不同日期的每日值（每个日期取当天最早的一条——dailyValues 已经是每天最早）。
+  // 必须是不同的两天：只有一天的数据不判（v1.0「必须是不同的两天」）
+  const last2 = [];
+  for (let i = withWeight.length - 1; i >= 0 && last2.length < 2; i--) {
+    if (!last2.length || withWeight[i].日期 !== last2[0].日期) last2.unshift(withWeight[i]);
   }
-  out.BMI差 = diff;
-  const suppression = undoSuppression(base.时间线, ref.参考体重);
-  out.被撤回压住 = suppression.压住;
-  out.撤回 = suppression;
+  if (last2.length < 2 || last2[0].日期 === last2[1].日期) {
+    out.原因 = '还没有两个不同日期的称重（连续两次、不同两天才判更新），体重联动不判';
+    return out;
+  }
+  out.可判 = true;
+  const judgeDay = (d) => {
+    const bmi = bmiOf(d.体重, base.身高);
+    const diff = bmi === null ? null : Math.round(Math.abs(bmi - baseBMI) * 1e6) / 1e6;
+    const crossed = [24, 28].find((line) => (baseBMI < line && bmi >= line) || (baseBMI >= line && bmi < line));
+    return {
+      日期: d.日期,
+      体重: d.体重,
+      BMI: bmi,
+      BMI差: diff,
+      跨过的线: crossed === undefined ? null : crossed,
+      满足: diff !== null && (diff >= 1 || crossed !== undefined)
+    };
+  };
+  const 两次 = last2.map(judgeDay);
+  out.两次 = 两次;
+  out.参考BMI = 两次[两次.length - 1].BMI;
+  if (!两次.every((x) => x.满足)) {
+    out.原因 = '最近两次称重还没有都达到更新条件（变化满 1 或跨线、且是不同的两天），基准体重不变';
+    return out;
+  }
+  out.满足 = true;
+  out.触发 = 两次.some((x) => x.跨过的线 !== null) ? 'BMI 跨线' : '阈值';
+  out.参考体重 = Math.round(((两次[0].体重 + 两次[1].体重) / 2) * 100) / 100;
   return out;
 }
 
@@ -266,7 +276,7 @@ function buildDerived(all) {
     开始日期: timeline.length ? targetChangeSnapshot(timeline).day : null,
     参考体重: link.参考体重,
     基准体重: base ? { 体重: base.体重, 来源: base.来源, 生效日期: base.生效日期 } : null,
-    待更新: { 满足: Boolean(link.满足 && !link.被撤回压住), 条件满足: Boolean(link.满足), 触发: link.满足 ? link.触发 : null, 被撤回压住: Boolean(link.被撤回压住), 可判: link.可判, 原因: link.原因 },
+    待更新: { 满足: Boolean(link.满足), 条件满足: Boolean(link.满足), 触发: link.满足 ? link.触发 : null, 可判: link.可判, 原因: link.原因 },
     目标: base ? base.目标体重 : null,
     期望时间: base ? base.期望时间 : null,
     方向: base ? base.方向 : null,

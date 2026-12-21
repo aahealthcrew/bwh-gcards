@@ -235,6 +235,19 @@ const DINNER_ADVICE_LINES = {
   到位: '今天都到位了。'
 };
 
+// 「接下来怎么吃」的面板块（0.3.16 起，v1.0 §6.2，取代上面 DINNER_ADVICE_LINES 的显示口径）：
+//   位置在面板今天页三条下面、单独一块；每记一餐脚本重新生成并覆盖（写一条新的「饮食建议」，
+//   同一天取最新）。只针对还不够的项，最多 2 行，只写食物类别和份数，不出产品。
+//   三种固定句（v1.0 §6.2 逐字）：都够了 / 晚餐后 / 当天还没记（最后一句是页面空态，不是记录行）。
+//   其余情况的行由 write.js 的 writeNextEatBlock 用 reply.nextEatLines 拼（「午餐有一份蛋白类……」句式，
+//   类别和份数，不出产品）。副标题「根据 HH:MM X餐之后的记录」由 view 层按最新一条记录的发生时间拼，
+//   不进记录（数据格式 1.0 不变）。
+const NEXT_EAT_LINES = {
+  都够了: '今天三项都够了，下一餐照常吃',
+  晚餐后: '今天的记录到晚餐了。想看明天怎么调整，记满 3 天以后可以看调整建议',
+  还没记: '记完第一餐后这里会给出建议'
+};
+
 // gaps: { 蛋白: true=还没到目标, 纤维: 同 }；energyOk: 能量在「减重 / 维持 / 达标」段（不再用「在槽里」）。
 // 返回逐行文字（可能为空数组）。行只看缺口，不再看建议给没给出（面板只显示状态）。
 function dinnerAdviceLines(gaps, energyOk) {
@@ -343,6 +356,7 @@ function dayPanel(slot, intake, meals, calc, 记录条数) {
 module.exports = {
   DIVERSITY_KINDS,
   DINNER_ADVICE_LINES,
+  NEXT_EAT_LINES,
   MEAL_ADVICE_SENTENCES,
   BAR_NOTES,
   barStates,
