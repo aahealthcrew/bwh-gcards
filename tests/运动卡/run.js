@@ -794,4 +794,44 @@ test('审查回归：day_energy 对同一数组原地追加新记录后不返回
   assert.ok(dayEnergy.kOnDate(all, date, calc, cfg) > 0, '原地 push 后 K 应立即大于 0');
 });
 
+test('数据导出包含可选的运动.jsonl（按范围切、无文件不带）', (root) => {
+  const zlib = require('zlib');
+  const readZip = (buf) => {
+    const out = {};
+    let off = 0;
+    while (off + 30 <= buf.length && buf.readUInt32LE(off) === 0x04034b50) {
+      const compSize = buf.readUInt32LE(off + 18);
+      const nameLen = buf.readUInt16LE(off + 26);
+      const extraLen = buf.readUInt16LE(off + 28);
+      const name = buf.slice(off + 30, off + 30 + nameLen).toString('utf8');
+      const start = off + 30 + nameLen + extraLen;
+      out[name] = zlib.inflateRawSync(buf.slice(start, start + compSize));
+      off = start + compSize;
+    }
+    return out;
+  };
+  const d1 = mk(root, 'exp1');
+  setupProfile(d1);
+  addOn(d1, '2026-01-05', '08:00', '有氧|快走|30|');
+  addOn(d1, '2026-12-04', '08:00', '有氧|快走|40|');
+  addOn(d1, '2026-12-04', '08:30', '测试|坐立|22');
+  const ex1 = ok(['export', '--data-dir', d1, '--起', '2026-12-01', '--止', '2026-12-31'], { BWH_NOW: BASE_NOW });
+  const zip1 = readZip(fs.readFileSync(ex1.包));
+  const entry = zip1['1-记录/data/运动.jsonl'];
+  assert.ok(entry, '导出的 zip 应包含 1-记录/data/运动.jsonl（含运动与力量测试记录）');
+  const text = entry.toString('utf8');
+  assert.ok(text.includes('2026-12-04') && text.includes('快走'), '范围内的快走记录应导出');
+  assert.ok(text.includes('力量测试') && text.includes('坐立'), '力量测试成绩应导出');
+  assert.ok(!text.includes('2026-01-05'), '导出范围外的运动记录不应混入');
+  const man = JSON.parse(zip1['manifest.json'].toString('utf8'));
+  const listed = man.层['1-记录'].文件.find((f) => f.路径 === '1-记录/data/运动.jsonl');
+  assert.ok(listed, 'manifest 的 1-记录 文件清单应列出 运动.jsonl');
+
+  const d2 = mk(root, 'exp2');
+  setupProfile(d2);
+  const ex2 = ok(['export', '--data-dir', d2, '--起', '2026-12-01', '--止', '2026-12-31'], { BWH_NOW: BASE_NOW });
+  const zip2 = readZip(fs.readFileSync(ex2.包));
+  assert.ok(!zip2['1-记录/data/运动.jsonl'], '没有运动文件的用户导出包不带 运动.jsonl');
+});
+
 t.done();

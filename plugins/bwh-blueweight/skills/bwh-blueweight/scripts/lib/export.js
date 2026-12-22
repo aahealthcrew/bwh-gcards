@@ -313,6 +313,19 @@ function exportCmd(ctx, opts) {
       layer1.push({ 路径: '1-记录/data/' + f, 条数: sliced.条数 + sliced.补带.length, 字节: sliced.bytes, sha256: sha256(Buffer.from(sliced.text, 'utf8')) });
     }
   }
+  // 运动.jsonl（运动与力量测试，可选文件不进 DATA_FILES）：存在才按范围切，老目录无此文件时导出包内容不变
+  const exFile = '运动.jsonl';
+  if (fs.existsSync(path.join(userDir, 'data', exFile))) {
+    const sliced = sliceDataFile(userDir, exFile, range);
+    manifest.坏行数 += sliced.坏行数;
+    manifest.补带.push(...sliced.补带);
+    bump(sliced.最早);
+    bump(sliced.最晚);
+    if (sliced.bytes > 0) {
+      files.push({ name: '1-记录/data/' + exFile, data: Buffer.from(sliced.text, 'utf8') });
+      layer1.push({ 路径: '1-记录/data/' + exFile, 条数: sliced.条数 + sliced.补带.length, 字节: sliced.bytes, sha256: sha256(Buffer.from(sliced.text, 'utf8')) });
+    }
+  }
   // 分析.jsonl（「明天怎么调整」，不在 DATA_FILES 里）：按 写于 切
   try {
     const sliced = sliceDataFile(userDir, analysis.ANALYSIS_FILE, range);
