@@ -1151,7 +1151,8 @@ test('产品卡记录层（过敏不再分支，0.3.15）：乳过敏拍深蓝�
   assert.strictEqual(deep.过敏提醒, undefined, '0.3.15 起「过敏提醒」字段删除');
 
   // correct 把浅蓝改成深蓝：照记、无提醒；把深蓝改成浅蓝同样没有提醒
-  const lightRec = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-03']).记录.find((r) => r.产品 === '浅蓝');
+  // （浅蓝这条 0.3.16 起按收到消息的时间记：归属日期是 12-04，不在 12-03 的列表里）
+  const lightRec = ok(['list', '--data-dir', dir, '--类型', '产品服用', '--日期', '2026-12-04']).记录.find((r) => r.产品 === '浅蓝');
   const toDeep = ok(['correct', '--data-dir', dir, '--id', lightRec.id, '--产品', '深蓝']);
   assert.strictEqual(toDeep.记录.产品, '深蓝');
   assert.strictEqual(toDeep.过敏提醒, undefined, '改成深蓝也不再提醒');
@@ -1592,7 +1593,8 @@ test('发生时间的取法：0.3.16 起一律用收到消息的时间（EXIF �
   assert.strictEqual(tn.记录.发生时间, '2026-12-04T01:40:00+08:00');
   assert.strictEqual(tn.归属日期, '2026-12-03', '凌晨 1 点 40 按日界线归前一天');
   assert.strictEqual(tn.归到, '睡前');
-  assert.strictEqual(tn.算在, ' 12 月 3 日睡前');
+  // 凌晨记的算前一天，但那一天（12-03）的「今天」还没过完：算在、记在照今天的说法，不带日期
+  assert.strictEqual(tn.算在, '睡前');
   ok(['validate', '--data-dir', dir]);
 });test('当前时间由脚本提供：--发生时间 now 由脚本换成当前时间，助手不自己取；没说时间记「推定」，「刚喝的」记「用户说明」', (root) => {
   const dir = path.join(root, 'BWH健康记录');
@@ -2381,7 +2383,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     '已记一份浅蓝，算在午餐', // 浅蓝记完后要说归到哪一餐
     '已记一份浅蓝，算在下午加餐，只计入全天', // 固定说法
     '问完时间要接着记', // 问了时间，用户答了要完成写入
-    '问时间的这一条回复也按第 5 步的固定结构写', // 问时间那一条也要带免责声明
+    '钟点还没到的脚本按「需要问时间」（`time_required`）返回，照着问一句', // 只剩这一种要问时间的情形（0.3.16 起）
     '`归到`'
   ]) {
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
@@ -2416,13 +2418,16 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
   }
   assert.strictEqual(product.includes('早餐 / 午餐 / 晚餐 / 下午加餐'), false, '钟点表已换成六段，细则里不再是旧的四段');
-  // 发生时间的取法；当前时间由脚本给，助手不自己运行取时间的命令；日界线凌晨 4 点
+  // 发生时间的取法（0.3.16 起：一律收到消息的时间，不读照片拍摄时间，photo_date_confirm / --确认日期 那一层删除）
   for (const s of [
+    '不读照片拍摄时间',
     '--发生时间 now --时间来源 用户说明', // 「刚喝的」
-    '--发生时间 now --时间来源 推定', // 记不清、不答：产品取当前时间，标推定
-    'time_required', 'photo_date_confirm', '--确认日期 true',
-    '这张照片是 12 月 2 日拍的，记在那天吗？', // 问句原话
+    '用户没说时间：不问「几点喝的」', // 不再问时间，按收到消息的时间记
+    '脚本按收到消息的时间记、标「推定」',
+    'time_required', // 只剩钟点还没到这一种要问时间的情形
+    'photo_date_confirm', // 旧路径点名不再走（负向提及）
     '上传时间不当作发生时间', '不自己运行取时间的命令', '日界线是凌晨 4 点',
+    '发生时间不能是将来的日期',
     '现在算在睡前', '算在哪一餐没变就不用另说' // 更正改了时间以后，用脚本返回的 `算在` 再说一句
   ]) {
     assert.ok(product.includes(s), 'project/产品卡.md 里缺少：「' + s + '」');
@@ -2434,7 +2439,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   assert.ok(nutrition.includes('只说状态和缺什么类别，不给具体的饮食指令'), 'project/营养卡.md 里缺少「只说状态和缺什么类别，不给具体的饮食指令」');
   assert.strictEqual(nutrition.includes('再加一句结构描述'), false, 'project/营养卡.md 不再要求单餐回复加结构描述以外的话');
   // 识别步骤、置信度、单品明细不在回复里展开（真实模型对话里曾逐样列过营养数，这里防漏）
-  for (const s of ['识别步骤、置信度、单品明细不在回复里展开', '不逐样列出每样食物各自的能量、蛋白这些数']) {
+  for (const s of ['识别步骤、置信度（填空表的「把握」）、单品明细不在回复里展开', '不逐样列出每样食物各自的能量、蛋白这些数']) {
     assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
   }
   // 「规则出处」不带 work/ 路径。带了路径，真实模型对话里助手会照着路径去插件外面找文件
@@ -2457,7 +2462,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
     assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
   }
   // 时间线、默认记在今天、餐次的判断顺序；入口里写明时间由脚本给
-  for (const s of ['--餐次 按钟点', '`记在`', '记在今天午餐', '--发生时间 now', '并入份量追问那一轮', '上传时间不当作发生时间', '日界线是凌晨 4 点', '不为日期再多问', '不自己运行取时间的命令', '0 点到 3 点 59 分存「睡前」']) {
+  for (const s of ['--餐次 按钟点', '`记在`', '记在今天午餐', '--发生时间 now', '并入现有的那一轮追问', '上传时间不当作发生时间', '日界线是凌晨 4 点', '不为日期再多问', '不自己运行取时间的命令', '0 点到 3 点 59 分存「睡前」']) {
     assert.ok(nutrition.includes(s), 'project/营养卡.md 里缺少：「' + s + '」');
   }
   for (const s of ['--发生时间 now', '--日期 今天', '不自己运行取时间的命令', '不自己按钟点推算', '日界线是凌晨 4 点']) {
@@ -2487,13 +2492,13 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // 日界线和第一段的起点是同一个钟点：03:59 归前一天、算睡前；04:00 归当天、算早餐
   assert.strictEqual(belongDate('2026-12-04T03:59:00+08:00'), '2026-12-03');
   assert.strictEqual(belongDate('2026-12-04T04:00:00+08:00'), '2026-12-04');
-  // 建档不问排便 / 便秘（0.3.15 v3 负责人 2026-12-20 裁定②：便秘等选填项建档不问、之后对话里提到就
-  // bw profile set 记下），体脂率同样不问。取代旧口径「建档只多问一句最近排便规律吗」——问句从细则删掉。
+  // 0.3.15 裁定②不问的选填项里，便秘在 0.3.16 又回到建档必填第 7 项（#2：--便秘 有|没有，脚本记成排便规律）；
+  // 排便规律、体脂率照旧是选填项建档不问。取代旧口径「建档只多问一句最近排便规律吗」——问句从细则删掉。
   // （identity = project/建档.md，0.3.8 起建档内容都在这一份；旧报错文案写「身份卡.md」是迁移前的残留，这里一并改正）
-  for (const s of ['`--排便规律`', '`--体脂率`', '不拿它推荐任何产品', '建档时不问、建档后也不追问', '说一句「记下了。」']) {
+  for (const s of ['`--排便规律`', '`--体脂率`', '不拿它推荐任何产品', '建档时不问、建档后也不追问', '说一句「记下了。」', '最近有没有便秘']) {
     assert.ok(identity.includes(s), 'project/建档.md 里缺少：「' + s + '」');
   }
-  for (const s of ['分两轮问', '有没有体脂秤；', '最近有没有便秘', '补几项生活习惯', '要不要补选填', '最近排便规律吗？']) {
+  for (const s of ['分两轮问', '有没有体脂秤；', '补几项生活习惯', '要不要补选填', '最近排便规律吗？']) {
     assert.strictEqual(identity.includes(s), false, 'project/建档.md 不应当再写：「' + s + '」');
   }
   // 节奏一问（2026-12-09）：问话由 bw pace 按现有三档规则现算、照抄发出；对用户只说 A/B/C，不念档名；
@@ -2518,7 +2523,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // ---------- 识别的自检一步：允许自行查资料（对话层；这里防漏） ----------
   for (const s of [
     '在估完营养之后、追问之前做',
-    '用估出的蛋白、碳水（各 4 千卡 / 克）、脂肪（9 千卡 / 克）、膳食纤维（2 千卡 / 克）折算一次能量，和自己估的能量比',
+    '用估出的蛋白、碳水（各 4 千卡 / 克）、脂肪（9 千卡 / 克）、膳食纤维（2 千卡 / 克）折算一次能量，和自己填的能量比',
     '每餐都对照照片回看一遍，看看有没有漏掉的食物或加的份，不只在折算对不上时才看',
     '相差超过约 15%：再看一遍照片，重新评估一次，校正自己的结果。不要只改能量去凑折算结果',
     '先找出误差最可能出在哪一项，优先改那一项', '不新增轮次',
@@ -2570,7 +2575,7 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   assert.strictEqual(readme.includes('开发说明 v1.3 第 10、11 节'), false, 'scripts/README.md 的抬头还写着 v1.3');
   // bw help 里 meal add 的说明不写死参数个数（以后加参数就不用再改）
   const mealHelp = help.命令.find((c) => c.命令 === 'meal add').说明;
-  assert.ok(mealHelp.includes('--自检-… 参数记识别自检的结果，只存不算'));
+  assert.ok(mealHelp.includes('--自检-… 只存不算'));
   // 说明里写着返回里带了回复要用的内容、报错里带怎么改
   for (const s of ['需要问时间', '这一餐', '当日', '回复以前不用再查账本', '报错里带「怎么改」']) {
     assert.ok(mealHelp.includes(s), 'bw help 里 meal add 的说明缺少：「' + s + '」');
@@ -3849,10 +3854,11 @@ test('健康面板和摘要文件：产品卡的照片显示出来，页头「�
   const { data, html } = viewData(dir);
   const prefix = path.relative(dir, ud(dir)).split(path.sep).join('/');
   const shellRel = (f) => prefix + '/' + f;
-  const mealRel = data.账本[D].已摄入.各餐[0].照片;
+  // 0.3.16 起午餐按收到消息的时间（21:04）记，排在 19:00 的晚餐后面：按餐次找那行，不再取第一行
+  const mealRel = data.账本[D].已摄入.各餐.find((m) => m.餐次 === '午餐').照片;
   assert.deepStrictEqual(mealRel, meal.照片.map(shellRel));
   for (const f of mealRel) assert.ok(fs.existsSync(path.join(dir, ...f.split('/'))), '照片按外壳相对路径应能找到文件：' + f);
-  assert.deepStrictEqual(data.产品服用[D].map((p) => [p.产品, p.照片]), [['深蓝', served.照片.map(shellRel)], ['浅蓝', []]]);
+  assert.deepStrictEqual(data.产品服用[D].map((p) => [p.产品, p.照片]), [['浅蓝', []], ['深蓝', served.照片.map(shellRel)]], '按发生时间排：16:00 的浅蓝在前、21:04 的深蓝在后');
 
   // 页面上：饭的照片、产品卡的照片都是小图（路径按段转义，和 photoSrc 一样）
   const page = renderViewPage(dir);
@@ -3888,13 +3894,13 @@ test('健康面板和摘要文件：产品卡的照片显示出来，页头「�
   const withProducts = (n) => round2(dinnerEst[n] + meal.估算[n] + c.深蓝[n] + c.浅蓝[n]);
   for (const s of [
     '# 2026-12-03 摘要', '- 数据截止：2026-12-03 21:04', '- 已记录餐数：2', '## 各餐（估算）',
-    '- 12:10 午餐：带图的午餐', `  - 估算：能量 900.1、蛋白 30.2、碳水 100、脂肪 20、膳食纤维 9（估算）`, `  - 照片：${meal.照片[0]}`,
+    '- 21:04 午餐：带图的午餐', `  - 估算：能量 900.1、蛋白 30.2、碳水 100、脂肪 20、膳食纤维 9（估算）`, `  - 照片：${meal.照片[0]}`,
     '## 当日账本', '含已拍卡的产品。账本和「今天的三条」是同一组数。',
     `能量 约 ${withProducts('能量')}、蛋白 约 ${withProducts('蛋白')}、碳水 约 ${withProducts('碳水')}、脂肪 约 ${withProducts('脂肪')}、膳食纤维 约 ${withProducts('膳食纤维')}`,
     '## 今天的三条',
     `能量 约 ${withProducts('能量')}；蛋白 约 ${withProducts('蛋白')}；膳食纤维 约 ${withProducts('膳食纤维')}。`,
     '还没有确认这一天记全了，不做全天判断。',
-    '## 产品打卡', '- 15:20 深蓝 1 份（自行服用）', `  - 照片：${served.照片[0]}`, '- 16:00 浅蓝 1 份（自行服用）', '  - 照片：无',
+    '## 产品打卡', '- 21:04 深蓝 1 份（自行服用）', `  - 照片：${served.照片[0]}`, '- 16:00 浅蓝 1 份（自行服用）', '  - 照片：无',
     '## 建议', '全天建议：2026-12-03'
   ]) {
     assert.ok(summary.includes(s), '摘要里应当有：「' + s + '」\n' + summary);
@@ -4167,8 +4173,8 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
     '热量折算心算完成，不调脚本、不调计算工具。',
     '占位符换成你自己估的数' // 样例的营养数全是占位符
   ]) need(quick, s, '速查');
-  // 什么情况才去读原文，别的情况不读
-  for (const s of ['什么时候才去读细则', '共餐', '一餐分几次吃', '更正', '多张照片合并', '深蓝、浅蓝的包装', '药片、保健品、补剂', '别的情况不读']) need(quick, s, '速查');
+  // 什么情况才去读原文（0.3.16 起这一节开头写明「只有这几种情况」），别的情况不读
+  for (const s of ['什么时候才去读细则', '只有这几种情况', '共餐', '一餐分几次吃', '更正', '多张照片合并', '深蓝、浅蓝的包装', '药片、保健品、补剂', '晚餐后用户确认了「今天就这些了」', '这一餐吃了什么？发照片或者说一说都行']) need(quick, s, '速查');
 
   // 自检原文：细则里从「- **自检**」到「这一餐没有记。」那一段，速查里逐行都有、一字不差、顺序相同。
   // 细则里那段没有改字，约 15% 的触发线、最多两次都在里面。心算的两句跟在这一段后面
@@ -4188,36 +4194,33 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
   assert.ok(qLines[quickBlock.end + 1].includes('「再看一遍照片」指看对话里已经有的这张图'), '心算的两句要跟在自检原文后面');
   assert.ok(qLines[quickBlock.end + 2].includes('热量折算心算完成，不调脚本、不调计算工具'), '心算的两句要跟在自检原文后面');
 
-  // 识别步骤是合并做法——速查里合成 4 步、一步一行
-  // （内容一项不能少，注明「4 步一遍做完，内容一项不少」）。内容一项不少这里按句子抽查
+  // 识别步骤是填空表做法（0.3.16，v1.0 §4.6）：模型只做「看」，每样食物一行；4 步一遍做完，回复里不展示。
+  // 原 12 步的内容一项不少，按句子抽查
   const stepStart = qLines.findIndex((l) => l.startsWith('## 识别步骤'));
   const stepEnd = qLines.findIndex((l, i) => i > stepStart && l.startsWith('## '));
   const steps = qLines.slice(stepStart, stepEnd).filter((l) => /^\d+\. /.test(l));
-  assert.deepStrictEqual(steps.map((l) => /^\d+\. \*\*(.+?)\*\*/.exec(l)[1]), ['看全、数清', '一行写完一个单品', '心算自检一次', '问或写'], '速查里的识别步骤应当是合并后的 4 步，一步一行');
-  assert.ok(qLines[stepStart].includes('回复里不展示步骤'), '识别步骤不在回复里展开');
+  assert.deepStrictEqual(steps.map((l) => /^\d+\. \*\*(.+?)\*\*/.exec(l)[1]), ['看全、数清', '先看盘子', '认不准的先不认定', '营养估值'], '速查里的识别步骤是填空表后的 4 步，一步一行');
+  assert.ok(qLines[stepStart].includes('回复里不展示'), '识别步骤不在回复里展开');
+  assert.ok(qLines[stepStart].includes('填空表'), '识别步骤是填空表（模型只做「看」）');
   const quickSteps = qLines.slice(stepStart, stepEnd).join('\n');
-  assert.ok(quickSteps.includes('4 步一遍做完，内容一项不少'), '速查要注明 4 步一遍做完、内容一项不少');
-  // 合并后原 12 步的内容一项不少（按内容抽查）：能不能用、列单品、做法、看不见的部分、份量、吃了多少、估营养、类别份数、置信度
-  for (const s of ['太暗、太糊就请用户重拍', '混合菜拆成主要成分', '从下面「枚举值」里选', '标「推定」，用户说明的覆盖推定', '比例尺按顺序找', '不用餐后照片做前后对比', '参照《中国食物成分表》', '优先读表', '其他营养素不估', '「一份」的口径', '置信度（高：食物和份量都看得清', '推定项']) {
-    assert.ok(quickSteps.includes(s), '合并后的识别步骤里缺少原 12 步的内容：「' + s + '」');
+  for (const s of ['每样食物一行', '混合菜拆成主要成分', '太暗、太糊就请用户重拍', '先数清个数', '先数总数', '放进追问，不要直接认定', '海带、木耳、紫菜', '参照《中国食物成分表》', '优先读表', '其他营养素不估', '标「推定」；用户说明的覆盖推定', '比例尺按顺序找', '不用餐后照片做前后对比', '默认全吃', '每次必传', '--进食比例']) {
+    assert.ok(quickSteps.includes(s), '识别步骤里缺少原 12 步的内容：「' + s + '」');
   }
-  // 两句「看」的要求（不是估算方法）：可以数的先数清个数；容易混的认不准就放进追问，不直接认定。
-  // 多人同桌：数总数留下，「再问自己吃了几个」删掉（份量压成一句，见下面的断言）
-  for (const s of ['先数清个数再往下做', '先数总数', '认不准就放进追问，不要直接认定']) {
-    assert.ok(quickSteps.includes(s), '「看」的要求缺少：「' + s + '」');
+  // 一轮追问、答完不重想整餐；时间不在追问里（0.3.16：一律收到消息的时间，用户说了照实传参）
+  for (const s of ['一餐最多一轮，问完就写入', '**问完这一轮就写入；不允许再问第二轮**', '时间不在追问里', '**用户答完不重想整餐**', '只改答案影响到的单品行，再照「自检」心算一次，直接写入', 'eaten_amount_required']) {
+    assert.ok(quick.includes(s), '速查追问一节缺少：「' + s + '」');
   }
-  // 一轮追问并时间、答完不重想整餐、识别前预检；速查里写明问完就写入、不因缺时间单独再问一轮
-  assert.ok(quick.includes('一餐最多一轮，问完就写入'), '速查追问一节要写明一餐最多一轮、问完就写入');
-  assert.ok(quick.includes('不允许因为缺时间单独再问一轮'), '速查要写明不允许因为缺时间单独再问一轮');
-  assert.ok(quick.includes('时间（预检读不到、用户也没说时，作为一个问题放进这一轮，占三个名额中的一个）'), '追问顺序里要有时间那一问（占一个名额）');
-  assert.ok(quick.includes('**用户答完不重想整餐**'), '速查要写明用户答完不重想整餐');
-  assert.ok(quick.includes('只改答案影响到的单品，再照「自检」心算一次，直接写入'), '答完只改受影响的单品、再心算一次、直接写入');
-  assert.ok(quick.includes('bw meal precheck'), '速查要有识别前的预检命令');
-  assert.ok(quick.includes('整餐只跑这一次'), '预检整餐只跑一次');
-  for (const s of ['`有时间`', '`需要问时间`', '`需要确认日期`']) assert.ok(quick.includes(s), '预检的三种「结果」速查里都要写：' + s);
+  // 多张照片餐次锁死（0.3.16，v1.0 §4.6）：命令返回确认问句、占追问一个名额、不写入
+  for (const s of ['2 张及以上照片、用户没说餐次', '这一问占 3 个名额里的一个', '用户不答就按默认写', '同一餐的合并成一次 `meal add`', '不同餐的分开调']) {
+    assert.ok(quick.includes(s), '速查餐次锁死一节缺少：「' + s + '」');
+  }
+  // 记一餐不跑预检（0.3.16：时间一律是收到消息的时间，没有要预检的东西）；只有钟点还没到这一种要问时间
+  assert.ok(quick.includes('也不跑预检命令'), '速查写明记一餐不跑预检命令');
+  assert.ok(quick.includes('需要问时间'), '用户只说了还没到的钟点时，照返回的「需要问时间」问一句');
+  assert.strictEqual(quick.includes('需要确认日期'), false, '0.3.16 起没有「需要确认日期」这一层');
   // 模型曾把样例里的路径占位符原样照抄发出去，被权限检查拦下，多跑了一次失败的命令。
   // 速查要教替换：<本技能目录> 换成这份速查所在技能的真实绝对路径
-  for (const s of ['`<本技能目录>` = 本技能目录', '换成真实的绝对路径', '原样发出去权限检查过不了']) {
+  for (const s of ['`<本技能目录>` 换成真实的绝对路径', '换成真实的绝对路径', '原样发出去权限检查过不了']) {
     assert.ok(quick.includes(s), '速查里缺少样例占位的替换说明：「' + s + '」');
   }
   // 主技能自己的 bw.js 样例也要教同样的替换
@@ -4232,17 +4235,15 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
     '`--进食比例`',
     '`--份量依据`',
     '按人数平分（推定）',
-    '先确认几件事，回一句就行',
-    '这是几点吃的？（照片里读不到时间才问）',
-    '盘里深色的那样是海带还是咸菜',
-    '第 3 问按上面「追问」的顺序挑',
+    '**第一题必须是份量**',
+    '不许先问认食物',
     '不按菜逐样问'
   ]) need(quick, s, '速查');
   assert.strictEqual(quick.includes('再问自己吃了几个'), false, '速查不按菜逐样问份量，旧的「再问自己吃了几个」要删掉');
-  // 回复部分——建议句照返回说、不说触发线的数、不自判产品。
-  // 单餐/全天建议由脚本拼成「回复稿」整段照抄（速查「怎么回复」已重写，不再让模型从「单子」自己拼），
-  // 「照返回里「单子」的「条件句」原话说」「不要自己判断要不要推荐产品」两条随旧写法删掉，换成新写法对应的句子
-  for (const s of ['照抄 `回复稿`', '不改写、不删段、不调换顺序', '不说触发线的数', '不另加饮食建议或产品建议']) need(quick, s, '速查');
+  // 时间和餐次（0.3.16 新节）：脚本定、用户没说就什么都不传
+  for (const s of ['时间一律用收到消息的时间', '日界线是凌晨 4 点', '1 张照片（或文字）= 当餐', '什么都没说就什么都不传', '`--钟点`']) need(quick, s, '速查');
+  // 回复部分——照抄「回复稿」四句的后三句（v1.0 §4.6：确认句助手自己写；不带免责声明、搭配行、「接下来怎么吃」）
+  for (const s of ['照抄 `回复稿`', '逐句照抄，不改写、不删句、不调换顺序', '不带免责声明、不带搭配行、不带「接下来怎么吃」', '加餐只有能量一句', '不说触发线的数', '不另加饮食建议或产品建议', '记为哪天的哪一餐']) need(quick, s, '速查');
   // 记一餐已并进主技能（09f）：bwh-meal 技能删除、速查移到 references/；effort: medium 沿用；
   // description 带记一餐触发词；分流写在正文开头。不再有单独的技能交接（原来的 Skill 工具调用省掉，记一餐少一次调用）
   assert.strictEqual(fs.existsSync(path.join(SKILL_DIR, '..', 'bwh-meal')), false, 'skills/bwh-meal/ 应当已经删除');
@@ -4262,23 +4263,27 @@ test('记一餐速查：入口指向它；要写的句子都在；自检原文�
     assert.strictEqual(fs.readFileSync(p, 'utf8').includes('bwh-meal'), false, '插件里不应再出现 bwh-meal：' + p);
   }
 
-  // 枚举值和 schema 一致
+  // 枚举值和 schema 一致。--时间来源 现在只教「用户说明 / 推定」两种（「照片时间」「按餐次推定」是旧数据的
+  // 来源、不再产生，速查写明不要传），都在 schema 的枚举里
   const schema = JSON.parse(readSkill('config/schema.json'));
-  assert.deepStrictEqual(Object.fromEntries(tableAfter(quick, '传给脚本的：')), {
+  const scriptEnum = Object.fromEntries(tableAfter(quick, '传给脚本的：'));
+  assert.deepStrictEqual(scriptEnum['--餐次'], schema.枚举.餐次, '餐次枚举和 schema 不一致');
+  assert.deepStrictEqual(scriptEnum['--时间来源'], ['用户说明', '推定'], '时间来源速查里只教 用户说明 / 推定 两种');
+  for (const k of ['用户说明', '推定']) assert.ok(schema.枚举.时间来源.includes(k), 'schema 的时间来源枚举里应当有：' + k);
+  assert.deepStrictEqual(Object.fromEntries([['--餐次', scriptEnum['--餐次']], ['类别份数的五个参数', scriptEnum['类别份数的五个参数']], ['--提交方式', scriptEnum['--提交方式']], ['--蛋白节点', scriptEnum['--蛋白节点']], ['--照片类别', scriptEnum['--照片类别']], ['--折算来源', scriptEnum['--折算来源']]]), {
     '--餐次': schema.枚举.餐次,
-    '--时间来源': schema.枚举.时间来源,
     '类别份数的五个参数': Object.keys(schema.记录.饮食.专有字段.分类.字段),
     '--提交方式': schema.枚举.提交方式,
     '--蛋白节点': schema.枚举.蛋白节点,
     '--照片类别': schema.枚举.照片类别,
     '--折算来源': schema.枚举.折算来源
   }, '速查里传给脚本的枚举值和 schema.json 不一致');
-  // 识别时自己用的分法照细则的单品表抄在这里。细则不在插件里，这里照抄一份对着
-  assert.deepStrictEqual(Object.fromEntries(tableAfter(quick, '识别时自己用的分法')), {
+  // 填表时自己用的分法照细则的单品表抄在这里。细则不在插件里，这里照抄一份对着（把握就是旧的「置信度」）
+  assert.deepStrictEqual(Object.fromEntries(tableAfter(quick, '填表时自己用的分法')), {
     '单品的类别': ['蛋白类', '主食', '蔬菜', '水果', '乳制品', '油脂', '饮品', '零食', '其他'],
     '做法': ['生食', '蒸煮', '炖焖', '炒', '煎', '炸', '烤', '红烧', '凉拌', '汤', '未知'],
     '份量依据': ['餐具', '手', '卡片', '标签', '用户说明', '推定'],
-    '置信度': ['高', '中', '低'],
+    '把握（就是旧的「置信度」）': ['高', '中', '低'],
     '估算来源': ['模型', '标签', '用户说明'],
     '输入方式': ['照片', '文字描述', '营养成分表', '混合']
   }, '速查里识别时用的分法和细则不一致');
@@ -4312,8 +4317,9 @@ test('速查里的样例照抄就能用：营养数全是占位符、一个假�
   const PLACEHOLDERS = ['<能量>', '<能量2>', '<蛋白>', '<蛋白2>', '<碳水>', '<碳水2>', '<脂肪>', '<脂肪2>', '<膳食纤维>', '<膳食纤维2>', '<蛋白类>', '<主食>', '<蔬菜>', '<水果>', '<乳制品>', '<第一次能量>', '<第一次蛋白>', '<第二次能量>', '<第二次蛋白>'];
   const argvs = adds.map((cmd) => {
     assert.ok(cmd.startsWith(addHead), '样例要以 node "<本技能目录>/scripts/bw.js" meal add 开头：' + cmd.slice(0, 80));
-    // 占位符不是数：样例命令里一个数字都不该有（照片路径、识别、单品行里也不带数字）
-    assert.strictEqual(/[0-9]/.test(cmd), false, '样例命令里不应出现任何数字（营养数已改成占位符）：' + cmd.slice(0, 160));
+    // 占位符不是数：样例命令里一个数字都不该有（照片路径、识别、单品行里也不带数字）。
+    // <…> 占位符先剥掉再扫（<能量2> 的 2 是序号不是假数；防锚定防的是数字被当营养值照抄）
+    assert.strictEqual(/[0-9]/.test(cmd.replace(/<[^>]*>/g, '')), false, '样例命令里不应出现任何数字（营养数已改成占位符）：' + cmd.slice(0, 160));
     const argv = shellSplit(cmd);
     for (const f of required) assert.ok(argv.includes(f), '样例里缺少必填参数 ' + f);
     assert.strictEqual(argv.includes('--data-dir'), false, '样例里不传 --data-dir');
@@ -4365,12 +4371,13 @@ test('速查里的样例照抄就能用：营养数全是占位符、一个假�
   for (const argv of filled.map((cmd) => shellSplit(cmd))) {
     const n = ['--蛋白', '--碳水', '--脂肪', '--膳食纤维'].map((f) => 0); // 占位：单品行里的数在表格里，校验放在下面
   }
-  // 单品行测试数自己要对得上：折算和估的差不到约 15%（每条 --单品 逐行校验后求和）
+  // 单品行测试数自己要对得上：折算和估的差不到约 15%（每条 --单品 逐行校验后求和）。
+  // 单品行是 名称|份量|能量|蛋白|膳食纤维|碳水|脂肪|…（0.3.16 填空表列序）：这里重排成 折算用的 [能量,蛋白,碳水,脂肪,纤维]
   for (const cmd of filled) {
     const argv = shellSplit(cmd);
     const rows = [];
     for (let i = 0; i < argv.length; i++) if (argv[i] === '--单品') rows.push(argv[i + 1].split('|'));
-    const sum = rows.reduce((acc, r) => acc.map((v, j) => v + Number(r[j + 2] || 0)), [0, 0, 0, 0, 0]);
+    const sum = rows.reduce((acc, r) => acc.map((v, j) => v + Number(r[[2, 3, 5, 6, 4][j]] || 0)), [0, 0, 0, 0, 0]);
     assert.ok(Math.abs((kcal(sum) / sum[0]) - 1) < 0.15, '替换用的测试数自己要对得上：折算和估的差不到约 15%');
   }
 
@@ -4609,6 +4616,9 @@ test('裁定：--自检-触发第二次 每次必传——缺了先于别的输�
   const now = { BWH_NOW: NOW };
   const png = path.join(root, '没有时间.png');
   fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+  // 第二张内容不同（sha 不同）：0.3.16 起第一次写入就成功，同一张照片再传一次会撞 duplicate_photo
+  const png2 = path.join(root, '没有时间二.png');
+  fs.writeFileSync(png2, Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'), Buffer.from('second')]));
   ok(['init', '--data-dir', dir]);
 
   // 没带自检参数：先报缺参数这一条
@@ -4634,8 +4644,8 @@ test('裁定：--自检-触发第二次 每次必传——缺了先于别的输�
   const guessed = ok([...noFlag, '--自检-触发第二次', 'false'], now);
   assert.strictEqual(guessed.记录.时间来源, '推定');
   assert.strictEqual(guessed.记录.发生时间, NOW);
-  // 时间也显式补上：照用户说的记，自检字段照存
-  const done = ok([...noFlag, '--自检-触发第二次', 'false', '--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明'], now);
+  // 时间也显式补上（照片换第二张，同一张不能记两次）：照用户说的记，自检字段照存
+  const done = ok([...noFlag.map((x) => (x === png ? png2 : x)), '--自检-触发第二次', 'false', '--发生时间', D4 + 'T12:00:00+08:00', '--时间来源', '用户说明'], now);
   assert.deepStrictEqual(done.记录.自检, { 触发第二次: false });
   assert.strictEqual(fs.readFileSync(mealFile, 'utf8').trim().split('\n').length, 2, '写下补对以后的两条');
   ok(['validate', '--data-dir', dir], now);
@@ -5066,7 +5076,9 @@ test('体重卡：拍卡报一个数记一条，回复复述数字、日期和�
   assert.strictEqual(w.记录天数, 1);
   assert.strictEqual(w.连续记录周数, 1);
   assert.strictEqual(w.待更新.满足, false);
-  assert.strictEqual(w.待更新.可判, true);
+  // 0.3.16 起联动只数体重卡来源的称重（建档体重不算）：只有一条称重判不了
+  assert.strictEqual(w.待更新.可判, false);
+  assert.ok(w.待更新.原因.includes('两个不同日期'), '单条称重判不了的原因写明还没有两个不同日期');
 
   // 查看页数据里带上体重模块，且记了体重的那天有当天记录；摘要有「## 体重」
   const data = viewFiles(dir).data;
@@ -5653,12 +5665,13 @@ test('三条：段和状态词逐字、正好到线算到、蛋白超过上限�
   assert.strictEqual(cells(di1), 'low');
 });
 
-test('晚餐后的全天建议：行只显示状态、只给今天、窗口外不写、到位只有一句、被核对挡下不出产品句、缺口补上才结案', (root) => {
+test('晚餐后的全天建议：只写产品建议记录（结果=是否落建议）、只给今天、窗口外不写；面板块在晚餐后窗口是「晚餐后」固定句；被核对挡下不写建议；缺口补上才结案', (root) => {
   const D = '2026-12-03';
-  const P = PANEL_LIB.DINNER_ADVICE_LINES;
+  const 晚餐后句 = PANEL_LIB.NEXT_EAT_LINES.晚餐后;
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
 
-  // 甲：午餐（窗口外）已提过深蓝+浅蓝 → 晚餐（20 点）缺口仍在，行照写状态，但当天不再重复提、单餐建议不标「已被替换」
+  // 甲：午餐（窗口外）已提过深蓝+浅蓝 → 晚餐（20 点）缺口仍在：两款都被 already_mentioned 挡下、不写建议记录；
+  // 面板块照旧由 writeNextEatBlock 重新生成（晚餐后窗口 = 「晚餐后」固定句），单餐建议不标「已被替换」
   const dir = path.join(root, '甲');
   const morning = { BWH_NOW: D + 'T12:05:00+08:00' };
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
@@ -5669,60 +5682,64 @@ test('晚餐后的全天建议：行只显示状态、只给今天、窗口外�
   const lunchSugId = r1.建议.记录编号;
   const r2 = ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, slot.纤维下限 - 5].map(String), ['--发生时间', D + 'T18:30:00+08:00', '--时间来源', '用户说明']), evening);
   const adv2 = r2.全天建议;
-  assert.strictEqual(adv2.结果, '已写入');
-  assert.deepStrictEqual(adv2.行, [P.蛋白, P.纤维]);
-  assert.deepStrictEqual(adv2.今天还剩, ['睡前']);
+  assert.strictEqual(adv2.结果, '没有写入', '午餐提过两款，晚餐重算一个建议都写不出');
   assert.deepStrictEqual(adv2.挡下的.map((x) => [x.产品, x.挡]), [['深蓝', 'already_mentioned'], ['浅蓝', 'already_mentioned']], '午餐提过，晚餐不再重复提');
   assert.deepStrictEqual(adv2.替代或取消, []);
   assert.deepStrictEqual(adv2.已被替换, [], '0.3.12 起单餐建议不再自动标已被替换');
   assert.strictEqual(adv2.建议, null, '当天两款都已提过，不再写新的全天建议');
+  // 面板块：晚餐后窗口固定句，和「今天还剩」一起在落盘的饮食建议里
+  const advBlock = r2.饮食建议;
+  assert.deepStrictEqual(advBlock.行, [晚餐后句]);
+  assert.deepStrictEqual(advBlock.今天还剩, ['睡前']);
   let data = viewData(dir).data;
-  assert.deepStrictEqual(data.饮食建议[D].行, adv2.行.map((x) => PANEL_LIB.dietLineToObject(x)), '查看页数据里的行是带色的状态对象，和返回的原句一一对应');
+  assert.deepStrictEqual(data.饮食建议[D].行, [晚餐后句], '查看页数据里的行照落盘原句给（固定句不上色）');
   assert.deepStrictEqual(data.饮食建议[D].今天还剩, ['睡前']);
   assert.strictEqual(data.饮食建议[D].关联建议.length, 0);
   const sugRows = () => ok(['list', '--data-dir', dir, '--类型', '建议', '--日期', D]).记录;
   assert.strictEqual(sugRows().find((s) => s.id === lunchSugId).当前状态, '已建议', '午餐单餐建议保持原状态，不被晚餐自动替换');
 
-  // 丙：没提过任何产品的用户，晚餐缺口 → 写入全天建议；随后打卡深蓝重算：缺口还在的旧建议不动，行随缺口变化
+  // 丙：没提过任何产品的用户，晚餐缺口 → 写入全天建议（深蓝、浅蓝各一份）；随后打卡深蓝重算：
+  // 蛋白缺口还在（深蓝只补一部分）、浅蓝已提过 → 两款都被挡、不写新建议，旧建议不动
   const dirC = path.join(root, '丙');
   ok(panelProfileArgs(dirC, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slotC = ok(['ledger', '--data-dir', dirC, '--日期', D], evening).能量槽;
   const rc1 = ok(mealArgs(dirC, '晚餐', '缺口晚餐', [300, slotC.蛋白.下限 - 60, 40, 5, slotC.纤维下限 - 5].map(String), ['--发生时间', D + 'T18:30:00+08:00', '--时间来源', '用户说明']), evening);
   const advC1 = rc1.全天建议;
-  assert.deepStrictEqual(advC1.行, [P.蛋白, P.纤维]);
+  assert.strictEqual(advC1.结果, '已写入');
   assert.deepStrictEqual(advC1.挡下的, []);
   assert.deepStrictEqual(advC1.建议.产品建议, [{ 产品: '深蓝', 份数: 1 }, { 产品: '浅蓝', 份数: 1 }]);
   const sugC1 = advC1.建议.记录编号;
   const rc2 = ok(servedArgs(dirC, '深蓝', D + 'T21:30:00+08:00'), { BWH_NOW: D + 'T21:30:00+08:00' });
-  assert.strictEqual(rc2.全天建议.结果, '已写入');
+  assert.strictEqual(rc2.全天建议.结果, '没有写入', '深蓝已记 1 份（daily_recommended）、浅蓝已提过：不再写新建议');
   assert.deepStrictEqual(rc2.全天建议.替代或取消, [], '蛋白缺口还在（深蓝只补一部分），旧建议不动');
-  assert.strictEqual(rc2.全天建议.建议, null, '深蓝已记 1 份、浅蓝已提过，不再写新建议');
+  assert.strictEqual(rc2.全天建议.建议, null);
   data = viewData(dirC).data;
   assert.strictEqual(data.饮食建议[D].关联建议.length, 0);
   assert.strictEqual(ok(['list', '--data-dir', dirC, '--类型', '建议', '--日期', D]).记录.find((s) => s.id === sugC1).当前状态, '已建议');
 
-  // 到位：能量在减重/维持/达标段、蛋白纤维都过底线 → 只有一句「今天都到位了。」，不写建议
+  // 到位：能量在减重/维持/达标段、蛋白纤维都过目标 → 面板块给「都够了」固定句，不写建议
   const dir2 = path.join(root, '到位');
   ok(panelProfileArgs(dir2, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot2 = ok(['ledger', '--data-dir', dir2, '--日期', D], evening).能量槽;
   const r4 = ok(mealArgs(dir2, '晚餐', '到位晚餐', [slot2.所选.下沿 + 10, slot2.蛋白.下限 + 1, 1, 1, slot2.纤维下限 + 1].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r4.全天建议.行, [P.到位]);
-  assert.strictEqual(r4.全天建议.建议, null, '没有缺口就不写建议记录');
+  assert.strictEqual(r4.全天建议.结果, '没有写入', '没有缺口就不写建议记录');
+  assert.strictEqual(r4.全天建议.建议, null);
+  assert.deepStrictEqual(r4.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.都够了], '都到位时面板块是「都够了」固定句');
   data = viewData(dir2).data;
-  assert.deepStrictEqual(data.饮食建议[D].行, [PANEL_LIB.dietLineToObject(P.到位)], '「到位」一行也拆成对象（hb 色）');
+  assert.deepStrictEqual(data.饮食建议[D].行, [PANEL_LIB.NEXT_EAT_LINES.都够了]);
   assert.deepStrictEqual(ok(['list', '--data-dir', dir2, '--类型', '建议', '--日期', D]).记录, [], '到位时没有写建议记录');
   // 只给今天：窗口里补发昨天的餐，不写
   const r5 = ok(mealArgs(dir2, '晚餐', '昨天的晚餐', ['300', '120', '40', '5', '25'], ['--发生时间', '2026-12-02T19:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T20:05:00+08:00' });
   assert.strictEqual(r5.全天建议.结果, '没有写入');
   assert.ok(r5.全天建议.原因.includes('不是今天'));
 
-  // 挡下：深蓝已记 3 份（记录层拍多少记多少）→ 到了每日推荐量 1，深蓝建议被 daily_recommended 挡下；面板状态行照写，浅蓝建议照给
+  // 挡下：深蓝已记 3 份（记录层拍多少记多少）→ 到了每日推荐量 1，深蓝建议被 daily_recommended 挡下，浅蓝建议照给
   const dir3 = path.join(root, '挡下');
   ok(panelProfileArgs(dir3, '减重', '60'), { BWH_NOW: D + 'T08:00:00+08:00' });
   const slot3 = ok(['ledger', '--data-dir', dir3, '--日期', D], evening).能量槽;
   for (const hm of ['10:00', '11:00', '12:00']) ok(servedArgs(dir3, '深蓝', D + 'T' + hm + ':00+08:00'), morning);
   const r6 = ok(mealArgs(dir3, '晚餐', '缺口晚餐', [300, slot3.蛋白.下限 - 60, 1, 1, slot3.纤维下限 - 5].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r6.全天建议.行, [P.蛋白, P.纤维], '面板只显示状态，深蓝被挡也照样显示蛋白还没到目标');
+  assert.strictEqual(r6.全天建议.结果, '已写入', '浅蓝的建议照写');
   assert.strictEqual(r6.全天建议.挡下的.length, 1);
   assert.strictEqual(r6.全天建议.挡下的[0].产品, '深蓝');
   assert.strictEqual(r6.全天建议.挡下的[0].挡, 'daily_recommended');
@@ -5738,12 +5755,16 @@ test('晚餐后的全天建议：行只显示状态、只给今天、窗口外�
   assert.strictEqual(p0.全天建议.结果, '没有写入');
   assert.ok(p0.全天建议.原因.includes('晚餐'), '只有睡前、没有晚餐不触发：' + p0.全天建议.原因);
   assert.strictEqual(p0.全天建议.建议, null);
-  ok(mealArgs(dir4, '晚餐', '缺口晚餐', [300, slot4.蛋白.下限 - 60, 40, 5, slot4.纤维下限 - 5].map(String), ['--发生时间', D + 'T18:30:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T21:05:00+08:00' });
+  // 记了晚餐（缺口都在）→ 21:05 重算照做：深蓝被 daily_recommended 挡下（已记 1 份），浅蓝的建议写进账本
+  const m2 = ok(mealArgs(dir4, '晚餐', '缺口晚餐', [300, slot4.蛋白.下限 - 60, 40, 5, slot4.纤维下限 - 5].map(String), ['--发生时间', D + 'T18:30:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T21:05:00+08:00' });
+  assert.strictEqual(m2.全天建议.结果, '已写入');
+  assert.deepStrictEqual(m2.全天建议.建议.产品建议, [{ 产品: '浅蓝', 份数: 1 }]);
+  // 21:30 再打卡深蓝、随后撤销这份打卡：两次重算都被挡（深蓝 daily_recommended、浅蓝 already_mentioned），不写建议
   const p1 = ok(servedArgs(dir4, '深蓝', D + 'T21:30:00+08:00'), { BWH_NOW: D + 'T21:30:00+08:00' });
-  assert.strictEqual(p1.全天建议.结果, '已写入');
-  assert.deepStrictEqual(p1.全天建议.行, [P.蛋白, P.纤维], '一份深蓝补不上缺口，两行都在');
+  assert.strictEqual(p1.全天建议.结果, '没有写入');
+  assert.deepStrictEqual(p1.全天建议.挡下的.map((x) => [x.产品, x.挡]), [['深蓝', 'daily_recommended'], ['浅蓝', 'already_mentioned']]);
   const u1 = ok(['correct', '--data-dir', dir4, '--id', p1.记录.id, '--撤销', 'true'], { BWH_NOW: D + 'T21:40:00+08:00' });
-  assert.strictEqual(u1.全天建议.结果, '已写入');
+  assert.strictEqual(u1.全天建议.结果, '没有写入');
   ok(['validate', '--data-dir', dir4], evening);
 });
 
@@ -5772,7 +5793,7 @@ test('记录成就、第 N 天、连续记录天数：只看有没有记录、�
   ok(['validate', '--data-dir', dir], { BWH_NOW: at('2026-12-05', '10:30') });
 });
 
-test('近 7 天：完整日按「够两餐」算（和确认全天分开）；增重不画吃多的格子；开关打开后页面才显示这一页', (root) => {
+test('近 7 天：完整日按「够三餐」算（0.3.16 起，和确认全天分开）；增重不画吃多的格子；开关打开后页面才显示这一页', (root) => {
   const dir = path.join(root, 'BWH健康记录');
   const D = (n) => '2026-12-0' + n;
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: D(1) + 'T08:00:00+08:00' });
@@ -5804,15 +5825,15 @@ test('近 7 天：完整日按「够两餐」算（和确认全天分开）；�
   const byDate = {};
   for (const r of wk.各日) byDate[r.日期] = r;
   assert.strictEqual(byDate['2026-12-05'].是今天, true);
-  // 完整日 = 至少两次正餐打卡，和「今天就这些了」的确认分开——这些天各只有一餐，都不算完整日
-  assert.deepStrictEqual([byDate['2026-12-01'].正餐数, byDate['2026-12-01'].够两餐], [1, false]);
+  // 完整日 = 早、午、晚三餐都有记录（0.3.16 起，v1.0 §6.1），和「今天就这些了」的确认分开——这些天各只有一餐，都不算完整日
+  assert.deepStrictEqual([byDate['2026-12-01'].正餐数, byDate['2026-12-01'].够三餐], [1, false]);
   // 格子按分段槽的段名：能量 in/slow/over/low、蛋白 met/over/no、纤维 met/no
   assert.deepStrictEqual([byDate['2026-12-01'].能量, byDate['2026-12-01'].蛋白, byDate['2026-12-01'].纤维], ['in', 'met', 'met']);
   assert.deepStrictEqual([byDate['2026-12-02'].能量, byDate['2026-12-02'].蛋白, byDate['2026-12-02'].纤维], ['low', 'no', 'met']);
   assert.deepStrictEqual([byDate['2026-12-03'].能量, byDate['2026-12-03'].蛋白, byDate['2026-12-03'].纤维], ['over', 'met', 'met']);
   assert.deepStrictEqual([byDate['2026-12-04'].能量, byDate['2026-12-04'].蛋白, byDate['2026-12-04'].纤维], ['slow', 'over', 'no'], '过减重线、蛋白超上限、纤维没到各是一种格子');
-  assert.strictEqual(byDate['2026-11-29'].能量, 'low', '没记录的日子三条照样算（能量没满），页面按「不到两餐」画格子');
-  assert.deepStrictEqual([byDate['2026-11-29'].够两餐, byDate['2026-12-05'].够两餐], [false, false], '没记够两餐的和今天都不算完整日');
+  assert.strictEqual(byDate['2026-11-29'].能量, 'low', '没记录的日子三条照样算（能量没满），页面按「不到三餐」画格子');
+  assert.deepStrictEqual([byDate['2026-11-29'].够三餐, byDate['2026-12-05'].够三餐], [false, false], '没记够三餐的和今天都不算完整日');
   assert.deepStrictEqual([byDate['2026-12-01'].深蓝, byDate['2026-12-01'].浅蓝, byDate['2026-12-02'].深蓝], [1, 1, 0]);
   // 多样性格子：没传多样性的日子（12-02、12-04）显示「—」，不是 0；记了的照格数给
   assert.deepStrictEqual([byDate['2026-12-01'].绿叶格, byDate['2026-12-01'].水果格], [2.5, 6]);
@@ -5855,7 +5876,7 @@ test('健康面板四页：今天页的状态词、接下来怎么吃、多样�
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot = ok(['ledger', '--data-dir', dir, '--日期', D], { BWH_NOW: D + 'T12:05:00+08:00' }).能量槽;
   // 午餐只带一点蛋白和纤维，保证全天两条缺口都在；多样性克数放在晚餐那餐传。
-  // 写入顺序照钟点排：浅蓝（19:35）在前、晚餐（20:00）在后，最后一条全天建议才是页面该显示的那条
+  // 写入顺序照钟点排：浅蓝（19:35）在前、晚餐（20:00）在后，最后一条「接下来怎么吃」才是页面该显示的那条
   ok(mealArgs(dir, '午餐', '中午的一餐', ['250', '10', '40', '8', '3'], ['--发生时间', D + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T12:05:00+08:00' });
   ok(servedArgs(dir, '浅蓝', D + 'T19:35:00+08:00'), { BWH_NOW: D + 'T19:35:00+08:00' });
   ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, 1].map(String), ['--多样性-绿叶克数', '260', '--多样性-水果克数', '120', '--折干豆克数', '30', '--折算来源', '膳食指南互换', '--发生时间', D + 'T18:30:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T20:00:00+08:00' });
@@ -5867,11 +5888,12 @@ test('健康面板四页：今天页的状态词、接下来怎么吃、多样�
   assert.ok(barText('bar-energy').includes('还没吃够'), '能量条是脚本算的词');
   assert.ok(barText('bar-protein').includes('还没到目标'), '蛋白条是脚本算的词（蛋白说「目标」）');
   assert.ok(barText('bar-fiber').includes('还没够'), '纤维条是脚本算的词（纤维说「推荐量」，词是「还没够」）');
-  // 接下来怎么吃：脚本自动写的最新一条（晚餐写入重算的那条，替掉了浅蓝打卡时的那条）
+  // 接下来怎么吃（v1.0 §6.2）：晚餐写入重算生成的最新一条——晚餐后窗口给「晚餐后」固定句；
+  // 副标题「根据 HH:MM X餐之后的记录」由 view 层按这条记录的发生时间拼
   assert.strictEqual(page.ids['advice-box'].hidden, false);
-  assert.ok(page.ids['advice-time'].textContent.includes('今天还剩：睡前'));
-  assert.ok(page.ids['advice-lines'].textContent.includes(P.纤维), '纤维的行在');
-  assert.strictEqual(page.ids['advice-lines'].textContent.includes(P.到位), false);
+  assert.ok(page.ids['advice-time'].textContent.includes('根据 20:00 晚餐之后的记录'), '副标题照 v1.0 §6.2');
+  assert.ok(page.ids['advice-lines'].textContent.includes(PANEL_LIB.NEXT_EAT_LINES.晚餐后), '晚餐后窗口的固定句在');
+  assert.strictEqual(page.ids['advice-lines'].textContent.includes(PANEL_LIB.NEXT_EAT_LINES.都够了), false);
   // 多样性格子：格数和评价都是脚本算的，每格的说明照抄配置
   const varietyText = page.ids.variety.textContent;
   assert.ok(varietyText.includes('100 g 一格') && varietyText.includes('50 g 一格') && varietyText.includes('折干豆 25 g 一格'), '每格说明来自配置');
@@ -5892,7 +5914,7 @@ test('健康面板四页：今天页的状态词、接下来怎么吃、多样�
   assert.ok(page.ids.week.textContent.includes('今天'), '近 7 天表照常画（按钮藏起来而已）');
   // 记录页：明细 + 五项合计；「接下来怎么吃」「建议」两块删掉了，落盘的行只在今天页
   assert.strictEqual(page.day.includes('接下来怎么吃（当时记下的）'), false, '记录页不再有「接下来怎么吃」');
-  assert.strictEqual(page.day.includes(P.纤维), false, '记录页不再列建议的行');
+  assert.strictEqual(page.day.includes(PANEL_LIB.NEXT_EAT_LINES.晚餐后), false, '记录页不再列建议的行');
   assert.ok(page.day.includes('含已拍卡的产品'), '账本写明含产品');
   assert.strictEqual(page.ids['day-title'].textContent, '12.03 今天', '默认打开最后一天');
   // 记录页的三条：分段画法（与今天页同款），数字「约」行保留
@@ -5907,12 +5929,12 @@ test('健康面板四页：今天页的状态词、接下来怎么吃、多样�
 
 test('文档与配置：速查、细则、产品卡、README、帮助、schema、calc、模板都写住了新东西', (root) => {
   const quick = readSkill('references/记一餐速查.md');
-  // 速查「怎么回复」换成「照抄 回复稿」，不再念「今天还剩：」（回复稿里没有这一句）
-  for (const s of ['--多样性-绿叶克数', '--折干豆克数', '--折算来源', '膳食指南互换 / 食物成分表 / 蛋白折算 / 模型估计', '全天建议', '照抄 `回复稿`', '不给明天的建议', '认不出、估不稳就不传，不猜']) {
+  // 速查「怎么回复」换成「照抄 回复稿」（v1.0 §4.6 四句的后三句），时间餐次由脚本定、填空表记识别
+  for (const s of ['--多样性-绿叶克数', '--折干豆克数', '--折算来源', '膳食指南互换 / 食物成分表 / 蛋白折算 / 模型估计', '每样食物一行 `--单品`', '照抄 `回复稿`', '除「回复稿」外不另给具体的饮食指令', '认不出、估不稳就不传，不猜']) {
     assert.ok(quick.includes(s), '速查里缺少：「' + s + '」');
   }
   const detail = readSkill('project/营养卡.md');
-  for (const s of ['多样性的克数', '--折算来源', '晚餐后窗口', '不用等「今天就这些了」的确认']) {
+  for (const s of ['多样性的克数', '--折算来源', '晚餐后窗口', '用户自己说「今天就这些了」时才做完整日确认']) {
     assert.ok(detail.includes(s), '营养卡细则里缺少：「' + s + '」');
   }
   const product = readSkill('project/产品卡.md');
@@ -5925,10 +5947,10 @@ test('文档与配置：速查、细则、产品卡、README、帮助、schema�
   }
   const help = ok(['help']);
   const mealHelp = help.命令.find((c) => c.命令 === 'meal add').说明;
-  assert.ok(mealHelp.includes('--多样性-绿叶克数') && mealHelp.includes('全天建议'), 'meal add 的帮助写了多样性和全天建议');
-  assert.ok(help.命令.find((c) => c.命令 === 'product add').说明.includes('全天建议'), 'product add 的帮助写了全天建议');
+  assert.ok(mealHelp.includes('--多样性-绿叶克数') && mealHelp.includes('按全天重算产品建议'), 'meal add 的帮助写了多样性和全天重算');
+  assert.ok(help.命令.find((c) => c.命令 === 'product add').说明.includes('按全天重算产品建议'), 'product add 的帮助写了全天重算');
   const correctHelp = help.命令.find((c) => c.命令 === 'correct').说明;
-  assert.ok(correctHelp.includes('--多样性-绿叶克数') && correctHelp.includes('全天建议'), 'correct 的帮助写了多样性更正和全天建议');
+  assert.ok(correctHelp.includes('多样性克数也可以更正') && correctHelp.includes('不再带全天状态行'), 'correct 的帮助写了多样性更正和新回复口径');
   const schema = JSON.parse(readSkill('config/schema.json'));
   assert.ok(schema.记录.饮食建议 && schema.记录.饮食建议.文件 === '建议.jsonl', 'schema 有饮食建议类型，落在 建议.jsonl');
   assert.deepStrictEqual(schema.枚举.折算来源, ['膳食指南互换', '食物成分表', '蛋白折算', '模型估计']);
@@ -5939,7 +5961,7 @@ test('文档与配置：速查、细则、产品卡、README、帮助、schema�
   assert.strictEqual(calc.面板.近7天页启用, false);
   assert.strictEqual(calc.纤维.无便秘提示上端, 30);
   const template = readSkill('templates/健康面板.html');
-  for (const s of ['接下来怎么吃', '今天还剩：', '近 7 天', 'c-unconf', 'c-tbd', 'spriteValidate', 'Fusion Pixel 12px Proportional SC', '多样性每格', '这一天的三条', '不到两餐，这一天不画三条。', '明天怎么调整', '/*BWH:INLINE:PAGE_SPRITES:START*/']) {
+  for (const s of ['接下来怎么吃', '记完第一餐后这里会给出建议', '近 7 天', 'c-unconf', 'c-tbd', 'spriteValidate', 'Fusion Pixel 12px Proportional SC', '多样性每格', '这一天的三条', '不到两餐，这一天不画三条。', '明天怎么调整', '/*BWH:INLINE:PAGE_SPRITES:START*/']) {
     assert.ok(template.includes(s), '模板里缺少：「' + s + '」');
   }
   // 周对比整块从模板删掉了（素材包内联），这三个标记和被否掉的精灵不该再出现
@@ -5987,34 +6009,33 @@ test('单餐建议新句式：早餐、午餐照新条件句建议、时间节�
   assert.ok(r3.建议.原因.includes('晚餐') && r3.建议.原因.includes('全天'), '晚餐不判的原因要写明走全天：' + r3.建议.原因);
 });
 
-test('晚餐的全天计算：记晚餐触发全天两条线、每项一份；正好到线不再建议那一项；都到线且能量在槽里只有「今天都到位了。」', (root) => {
+test('晚餐的全天计算：记晚餐触发全天两条线、每项一份；正好到线不再建议那一项；都到线时面板块是「都够了」固定句', (root) => {
   const D = '2026-12-03';
-  const P = PANEL_LIB.DINNER_ADVICE_LINES;
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
 
-  // 全天蛋白正好 = 底线：蛋白那项不出；纤维还差 → 只有浅蓝行、只建议浅蓝一份
+  // 全天蛋白正好 = 目标线：蛋白那项不算缺口；纤维还差 → 只建议浅蓝一份；面板块在晚餐后窗口给「晚餐后」固定句
   const dir1 = path.join(root, '正好到线');
   ok(panelProfileArgs(dir1, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot = ok(['ledger', '--data-dir', dir1, '--日期', D], evening).能量槽;
   const r1 = ok(mealArgs(dir1, '晚餐', '线上的晚餐', [300, slot.蛋白.下限, 40, 5, slot.纤维下限 - 5].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.strictEqual(r1.全天建议.结果, '已写入');
-  assert.deepStrictEqual(r1.全天建议.行, [P.纤维], '蛋白正好到线不算缺口');
-  assert.deepStrictEqual(r1.全天建议.建议.产品建议, [{ 产品: '浅蓝', 份数: 1 }]);
+  assert.strictEqual(r1.全天建议.结果, '已写入', '纤维缺口在 → 浅蓝的建议照写');
+  assert.deepStrictEqual(r1.全天建议.建议.产品建议, [{ 产品: '浅蓝', 份数: 1 }], '蛋白正好到线不算缺口，只建议浅蓝');
   assert.deepStrictEqual(r1.全天建议.挡下的, []);
+  assert.deepStrictEqual(r1.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.晚餐后], '晚餐后窗口面板块是固定句');
 
-  // 都到线、能量在槽里：只有「今天都到位了。」，不写建议记录
+  // 都到线、能量在槽里：不写建议记录，面板块给「都够了」固定句
   const dir2 = path.join(root, '到位');
   ok(panelProfileArgs(dir2, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot2 = ok(['ledger', '--data-dir', dir2, '--日期', D], evening).能量槽;
   const r2 = ok(mealArgs(dir2, '晚餐', '到位的晚餐', [(slot2.所选.下沿 + slot2.所选.上沿) / 2, slot2.蛋白.下限, 40, 5, slot2.纤维下限].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r2.全天建议.行, [P.到位]);
+  assert.strictEqual(r2.全天建议.结果, '没有写入', '没有缺口就不写建议');
   assert.strictEqual(r2.全天建议.建议, null);
   assert.deepStrictEqual(r2.全天建议.已被替换, []);
+  assert.deepStrictEqual(r2.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.都够了], '蛋白纤维都不缺、能量在段里 → 「都够了」固定句');
 });
 
 test('全天的纤维线按排便规律选档：不规律的档案全天线是 30 那一档，单餐线还是 8', (root) => {
   const D = '2026-12-03';
-  const P = PANEL_LIB.DINNER_ADVICE_LINES;
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
   const profileNoRule = (dir) => panelProfileArgs(dir, '减重', '60').concat(['--排便规律', 'false']);
 
@@ -6024,19 +6045,20 @@ test('全天的纤维线按排便规律选档：不规律的档案全天线是 3
   assert.strictEqual(slot.纤维下限, 30, '不规律的档案全天纤维线是 30');
   // 全天纤维 28：规律档（25）够、不规律的档案不够 → 照样建议浅蓝
   const r1 = ok(mealArgs(dir, '晚餐', '二十八克纤维', [300, slot.蛋白.下限, 40, 5, 28].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r1.全天建议.行, [P.纤维], '28 在 30 的线下，浅蓝那行在');
+  assert.strictEqual(r1.全天建议.结果, '已写入', '28 在 30 的线下，浅蓝的建议在');
   assert.deepStrictEqual(r1.全天建议.建议.产品建议, [{ 产品: '浅蓝', 份数: 1 }]);
   // 单餐线还是 8：纤维 9 的一餐不触发单餐建议
   const r2 = ok(mealArgs(dir, '午餐', '九克纤维', [300, 30, 40, 10, 9], ['--发生时间', D + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T12:05:00+08:00' });
   assert.strictEqual(r2.建议.结果, '无');
   assert.ok(r2.建议.原因.includes('不触发建议'));
-  // 对照：规律的档案全天纤维 28 够了，能量在槽里 → 「今天都到位了。」
+  // 对照：规律的档案全天纤维 28 够了，能量在槽里 → 不写建议，面板块是「都够了」固定句
   const dir2 = path.join(root, '规律对照');
   ok(panelProfileArgs(dir2, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot2 = ok(['ledger', '--data-dir', dir2, '--日期', D], evening).能量槽;
   const r3 = ok(mealArgs(dir2, '晚餐', '二十八克纤维', [(slot2.所选.下沿 + slot2.所选.上沿) / 2, slot2.蛋白.下限, 40, 5, 28].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r3.全天建议.行, [P.到位], '规律的档案 28 过了 25 的线');
+  assert.strictEqual(r3.全天建议.结果, '没有写入', '规律的档案 28 过了 25 的线，纤维不算缺口');
   assert.strictEqual(r3.全天建议.建议, null);
+  assert.deepStrictEqual(r3.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.都够了], '都到位时面板块是「都够了」固定句');
 });
 
 test('不再自动标「已被替换」：每款每天最多提一次后，全天建议不再接手单餐建议，单餐建议保持原状态；夜里加餐重算也不动别人', (root) => {
@@ -6054,79 +6076,72 @@ test('不再自动标「已被替换」：每款每天最多提一次后，全�
   assert.strictEqual(b1.建议.结果, '无', '当天两款都已提过，第二餐不再重复提');
   assert.strictEqual(b1.建议.挡下的.length, 2);
 
-  // 晚餐记下（缺口都在）→ 全天重算：状态行照写，但建议被 already_mentioned 挡下，sugA 保持「已建议」、不标「已被替换」
+  // 晚餐记下（缺口都在）→ 全天重算：两款都被 already_mentioned 挡下、不写建议记录，sugA 保持「已建议」、不标「已被替换」
   const slot = ok(['ledger', '--data-dir', dir, '--日期', D], evening).能量槽;
   const r1 = ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, slot.纤维下限 - 15].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
   assert.strictEqual(r1.建议.结果, '无', '晚餐不判单餐线');
   const adv = r1.全天建议;
-  assert.strictEqual(adv.结果, '已写入');
-  assert.deepStrictEqual(adv.行, [PANEL_LIB.DINNER_ADVICE_LINES.蛋白, PANEL_LIB.DINNER_ADVICE_LINES.纤维]);
+  assert.strictEqual(adv.结果, '没有写入', '当天两款都已提过，重算一个建议也写不出');
   assert.deepStrictEqual(adv.已被替换, []);
   assert.deepStrictEqual(adv.替代或取消, []);
   assert.strictEqual(adv.建议, null, '当天两款都已提过，不再写全天产品建议');
   assert.deepStrictEqual(adv.挡下的.map((x) => [x.产品, x.挡]), [['深蓝', 'already_mentioned'], ['浅蓝', 'already_mentioned']]);
+  assert.deepStrictEqual(r1.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.晚餐后], '面板块照旧重新生成：晚餐后窗口固定句');
   const rows = ok(['list', '--data-dir', dir, '--类型', '建议', '--日期', D]).记录;
   assert.strictEqual(rows.find((x) => x.id === sugA).当前状态, '已建议', 'sugA 保持已建议，不再被自动替换');
 
   // 之后夜里的加餐再触发重算：已被替换仍为空，不动任何人
   const r2 = ok(mealArgs(dir, '加餐', '夜里加餐', [50, 1, 10, 1, 1], ['--发生时间', D + 'T21:30:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T21:35:00+08:00' });
-  assert.strictEqual(r2.全天建议.结果, '已写入');
+  assert.strictEqual(r2.全天建议.结果, '没有写入');
   assert.deepStrictEqual(r2.全天建议.已被替换, []);
   assert.deepStrictEqual(r2.全天建议.替代或取消, []);
 });
 
-test('晚餐后的重算：打卡补上纤维缺口 → 旧建议标已取消、纤维行消失；补记加餐把蛋白补过线 → 蛋白行也消失', (root) => {
+test('晚餐后的重算：打卡补上纤维缺口 → 旧建议标已取消、不再出新建议；补记加餐把蛋白补过线 → 同样不再出', (root) => {
   const D = '2026-12-03';
-  const P = PANEL_LIB.DINNER_ADVICE_LINES;
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
   const dir = path.join(root, '重算');
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot = ok(['ledger', '--data-dir', dir, '--日期', D], evening).能量槽;
   const r1 = ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, slot.纤维下限 - 5].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
+  assert.strictEqual(r1.全天建议.结果, '已写入');
   const sug1 = r1.全天建议.建议.记录编号;
-  assert.deepStrictEqual(r1.全天建议.行, [P.蛋白, P.纤维]);
-  // 打卡浅蓝：纤维缺口补上 → 旧建议「已取消」（缺口已补上）；深蓝当天已提过（且已记 0），因 already_mentioned 不再出新建议，行里只剩蛋白状态
+  // 打卡浅蓝：纤维缺口补上 → 旧建议「已取消」（缺口已补上）；深蓝当天已提过（且已记 0），因 already_mentioned 不再出新建议
   const p1 = ok(servedArgs(dir, '浅蓝', D + 'T21:30:00+08:00'), { BWH_NOW: D + 'T21:30:00+08:00' });
-  assert.strictEqual(p1.全天建议.结果, '已写入');
+  assert.strictEqual(p1.全天建议.结果, '没有写入', '纤维缺口已补上、深蓝已提过：不写建议');
   assert.deepStrictEqual(p1.全天建议.替代或取消.map((x) => [x.建议编号, x.新状态]), [[sug1, '已取消']]);
-  assert.deepStrictEqual(p1.全天建议.行, [P.蛋白], '纤维那行没了，蛋白状态行还在');
   assert.strictEqual(p1.全天建议.建议, null, '深蓝今天已提过，不再写新建议');
   assert.deepStrictEqual(p1.全天建议.挡下的.map((x) => [x.产品, x.挡]), [['深蓝', 'already_mentioned']]);
-  // 补记一份高蛋白加餐：蛋白缺口也补上 → 行里没有产品缺口行（能量在段里才说「都到位」）
+  assert.deepStrictEqual(p1.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.晚餐后], '面板块照旧重新生成：晚餐后窗口固定句');
+  // 补记一份高蛋白加餐：蛋白缺口也补上 → 没有缺口、不写建议记录
   const r2 = ok(mealArgs(dir, '加餐', '蛋白加餐', [50, 80, 5, 1, 1], ['--发生时间', D + 'T21:45:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: D + 'T21:50:00+08:00' });
-  assert.strictEqual(r2.全天建议.结果, '已写入');
+  assert.strictEqual(r2.全天建议.结果, '没有写入', '蛋白缺口也补上了');
   assert.deepStrictEqual(r2.全天建议.替代或取消, []);
   assert.strictEqual(r2.全天建议.建议, null, '没有缺口就不写建议记录');
-  const led2 = ok(['ledger', '--data-dir', dir, '--日期', D], { BWH_NOW: D + 'T21:50:00+08:00' });
-  const e = led2.含产品摄入.全天.能量;
-  const sel = led2.能量槽.所选;
-  const inSlot = e >= sel.下沿 && e <= sel.上沿;
-  if (inSlot) assert.deepStrictEqual(r2.全天建议.行, [P.到位], '能量还在槽里：只有「今天都到位了。」');
-  else assert.deepStrictEqual(r2.全天建议.行, [], '能量不在槽里：行里没有产品行，也不说「都到位」');
+  assert.deepStrictEqual(r2.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.晚餐后]);
 });
 
-test('全天建议的核对照旧：乳过敏不再挡深蓝（0.3.15）；能量贴着上沿时两条都被挡、不写建议；面板状态行只看缺口', (root) => {
+test('全天建议的核对照旧：乳过敏不再挡深蓝（0.3.15）；能量贴着上沿时两条都被挡、不写建议；挡下的原因给助手看', (root) => {
   const D = '2026-12-03';
-  const P = PANEL_LIB.DINNER_ADVICE_LINES;
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
-  // 乳过敏：过敏不再分支——深蓝、浅蓝两条建议都给出（定稿 §3.7 面板只显示状态，状态行只看缺口）
+  // 乳过敏：过敏不再分支——深蓝、浅蓝两条建议都给出（0.3.15 起）
   const dir1 = path.join(root, '乳过敏');
   ok(mealTriggerProfileArgs(dir1, true), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot1 = ok(['ledger', '--data-dir', dir1, '--日期', D], evening).能量槽;
   const r1 = ok(mealArgs(dir1, '晚餐', '缺口晚餐', [300, slot1.蛋白.下限 - 60, 40, 5, slot1.纤维下限 - 5].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r1.全天建议.行, [P.蛋白, P.纤维], '面板状态行只看缺口，不看产品给没给出');
+  assert.strictEqual(r1.全天建议.结果, '已写入');
   assert.deepStrictEqual(r1.全天建议.建议.产品建议, [{ 产品: '深蓝', 份数: 1 }, { 产品: '浅蓝', 份数: 1 }]);
   assert.strictEqual(r1.全天建议.挡下的.length, 0);
-  // 档上沿：晚餐的能量贴着上沿，加上产品就越过 → 两条都被挡，不写建议；状态行照写
+  // 档上沿：晚餐的能量贴着上沿，加上产品就越过 → 两条都被挡，不写建议；原因写在「挡下的」和「原因」里给助手看
   const dir2 = path.join(root, '档上沿');
   ok(mealTriggerProfileArgs(dir2, false), { BWH_NOW: D + 'T09:00:00+08:00' });
   const slot2 = ok(['ledger', '--data-dir', dir2, '--日期', D], evening).能量槽;
   const r2 = ok(mealArgs(dir2, '晚餐', '大能量晚餐', [slot2.所选.上沿, slot2.蛋白.下限 - 60, 40, 5, slot2.纤维下限 - 5].map(String), ['--发生时间', D + 'T19:00:00+08:00', '--时间来源', '用户说明']), evening);
-  assert.deepStrictEqual(r2.全天建议.行, [P.蛋白, P.纤维]);
+  assert.strictEqual(r2.全天建议.结果, '没有写入');
   assert.strictEqual(r2.全天建议.挡下的.length, 2);
   for (const b of r2.全天建议.挡下的) assert.ok(b.原因.includes('上沿'), '挡下的原因要写明是所选档上沿');
   assert.strictEqual(r2.全天建议.建议, null);
-  assert.ok(r2.全天建议.说明.includes('挡下'), '说明写明有缺口但没能给出：' + r2.全天建议.说明);
+  assert.ok(r2.全天建议.原因.includes('挡下'), '原因写明有缺口但没能给出：' + r2.全天建议.原因);
 });
 
 test('补发和完整日流程：补发昨天的晚餐不给单餐建议、不做全天计算；全天产品推荐仍要「今天就这些了」确认后才给，且每天每款最多一次', (root) => {
@@ -6200,7 +6215,8 @@ test('文档与配置：速查没有旧句式、有新口径；营养卡、产�
   const quick = readSkill('references/记一餐速查.md');
   assert.strictEqual(quick.includes('如果今天还没喝'), false, '速查里不再有旧条件句');
   assert.strictEqual(quick.includes('先问一句是不是今天全部'), false, '速查里不再有「先问是不是今天全部」');
-  for (const s of ['不先问今天喝没喝过', '只有用户自己说「今天就这些了」才走完整日确认', '先说这一餐的状态', '已被替换']) {
+  assert.strictEqual(quick.includes('需要确认日期'), false, '速查里不再有「需要确认日期」这一层');
+  for (const s of ['不先问今天喝没喝过', '晚餐后用户确认了「今天就这些了」', '先一句确认，然后**照抄 `回复稿`**', '时间一律用收到消息的时间']) {
     assert.ok(quick.includes(s), '速查里缺少：「' + s + '」');
   }
   const detail = readSkill('project/营养卡.md');
@@ -6209,14 +6225,14 @@ test('文档与配置：速查没有旧句式、有新口径；营养卡、产�
   }
   assert.strictEqual(detail.includes('晚餐后先问是不是今天全部摄入'), false, '营养卡细则里旧口径已删');
   const product = readSkill('project/产品卡.md');
-  assert.ok(product.includes('当天要有晚餐记录才写'), '产品卡里缺少新口径');
+  assert.ok(product.includes('当天要有晚餐记录才重算'), '产品卡里缺少新口径');
   const readme = fs.readFileSync(path.join(SKILL_DIR, 'scripts', 'README.md'), 'utf8');
   for (const s of ['已被替换', '只对早餐、午餐判', '当天要有晚餐记录']) {
     assert.ok(readme.includes(s), 'README 里缺少：「' + s + '」');
   }
   const help = ok(['help']);
   const mealHelp = help.命令.find((c) => c.命令 === 'meal add').说明;
-  assert.ok(mealHelp.includes('每天最多提一次') && mealHelp.includes('当天要有晚餐记录'), 'meal add 的帮助写了这两处');
+  assert.ok(mealHelp.includes('每款一天最多提一次') && mealHelp.includes('当天有晚餐记录'), 'meal add 的帮助写了这两处');
   assert.strictEqual(mealHelp.includes('深蓝为睡前'), false, '帮助里不再有「深蓝为睡前」');
   const schema = JSON.parse(readSkill('config/schema.json'));
   assert.deepStrictEqual(schema.枚举.变更后状态, ['已服用', '已取消', '被替代', '已被替换']);
@@ -6272,7 +6288,7 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
       }
     },
     建议: {},
-    饮食建议: { [D]: { id: 'DIET-1', 建议时间: D + 'T20:05:00+08:00', 今天还剩: ['睡前'], 关联建议: [], 行: [
+    饮食建议: { [D]: { id: 'DIET-1', 建议时间: D + 'T20:05:00+08:00', 副标题: '根据 20:05 晚餐之后的记录', 今天还剩: ['睡前'], 关联建议: [], 行: [
       '（旧形状的一行，整句照抄不上色）',
       { 色: 'hp', 状态: '全天蛋白还没到底线', 后文: '：睡前一小时喝一份深蓝，喝完拍一下深蓝卡。' },
       { 色: null, 状态: '无色对象的一行', 后文: '照常接在后头。' }
@@ -6342,7 +6358,7 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
   const colored = lines.querySelectorAll('span').filter((s) => /^(hp|rg|hb|dim)$/.test(s.className));
   assert.deepStrictEqual(colored.map((s) => [s.className, s.textContent]), [['hp', '全天蛋白还没到底线']], '只有对象形状且带色的段上色');
   assert.ok(lines.textContent.includes('无色对象的一行照常接在后头。'), '色为 null 的对象照常拼句');
-  assert.ok(page.ids['advice-time'].textContent.includes('今天还剩：睡前'));
+  assert.ok(page.ids['advice-time'].textContent.includes('根据 20:05 晚餐之后的记录'), '副标题照 v1.0 §6.2 由 view 层拼进数据');
 
   // —— 记录格：按时间一条一格（早 08:10 → 午 12:00 → 浅蓝 15:00 → 晚 18:30），末尾 2 个空格；1/2 角标；悬停带单餐建议 ——
   const slots = page.ids.hotbar.querySelectorAll('.px-slot');
@@ -6780,10 +6796,10 @@ test('单餐建议挂到那一餐：建议记录带 关联记录、健康面板�
   const evening = { BWH_NOW: D + 'T20:00:00+08:00' };
   const slot = ok(['ledger', '--data-dir', dir, '--日期', D], evening).能量槽;
   const r2 = ok(mealArgs(dir, '晚餐', '缺口晚餐', [300, slot.蛋白.下限 - 60, 40, 5, slot.纤维下限 - 20].map(String), ['--发生时间', D + 'T19:00:00', '--时间来源', '用户说明']), evening);
-  assert.strictEqual(r2.全天建议.结果, '已写入');
+  assert.strictEqual(r2.全天建议.结果, '没有写入', '当天提过（含已取消）就不再重复提：一个建议也写不出');
   assert.strictEqual(r2.全天建议.建议, null, '当天提过（含已取消）就不再重复提');
   assert.deepStrictEqual(r2.全天建议.挡下的.map((x) => [x.产品, x.挡]), [['深蓝', 'already_mentioned'], ['浅蓝', 'already_mentioned']]);
-  assert.ok(r2.全天建议.行.every((x) => !JSON.stringify(x).includes('底线')), '「接下来怎么吃」的行里没有「底线」');
+  assert.deepStrictEqual(r2.饮食建议.行, [PANEL_LIB.NEXT_EAT_LINES.晚餐后], '面板块在晚餐后窗口是固定句，行里自然没有「底线」');
 
   const dirDinner = path.join(root, '关联-晚餐');
   ok(mealTriggerProfileArgs(dirDinner, false), { BWH_NOW: D + 'T07:00:00+08:00' });
@@ -6884,43 +6900,57 @@ test('最近记录：体重、体脂率各取最近 6 次、新的在上、带 M
   assert.ok(iWrap09 >= 0 && iBf09 > iWrap09 && iMute09 > iBf09, '右栏下面那句 mute 说明在外壳「最近记录」面板里、rec-bf 之后');
 });
 
-// 完整日改按「够两餐」，加餐、深蓝浅蓝不算餐数；「今天就这些了」的确认照旧、两个概念分开
-test('近 7 天完整日：两餐算完整日、加餐和深蓝浅蓝不算餐数、「今天就这些了」的确认照旧、两者分开', (root) => {
-  const dir = path.join(root, '够两餐');
+// 0.3.16 起完整日 = 三餐都有记录，加餐、深蓝浅蓝不算餐数；「今天就这些了」的确认照旧、两个概念分开
+test('近 7 天完整日：三餐才算完整日、加餐和深蓝浅蓝不算餐数、「今天就这些了」的确认照旧、两者分开', (root) => {
+  const dir = path.join(root, '够三餐');
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: '2026-12-01T08:00:00+08:00' });
   const at = (d, hm) => d + 'T' + hm + ':00+08:00';
+  // 12-01：三餐齐（早午晚各一份，三条都在段里）→ 完整日，不用等确认
+  const slot0 = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-01'], { BWH_NOW: at('2026-12-01', '12:05') }).能量槽;
+  const mid = String((slot0.所选.下沿 + slot0.所选.上沿) / 2);
+  const plo0 = String(slot0.蛋白.下限 + 1);
+  const flo0 = String(slot0.纤维下限 + 1);
+  for (const [m, hm] of [['早餐', '08:00'], ['午餐', '12:00'], ['晚餐', '19:00']]) {
+    ok(mealArgs(dir, m, '一号' + m, [mid, plo0, '40', '5', flo0], ['--发生时间', at('2026-12-01', hm), '--时间来源', '用户说明']), { BWH_NOW: at('2026-12-01', hm === '08:00' ? '08:05' : hm === '12:00' ? '12:05' : '19:05') });
+  }
   // 12-02：一餐正餐 + 一餐加餐 + 深蓝浅蓝 → 正餐数 1；但「今天就这些了」确认了（账本完整 = true）
   ok(mealArgs(dir, '午餐', '只有一餐', ['300', '10', '40', '5', '3'], ['--发生时间', at('2026-12-02', '12:00'), '--时间来源', '用户说明']), { BWH_NOW: at('2026-12-02', '12:05') });
   ok(mealArgs(dir, '加餐', '下午加餐', ['100', '2', '10', '1', '1'], ['--发生时间', at('2026-12-02', '15:00'), '--时间来源', '用户说明']), { BWH_NOW: at('2026-12-02', '15:05') });
   ok(servedArgs(dir, '深蓝', at('2026-12-02', '10:00')), { BWH_NOW: at('2026-12-02', '10:05') });
   ok(servedArgs(dir, '浅蓝', at('2026-12-02', '10:30')), { BWH_NOW: at('2026-12-02', '10:35') });
   ok(['day', 'complete', '--data-dir', dir, '--日期', '2026-12-02', '--完整', 'true'], { BWH_NOW: at('2026-12-02', '21:00') });
-  // 12-03：两餐、不确认 → 照新口径算完整日
+  // 12-03：两餐、不确认 → 三餐口径下不算完整日
   ok(mealArgs(dir, '早餐', '三号的早餐', ['300', '10', '40', '5', '3'], ['--发生时间', at('2026-12-03', '08:00'), '--时间来源', '用户说明']), { BWH_NOW: at('2026-12-03', '08:05') });
   ok(mealArgs(dir, '晚餐', '三号的晚餐', ['400', '20', '50', '10', '6'], ['--发生时间', at('2026-12-03', '19:00'), '--时间来源', '用户说明']), { BWH_NOW: at('2026-12-03', '19:05') });
   const data = viewData(dir).data;
   const byDate = {};
   for (const r of data.近7天.各日) byDate[r.日期] = r;
-  assert.deepStrictEqual([byDate['2026-12-02'].正餐数, byDate['2026-12-02'].够两餐], [1, false], '加餐、深蓝浅蓝不算餐数：只有一餐正餐');
+  assert.deepStrictEqual([byDate['2026-12-01'].正餐数, byDate['2026-12-01'].够三餐], [3, true], '三餐齐就是完整日，不用等确认');
+  assert.deepStrictEqual([byDate['2026-12-02'].正餐数, byDate['2026-12-02'].够三餐], [1, false], '加餐、深蓝浅蓝不算餐数：只有一餐正餐');
   assert.strictEqual(data.账本['2026-12-02'].已摄入.餐数, 2, '账本的餐数照旧把加餐数进去（两个概念分开）');
   assert.strictEqual(data.账本['2026-12-02'].完整, true, '「今天就这些了」的确认照旧生效');
-  assert.deepStrictEqual([byDate['2026-12-03'].正餐数, byDate['2026-12-03'].够两餐], [2, true], '两餐就是完整日，不用等确认');
+  assert.deepStrictEqual([byDate['2026-12-03'].正餐数, byDate['2026-12-03'].够三餐], [2, false], '两餐不算完整日（三餐才算），不用等确认');
   assert.strictEqual(data.账本['2026-12-03'].完整, null, '没确认就是没确认，不跟完整日混');
   const page = renderViewPage(dir);
   const cells = page.ids.week.querySelectorAll('.cell').map((e) => e.className);
-  assert.strictEqual(cells.filter((c) => c === 'cell c-unconf').length, 18, '不够两餐的 6 天 × 三行色格都是不完整底纹');
+  assert.strictEqual(cells.filter((c) => c === 'cell c-unconf').length, 15, '不够三餐的 5 天 × 三行色格都是不完整底纹（12-01 三餐齐画数值格）');
   assert.strictEqual(cells.filter((c) => c === 'cell c-tbd').length, 3, '今天列照旧画占位');
-  assert.ok(page.ids.week.textContent.includes('不完整'), '不到两餐的表头标「不完整」');
+  const d0 = byDate['2026-12-01'];
+  assert.deepStrictEqual(
+    [cells.filter((c) => c === 'cell c-e-' + d0.能量).length, cells.filter((c) => c === 'cell c-p-' + d0.蛋白).length, cells.filter((c) => c === 'cell c-f-' + d0.纤维).length],
+    [1, 1, 1], '完整日的 12-01 按数值画格子（能量 / 蛋白 / 纤维各一格）');
+  assert.ok(page.ids.week.textContent.includes('不完整'), '不到三餐的表头标「不完整」');
   assert.ok(page.ids.week.textContent.includes('正餐打卡'), '第一行是正餐打卡');
 });
 
-// bw plan 只给材料、不下结论；同一组数据输出稳定
-test('bw plan：只给前 6 天的逐日材料、不下结论；同一组数据输出稳定（名字沿用 plan，week 已被周报占用）', (root) => {
+// bw plan 只算事实、不下结论（0.3.16 v1.0 §6.1）；同一组数据输出稳定
+test('bw plan：门槛 3 天完整（早午晚三餐）——不够只回门槛句；够了给五块结构化事实；同一组数据输出稳定（名字沿用 plan，week 已被周报占用）', (root) => {
   const dir = path.join(root, '材料');
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: '2026-12-01T08:00:00+08:00' });
   const slot = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-01'], { BWH_NOW: '2026-12-01T08:00:00+08:00' }).能量槽;
   const plo = slot.蛋白.下限;
   const flo = slot.纤维下限;
+  // 12-01 只有早餐 + 晚餐两餐：三餐口径下不算完整日 → 门槛未到
   ok(mealArgs(dir, '早餐', '一号早餐', ['300', String(plo + 1), '40', '5', String(flo + 1)], ['--发生时间', '2026-12-01T08:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-01T08:05:00+08:00' });
   ok(mealArgs(dir, '晚餐', '一号晚餐', ['400', String(plo + 2), '50', '10', String(flo + 2)], ['--多样性-绿叶克数', '250', '--发生时间', '2026-12-01T19:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-01T19:05:00+08:00' });
   ok(servedArgs(dir, '深蓝', '2026-12-01T15:00:00+08:00'), { BWH_NOW: '2026-12-01T15:05:00+08:00' });
@@ -6928,72 +6958,106 @@ test('bw plan：只给前 6 天的逐日材料、不下结论；同一组数据�
   const m1 = ok(['plan', '--data-dir', dir], { BWH_NOW: '2026-12-03T10:00:00+08:00' });
   const m2 = ok(['plan', '--data-dir', dir], { BWH_NOW: '2026-12-05T23:00:00+08:00' });
   assert.deepStrictEqual(noUser(m2), noUser(m1), '同一个数据目录输出完全一样（今天按数据截止时间，不按当前钟）');
-  for (const k of ['说明', '今天', '依据日期', '各日']) assert.ok(k in m1, '输出里有「' + k + '」');
-  assert.ok(Object.keys(m1).every((k) => ['说明', '今天', '依据日期', '各日', '数据问题', '提示', '用户', '用户数'].includes(k)), '输出只有材料这些字段（外加多用户的用户/用户数）');
+  for (const k of ['说明', '今天', '依据日期', '完整日天数', '完整日', '门槛未到', '还需要', '门槛说明']) assert.ok(k in m1, '输出里有「' + k + '」');
+  assert.ok(Object.keys(m1).every((k) => ['说明', '今天', '依据日期', '完整日天数', '完整日', '门槛未到', '还需要', '门槛说明', '数据问题', '提示', '用户', '用户数'].includes(k)), '门槛未到时输出只有材料这些字段（外加多用户的用户/用户数）');
   assert.strictEqual(m1.今天, '2026-12-02');
-  assert.deepStrictEqual(m1.依据日期, ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'], '前 6 天，不含今天');
-  const row = m1.各日.find((d) => d.日期 === '2026-12-01');
-  assert.deepStrictEqual(Object.keys(row).sort(), ['各餐', '多样性', '日期', '正餐数', '深蓝浅蓝', '三条段', '够两餐'].sort(), '每天一行材料');
-  assert.strictEqual(row.够两餐, true);
-  assert.strictEqual(row.正餐数, 2);
-  assert.deepStrictEqual(Object.keys(row.三条段).sort(), ['能量', '纤维', '蛋白'].sort(), '三条的段在材料里');
-  assert.ok(row.各餐.every((mm) => '时间' in mm && '蛋白' in mm && '膳食纤维' in mm), '每餐的蛋白 / 膳食纤维估算与时间');
-  assert.deepStrictEqual(row.深蓝浅蓝.map((p) => p.产品), ['深蓝'], '深蓝浅蓝打卡的时间和份数');
-  assert.strictEqual(row.多样性.绿叶格, 2.5, '多样性格数');
-  const empty = m1.各日.find((d) => d.日期 === '2026-11-26');
-  assert.deepStrictEqual([empty.正餐数, empty.够两餐], [0, false], '没记录的天也是一行材料');
-  assert.ok(m1.说明.includes('只有材料') && m1.说明.includes('不下结论'), '说明写明只给材料');
+  assert.deepStrictEqual(m1.依据日期, ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'], '最近 7 天、含今天');
+  assert.deepStrictEqual([m1.完整日天数, m1.完整日], [0, []], '12-01 只有两餐，三餐口径下不算完整日');
+  assert.strictEqual(m1.门槛未到, true);
+  assert.strictEqual(m1.还需要, 3);
+  assert.strictEqual(m1.门槛说明, '再记满 3 天完整的记录就能看了');
+  assert.ok(m1.说明.includes('完整 = 早、午、晚三餐都有记录') && m1.说明.includes('不读分析框架'), '说明写明口径和写法');
+  assert.strictEqual('事实' in m1, false, '门槛未到时没有五块事实');
   for (const k of ['周小结', '建议', '小结', '结论']) assert.strictEqual(k in m1, false, '材料里没有「' + k + '」这样的结论字段');
+
+  // 门槛到了：三个完整日 → 五块的结构化事实（能量 / 蛋白 / 膳食纤维 / 多样 / 打卡）
+  const dir2 = path.join(root, '门槛到了');
+  ok(panelProfileArgs(dir2, '减重', '60'), { BWH_NOW: '2026-11-28T08:00:00+08:00' });
+  const slot2 = ok(['ledger', '--data-dir', dir2, '--日期', '2026-11-28'], { BWH_NOW: '2026-11-28T08:00:00+08:00' }).能量槽;
+  const plo2 = slot2.蛋白.下限;
+  const flo2 = slot2.纤维下限;
+  // 一餐是档位下沿的三分之一：三餐加起来正好在减重范围里（事实的三条段按全天算）
+  const mid2 = String(Math.round(slot2.所选.下沿 / 3));
+  for (const d of ['2026-11-28', '2026-11-29', '2026-11-30']) {
+    ok(mealArgs(dir2, '早餐', d + '早餐', [mid2, String(plo2 + 1), '40', '5', String(flo2 + 1)], ['--发生时间', d + 'T08:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: d + 'T08:05:00+08:00' });
+    ok(mealArgs(dir2, '午餐', d + '午餐', [mid2, String(plo2 + 1), '40', '5', String(flo2 + 1)], ['--发生时间', d + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: d + 'T12:05:00+08:00' });
+    ok(mealArgs(dir2, '晚餐', d + '晚餐', [mid2, String(plo2 + 1), '40', '5', String(flo2 + 1)], ['--多样性-绿叶克数', '150', '--发生时间', d + 'T19:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: d + 'T19:05:00+08:00' });
+  }
+  const m3 = ok(['plan', '--data-dir', dir2], { BWH_NOW: '2026-12-01T10:00:00+08:00' });
+  assert.strictEqual(m3.门槛未到, undefined, '门槛到了没有「门槛未到」');
+  assert.deepStrictEqual([m3.完整日天数, m3.完整日], [3, ['2026-11-28', '2026-11-29', '2026-11-30']]);
+  // 「今天」跟数据截止时间走：最新一条记录是 11-30 19:05，窗口 = 11-24～11-30
+  assert.strictEqual(m3.今天, '2026-11-30');
+  const f = m3.事实;
+  assert.deepStrictEqual(Object.keys(f).sort(), ['打卡', '多样', '蛋白', '能量', '膳食纤维'].sort(), '五块的事实都在');
+  assert.deepStrictEqual(Object.keys(f.能量).sort(), ['在范围里', '超出', '没吃够', '明天方向'].sort());
+  assert.strictEqual(f.能量.明天方向, '照常', '三天都在范围里 → 照常');
+  assert.deepStrictEqual(f.能量.在范围里, { 天数: 3, 日期: ['2026-11-28', '2026-11-29', '2026-11-30'] });
+  for (const k of ['蛋白', '膳食纤维']) {
+    assert.deepStrictEqual(Object.keys(f[k]).sort(), ['够了天数', '完整日天数', '缺口天数', '缺口日期', '缺口最常在哪一餐', '带产品句', '产品'].sort());
+    assert.deepStrictEqual([f[k].够了天数, f[k].缺口天数], [3, 0], '三天都够');
+    assert.strictEqual(f[k].带产品句, false);
+  }
+  assert.deepStrictEqual(Object.keys(f.多样).sort(), ['绿叶', '豆制品', '水果多的日子'].sort());
+  assert.deepStrictEqual(Object.keys(f.打卡).sort(), ['没记全的日子'].sort());
+  assert.deepStrictEqual(f.打卡.没记全的日子, ['2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'], '窗口里三餐不齐的日子列在打卡块');
 });
 
-// bw plan add 落盘、页面显示与色标、单位词拒绝、没有完整日只收「打卡」、过期副行变化
-test('bw plan add：六块落盘、页面显示与色标；单位词拒绝；没有完整日只收「打卡」；过期分析副行变化', (root) => {
+// bw plan add 落盘（0.3.16 五块）、页面显示与色标、单位词拒绝、门槛没到只收「打卡」、过期副行变化
+test('bw plan add：五块落盘、页面显示与色标；单位词拒绝；门槛没到只收「打卡」；过期分析副行变化', (root) => {
   const dir = path.join(root, '分析');
-  ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: '2026-12-01T08:00:00+08:00' });
-  const slot = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-02'], { BWH_NOW: '2026-12-02T08:00:00+08:00' }).能量槽;
+  ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: '2026-11-27T08:00:00+08:00' });
+  const slot = ok(['ledger', '--data-dir', dir, '--日期', '2026-11-27'], { BWH_NOW: '2026-11-27T08:00:00+08:00' }).能量槽;
   const plo = slot.蛋白.下限;
   const flo = slot.纤维下限;
-  // 两餐放在 12-01（完整日），12-02 记一条加餐把「今天」推到 12-02 → 前 6 天 = 11-26～12-01，完整日 12-01 在窗口里
-  ok(mealArgs(dir, '早餐', '一号早餐', ['300', String(plo + 1), '40', '5', String(flo + 1)], ['--发生时间', '2026-12-01T08:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-01T08:05:00+08:00' });
-  ok(mealArgs(dir, '晚餐', '一号晚餐', ['400', String(plo + 2), '50', '10', String(flo + 2)], ['--多样性-绿叶克数', '250', '--发生时间', '2026-12-01T19:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-01T19:30:00+08:00' });
-  ok(mealArgs(dir, '加餐', '二号加餐', ['100', '2', '10', '1', '1'], ['--发生时间', '2026-12-02T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-02T12:05:00+08:00' });
-  const evening = { BWH_NOW: '2026-12-02T20:00:00+08:00' };
+  // 三个完整日（三餐齐）放在 11-27～11-29，12-01 记一条加餐把「今天」推到 12-01 → 最近 7 天（含今天）= 11-25～12-01，完整日 3 天、门槛到
+  const lo3 = String(Math.round(slot.所选.下沿 / 3));
+  for (const d of ['2026-11-27', '2026-11-28', '2026-11-29']) {
+    ok(mealArgs(dir, '早餐', d + '早餐', [lo3, String(plo + 1), '40', '5', String(flo + 1)], ['--发生时间', d + 'T08:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: d + 'T08:05:00+08:00' });
+    ok(mealArgs(dir, '午餐', d + '午餐', [lo3, String(plo + 1), '40', '5', String(flo + 1)], ['--发生时间', d + 'T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: d + 'T12:05:00+08:00' });
+    ok(mealArgs(dir, '晚餐', d + '晚餐', [lo3, String(plo + 1), '40', '5', String(flo + 1)], ['--多样性-绿叶克数', '150', '--发生时间', d + 'T19:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: d + 'T19:05:00+08:00' });
+  }
+  ok(mealArgs(dir, '加餐', '二号加餐', ['100', '2', '10', '1', '1'], ['--发生时间', '2026-12-01T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-01T12:05:00+08:00' });
+  const evening = { BWH_NOW: '2026-12-01T20:00:00+08:00' };
   const r = ok(['plan', 'add', '--data-dir', dir,
     '--能量', '前几天大多在减重范围里，明天照这个安排',
     '--蛋白', '[hp]蛋白到目标的日子不少，明天照常随餐补',
     '--膳食纤维', '[rg]有两天没够，明天午晚餐各带一份蔬菜',
-    '--明天的深蓝浅蓝', '深蓝随早餐、浅蓝随晚餐各一份；只是建议，以明天每餐记完时的提示为准',
     '--吃得多样吗', '[hb]绿叶够格数的日子不多，正餐里再加一点，水果放到加餐',
     '--打卡', '[mute]有一天只记了一餐，每餐都拍一下，喝完拍卡'], evening);
-  assert.deepStrictEqual(r.依据日期, ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01']);
-  assert.deepStrictEqual(r.完整日, ['2026-12-01']);
+  assert.deepStrictEqual(r.依据日期, ['2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'], '最近 7 天、含今天');
+  assert.deepStrictEqual(r.完整日, ['2026-11-27', '2026-11-28', '2026-11-29']);
+  assert.strictEqual(r.完整日天数, 3);
   assert.strictEqual(r.文件, 'data/分析.jsonl');
   assert.strictEqual(r.记录.类型, '分析');
+  assert.deepStrictEqual(Object.keys(r.记录.块).sort(), ['能量', '蛋白', '膳食纤维', '吃得多样吗', '打卡'].sort(), '落盘的是五块（「明天的深蓝浅蓝」已并入蛋白和纤维）');
   const data = viewData(dir).data;
-  assert.strictEqual(data.分析.写于, '2026-12-02T20:00:00+08:00');
+  assert.strictEqual(data.分析.写于, '2026-12-01T20:00:00+08:00');
   assert.deepStrictEqual(data.分析.依据日期, r.依据日期);
   const page = renderViewPage(dir);
   assert.ok(page.ids['week-sum-sub'].textContent.includes('助手 20:00 写的'), '副行：助手 HH:MM 写的');
-  assert.ok(page.ids['week-sum-sub'].textContent.includes('某天只记了一餐，不算'), '副行照固定说法');
+  assert.ok(page.ids['week-sum-sub'].textContent.includes('记满 3 天就能看调整建议'), '副行照新门槛的说法');
   const hp = page.ids['week-sum'].querySelectorAll('span.hp');
   assert.ok(hp.some((s) => s.textContent === '蛋白到目标的日子不少，明天照常随餐补'), '行首色标拆掉，整行上色');
+  assert.strictEqual(page.ids['week-sum'].textContent.includes('明天的深蓝浅蓝'), false, '页面上没有「明天的深蓝浅蓝」这一块');
   // 单位词拒绝（脚本侧检查）：命中不写入
   const linesBefore = fs.readFileSync(path.join(ud(dir), 'data', '分析.jsonl'), 'utf8').trim().split('\n').length;
-  fail(['plan', 'add', '--data-dir', dir, '--能量', '明天能量控制在 1500 千卡以内', '--蛋白', '照常', '--膳食纤维', '照常', '--明天的深蓝浅蓝', '照常', '--吃得多样吗', '照常', '--打卡', '照常'], 'unit_word_found', evening);
+  fail(['plan', 'add', '--data-dir', dir, '--能量', '明天能量控制在 1500 千卡以内', '--蛋白', '照常', '--膳食纤维', '照常', '--吃得多样吗', '照常', '--打卡', '照常'], 'unit_word_found', evening);
   assert.strictEqual(fs.readFileSync(path.join(ud(dir), 'data', '分析.jsonl'), 'utf8').trim().split('\n').length, linesBefore, '被拒的没写入');
   // 「打卡」一块不能少；不认识的块拒
-  fail(['plan', 'add', '--data-dir', dir, '--能量', '照常', '--蛋白', '照常', '--膳食纤维', '照常', '--明天的深蓝浅蓝', '照常', '--吃得多样吗', '照常'], 'missing_arg', evening);
+  fail(['plan', 'add', '--data-dir', dir, '--能量', '照常', '--蛋白', '照常', '--膳食纤维', '照常', '--吃得多样吗', '照常'], 'missing_arg', evening);
   fail(['plan', 'add', '--data-dir', dir, '--打卡', '照常', '--体重', '照常'], 'unknown_option', evening);
-  // 没有完整日的数据目录：只收「打卡」，其余五块传了就拒
-  const dir2 = path.join(root, '没有完整日');
+  fail(['plan', 'add', '--data-dir', dir, '--打卡', '照常', '--明天的深蓝浅蓝', '照常'], 'unknown_option', evening);
+  // 门槛没到的数据目录：只收「打卡」，其余四块传了就拒
+  const dir2 = path.join(root, '门槛没到');
   ok(['init', '--data-dir', dir2]);
   fail(['plan', 'add', '--data-dir', dir2, '--能量', '照常', '--打卡', '先从每餐都记起来'], 'no_complete_day');
   const r2 = ok(['plan', 'add', '--data-dir', dir2, '--打卡', '先从每餐都记起来'], { BWH_NOW: '2026-12-03T21:00:00+08:00' });
-  assert.deepStrictEqual(r2.记录.块, { 能量: [], 蛋白: [], 膳食纤维: [], 明天的深蓝浅蓝: [], 吃得多样吗: [], 打卡: ['先从每餐都记起来'] });
+  assert.deepStrictEqual(r2.记录.块, { 能量: [], 蛋白: [], 膳食纤维: [], 吃得多样吗: [], 打卡: ['先从每餐都记起来'] }, '门槛没到只落「打卡」一块，其余四块空数组');
   // 过期：写于早于昨天 → 副行换说法
-  ok(mealArgs(dir, '午餐', '四号的午餐', ['300', String(plo + 1), '40', '5', String(flo + 1)], ['--发生时间', '2026-12-04T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-04T12:05:00+08:00' });
+  ok(mealArgs(dir, '午餐', '四号的午餐', [lo3, String(plo + 1), '40', '5', String(flo + 1)], ['--发生时间', '2026-12-04T12:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-04T12:05:00+08:00' });
   const page2 = renderViewPage(dir);
-  assert.ok(page2.ids['week-sum-sub'].textContent.includes('助手 12.02 写的'), '过期：助手 MM.DD 写的');
+  assert.ok(page2.ids['week-sum-sub'].textContent.includes('助手 12.01 写的'), '过期：助手 MM.DD 写的');
   assert.ok(page2.ids['week-sum-sub'].textContent.includes('已经过了一天，确认今天全天后会更新'));
 });
 
@@ -7130,12 +7194,12 @@ test('标签点击：逐个点六个标签，对应的 .screen 显示、其余�
   }
 });
 
-// 删掉派生重建，逐字节一致（数据里带「分析」和「够两餐」，不带「周对比」「建议」）
-test('重建：删掉派生和健康面板再重建，逐字节一致；数据里带「分析」和「够两餐」，不带「周对比」「建议」', (root) => {
+// 删掉派生重建，逐字节一致（数据里带「分析」和「够三餐」，不带「周对比」「建议」）
+test('重建：删掉派生和健康面板再重建，逐字节一致；数据里带「分析」和「够三餐」，不带「周对比」「建议」', (root) => {
   const dir = path.join(root, '重建');
   ok(panelProfileArgs(dir, '减重', '60'), { BWH_NOW: '2026-12-02T08:00:00+08:00' });
   ok(mealArgs(dir, '早餐', '二号早餐', ['300', '10', '40', '5', '2'], ['--发生时间', '2026-12-02T08:00:00+08:00', '--时间来源', '用户说明']), { BWH_NOW: '2026-12-02T08:05:00+08:00' });
-  // 前 6 天没有完整日 → 分析只写「打卡」一块
+  // 门槛没到（最近 7 天没有三餐齐的日子）→ 分析只写「打卡」一块
   ok(['plan', 'add', '--data-dir', dir, '--打卡', '先从每餐都记起来'], { BWH_NOW: '2026-12-02T21:00:00+08:00' });
   const snapD = readTree(path.join(ud(dir), '派生'));
   const snapH = fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8');
@@ -7146,7 +7210,7 @@ test('重建：删掉派生和健康面板再重建，逐字节一致；数据�
   assert.strictEqual(fs.readFileSync(path.join(dir, '健康面板.html'), 'utf8'), snapH, '重建的外壳逐字一致');
   const data = viewData(dir).data;
   assert.ok(data.分析 && data.分析.块, '「分析」在查看页数据里');
-  assert.ok(data.近7天.各日.every((r) => typeof r.够两餐 === 'boolean'), '近 7 天每行带「够两餐」');
+  assert.ok(data.近7天.各日.every((r) => typeof r.够三餐 === 'boolean'), '近 7 天每行带「够三餐」');
   assert.strictEqual('周对比' in data, false, '数据里没有「周对比」');
   assert.strictEqual('建议' in data, false, '数据里没有「建议」');
 });

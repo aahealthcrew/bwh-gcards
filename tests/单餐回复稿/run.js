@@ -310,7 +310,9 @@ test('速查文本：有「照抄 回复稿」那段；产品卡同步；帮助�
   assert.ok(!速查.includes('不改写、不删段'), '旧的「删段」说法换掉了');
   assert.ok(!速查.includes('advice add'), '速查不再提 advice add');
   const 产品卡 = readSkill('project/产品卡.md');
-  assert.ok(产品卡.includes('照抄 `回复稿`'), '产品卡也改成照抄回复稿');
+  // 0.3.16 起产品回复不带回复稿（v1.0 §4.2：记了一份、记在几点、不对可以改）——产品卡不再有「照抄 回复稿」
+  assert.ok(!产品卡.includes('照抄 `回复稿`'), '产品卡不再承诺照抄回复稿（产品回复没有回复稿）');
+  assert.ok(产品卡.includes('回复里**没有**「全天蛋白还没到目标」这类全天状态行'), '产品卡写明回复不带全天状态行');
   const bwSrc = fs.readFileSync(P.join(h.SKILL_DIR, 'scripts', 'bw.js'), 'utf8');
   assert.ok(bwSrc.includes('回复稿'), 'bw.js 帮助写了回复稿');
   const skill = readSkill('SKILL.md');

@@ -599,14 +599,14 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
         <span><span class="cell c-p-met"></span> 蛋白到目标</span>
         <span><span class="cell c-p-over"></span> 蛋白超过上限</span>
         <span><span class="cell c-f-met"></span> 膳食纤维够了</span>
-        <span><span class="cell c-unconf"></span> 不到两餐，不算完整日</span>
+        <span><span class="cell c-unconf"></span> 不到三餐，不算完整日</span>
         <span><span class="cell c-tbd"></span> 今天还没结束</span>
       </div>
     </div>
     <div class="px-panel sec">
       <div class="px-panel__title"><span class="px-t2">明天怎么调整</span><span class="mute" id="week-sum-sub"></span></div>
       <div id="week-sum" class="plan"></div>
-      <p class="mute explain">这段是你自己的 AI 助手按固定框架写的：只看完整日；能量看在不在减重范围，蛋白、膳食纤维看总量和时间，给出明天的深蓝浅蓝建议；绿叶蔬菜、豆制品不够就在正餐加，水果放到加餐；鼓励多打卡。面板只显示，不自己算。</p>
+      <p class="mute explain">这段是你自己的 AI 助手写的：只看最近 7 天里的完整日（早午晚三餐都有记录）；能量看在不在减重范围，蛋白、膳食纤维看总量和时间，不够的时候可以从饭菜里补，也可以选一份深蓝、浅蓝；绿叶蔬菜、豆制品不够就在正餐加，水果放到加餐；鼓励多打卡。面板只显示，不自己算。</p>
     </div>
   </section>
 
@@ -1900,18 +1900,25 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     var seen = {};
     notes.forEach(function (n) { if (!seen[n]) { seen[n] = 1; notesBox.appendChild(el('p', null, n)); } });
 
-    // 接下来怎么吃：脚本晚餐后窗口写的最新一条；行是空的（或没有）就整块不显示
+    // 接下来怎么吃（v1.0 §6.2）：每记一餐脚本重新生成的最新一条；副标题「根据 HH:MM X餐之后的记录」
+    // 由 view 层拼好放在数据里。行只针对还不够的项（最多 2 行，只写食物类别和份数，不出产品）；
+    // 记了但行是空的（蛋白纤维都在、只有能量没到位）整块隐藏（空行隐藏）；
+    // 当天还没有落盘记录时显示空态句。
     var adv = (D.饮食建议 || {})[today] || null;
     var rows = adv && adv.行 ? adv.行 : [];
     var box = $('advice-box');
+    var linesBox = $('advice-lines');
+    linesBox.textContent = '';
     if (rows.length) {
       box.hidden = false;
-      $('advice-time').textContent = '助手 ' + clock(adv.建议时间) + ' 的建议 · 今天还剩：' + ((adv.今天还剩 || []).join('、') || '无');
-      var linesBox = $('advice-lines');
-      linesBox.textContent = '';
+      $('advice-time').textContent = adv.副标题 || '';
       rows.forEach(function (line) { linesBox.appendChild(adviceNode(line, 'p')); });
-    } else {
+    } else if (adv) {
       box.hidden = true;
+    } else {
+      box.hidden = false;
+      $('advice-time').textContent = '';
+      linesBox.appendChild(el('p', 'mute', '记完第一餐后这里会给出建议'));
     }
 
     // 今天的记录：按发生时间一条一格，末尾补 2 个空格；悬停看明细（不看千卡）
@@ -2315,7 +2322,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
   }
 
   // ---------- 近 7 天（开关打开才显示这一页；格子类由脚本的状态映射来，页面不自己判断）。
-  // 完整日 = 至少两次正餐打卡：口径看脚本给的「够两餐」，和「今天就这些了」的完整确认分开。
+  // 完整日 = 早、午、晚三餐都有记录（0.3.16 起，v1.0 §6.1）：口径看脚本给的「够三餐」，和「今天就这些了」的完整确认分开。
   // 正餐 = 早餐 / 午餐 / 晚餐（早午餐这类正餐说法在数据里落在这三值之一），加餐、深蓝浅蓝不算。
   var MAIN_MEALS = ['早餐', '午餐', '晚餐'];
   function dayMealCount(ledgerDay) {
@@ -2342,19 +2349,19 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       head.appendChild(th);
     });
     table.appendChild(head);
-    // 第一行「正餐打卡」：每天的餐数；不到两餐的数用 mute
+    // 第一行「正餐打卡」：每天的餐数；不到三餐的数用 mute
     var mealsRow = el('tr');
     mealsRow.appendChild(el('th', 'rh', '正餐打卡'));
     rows.forEach(function (d) {
       // 旧派生文件没有「正餐数」这一列：画「—」，不上 mute
-      mealsRow.appendChild(el('td', d.正餐数 !== undefined && d.正餐数 < 2 ? 'mute' : null, d.正餐数 === undefined ? '—' : String(d.正餐数)));
+      mealsRow.appendChild(el('td', d.正餐数 !== undefined && d.正餐数 < 3 ? 'mute' : null, d.正餐数 === undefined ? '—' : String(d.正餐数)));
     });
     table.appendChild(mealsRow);
-    // 旧派生文件没有「够两餐」：完整日兜底按旧字段「确认」算（新数据都有「够两餐」）
-    function ok2(d) { return d.够两餐 !== undefined ? d.够两餐 : !!d.确认; }
+    // 旧派生文件没有「够三餐」：完整日兜底按旧字段「够两餐」（0.3.15 及更早）再兜底「确认」算（新数据都有「够三餐」）
+    function ok2(d) { return d.够三餐 !== undefined ? d.够三餐 : d.够两餐 !== undefined ? d.够两餐 : !!d.确认; }
     function cellCls(kindKey, v, d) {
       if (d.是今天) return 'c-tbd';
-      if (!ok2(d)) return 'c-unconf'; // 不到两餐的日子画不完整底纹（不再看「有没有确认全天」；旧数据兜底看「确认」）
+      if (!ok2(d)) return 'c-unconf'; // 不到三餐的日子画不完整底纹（不再看「有没有确认全天」；旧数据兜底看「够两餐」「确认」）
       if (v === null || v === undefined) return 'c-tbd';
       if (kindKey === 'e') return 'c-e-' + v; // in / low / slow（过了减重线）/ over
       if (v === 'no') return 'c-no';
@@ -2399,7 +2406,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     countRow('豆制品', '豆制品格');
 
     // 「明天怎么调整」：助手按固定框架写好放进数据（page.分析），
-    // 面板只显示最近一条，不自己算。六块固定顺序，小标题颜色：蛋白 hp、膳食纤维 rg、多样性 hb、其余 dim；
+    // 面板只显示最近一条，不自己算。五块固定顺序（0.3.16 起，v1.0 §6.1；原「明天的深蓝浅蓝」并入蛋白和纤维），小标题颜色：蛋白 hp、膳食纤维 rg、多样性 hb、其余 dim；
     // 行首带 [hp] / [rg] / [hb] / [mute] / [dim] 色标的整行上色。
     var sum = $('week-sum');
     sum.textContent = '';
@@ -2421,13 +2428,13 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     if (wroteDay && wroteDay < yesterday) {
       $('week-sum-sub').textContent = '助手 ' + md(wroteDay) + ' 写的 · 已经过了一天，确认今天全天后会更新';
     } else {
-      $('week-sum-sub').textContent = '助手 ' + clock(a8.写于) + ' 写的 · 看前 6 天里的完整日（至少两餐打卡）· 某天只记了一餐，不算';
+      $('week-sum-sub').textContent = '助手 ' + clock(a8.写于) + ' 写的 · 看最近 7 天里的完整日（早午晚三餐都有记录）· 记满 3 天就能看调整建议';
     }
-    var BLOCKS = [['能量', 'dim'], ['蛋白', 'hp'], ['膳食纤维', 'rg'], ['明天的深蓝浅蓝', 'dim'], ['吃得多样吗', 'hb'], ['打卡', 'dim']];
+    var BLOCKS = [['能量', 'dim'], ['蛋白', 'hp'], ['膳食纤维', 'rg'], ['吃得多样吗', 'hb'], ['打卡', 'dim']];
     var 块 = a8.块 || {};
     BLOCKS.forEach(function (b8) {
       var lines = 块[b8[0]];
-      if (!lines || !lines.length) return; // 完整日为 0 时只有「打卡」一块有内容
+      if (!lines || !lines.length) return; // 门槛没到时只有「打卡」一块有内容
       var sub8 = el('span', b8[1], b8[0]);
       sum.appendChild(sub8);
       var div8 = el('div');
@@ -2579,10 +2586,10 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     renderNav($('search').value.trim());
     $('day-title').textContent = date ? md(date) + ' ' + (date === today ? '今天' : weekdayOf(date)) : '';
     var ledger = (D.账本 || {})[date] || {};
-    // 正餐数（口径同近 7 天的「够两餐」）：正餐 = 早餐 / 午餐 / 晚餐，加餐、深蓝浅蓝不算
+    // 正餐数（口径同近 7 天的「够三餐」）：正餐 = 早餐 / 午餐 / 晚餐，加餐、深蓝浅蓝不算
     var mealsCount = dayMealCount(ledger);
-    // 副行：今天还没结束 / 完整日 / 不到两餐，不算完整日
-    $('day-sub').textContent = !date ? '' : date === today ? '今天还没结束' : mealsCount >= 2 ? '完整日' : '不到两餐，不算完整日';
+    // 副行：今天还没结束 / 完整日 / 不到三餐，不算完整日
+    $('day-sub').textContent = !date ? '' : date === today ? '今天还没结束' : mealsCount >= 3 ? '完整日' : '不到三餐，不算完整日';
     var box = $('day');
     box.textContent = '';
     if (!date) { box.appendChild(el('p', 'empty', '还没有记录')); return; }
@@ -2747,7 +2754,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
 
   // ---------- 说明页：近 7 天那条照当前实际写 ----------
   $('about-week').textContent = base.近7天启用
-    ? '「近 7 天」打开时显示最近七天的状态和「明天怎么调整」；完整日 = 至少两餐打卡，不到两餐的日子不评。'
+    ? '「近 7 天」打开时显示最近七天的状态和「明天怎么调整」；完整日 = 早午晚三餐都有记录，不到三餐的日子不评。'
     : '「近 7 天」还没打开。';
 
   // ---------- 头像 ----------
