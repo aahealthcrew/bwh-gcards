@@ -123,6 +123,33 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
    claude plugin install bwh-blueweight@bwh-gcards
    ```
 
+**网络较慢、安装或更新超时？**（典型报错：`Git clone timed out after 120s`）
+
+1. **先放宽 git 超时，再安装或更新。** 在执行安装命令的**同一个终端窗口**里设置（600000 即 600 秒，只对当前窗口有效）：
+
+   ```
+   # macOS / Linux（bash / zsh）
+   export CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=600000
+
+   # Windows（PowerShell）
+   $env:CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS = "600000"
+
+   # Windows（cmd.exe）
+   set CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=600000
+   ```
+
+   设好后重试：首次安装重跑上面两条安装命令；更新执行 `claude plugin update bwh-blueweight`。
+2. **更新报错时，先重试更新，不要卸载后重装。** 超时失败的更新之后直接重装，可能从旧缓存装回旧版本，而且提示看起来是安装成功。
+3. **装完或更新完，核对版本号。** 执行 `claude plugin list`，看 `bwh-blueweight` 的 Version 是否等于最新发布版本（版本号见仓库的版本 tag，如 `v0.3.16`）。**不一致就是没装上 / 没更新成功**，回到第 1 点设好超时再重试。
+4. **还是装不上，可下载 zip 手动安装。** 打开仓库页面 <https://github.com/aahealthcrew/bwh-gcards> ，选 **Code → Download ZIP**（或直接下载 <https://github.com/aahealthcrew/bwh-gcards/archive/refs/heads/main.zip>），把压缩包解压到一个长期保留的位置（插件会一直从这个文件夹运行，装好后不要删除、不要移动），然后执行（路径换成实际解压位置）：
+
+   ```
+   claude plugin marketplace add <解压出的 bwh-gcards-main 文件夹的路径>
+   claude plugin install bwh-blueweight@bwh-gcards
+   ```
+
+   以后升级：下载新 zip 解压到新文件夹，先执行 `claude plugin marketplace remove bwh-gcards`，再重复上面两条命令，并按第 3 点核对版本号。重装不动你的健康记录（数据在 `~/BWH健康记录`）。方式 2 的用户也可以用同一个 zip：解压后按方式 2 复制 `plugins/bwh-blueweight/skills/bwh-blueweight/` 整个文件夹。
+
 **前提**：本机有 Node.js 18 或更高（记录脚本只用 Node 自带模块，没有 npm 依赖）。
 
 **装好以后**：按所用助手的方式刷新技能或新开一个对话，然后说一句「装好了」开始建档。
@@ -253,6 +280,33 @@ For users and for AI assistants: pick any one of the three methods below.
    claude plugin marketplace add aahealthcrew/bwh-gcards
    claude plugin install bwh-blueweight@bwh-gcards
    ```
+
+**Slow network, or install/update times out?** (typical error: `Git clone timed out after 120s`)
+
+1. **Raise the git timeout first, then install or update.** Set it in the **same terminal window** you run the install commands in (600000 = 600 seconds; it only applies to that window):
+
+   ```
+   # macOS / Linux (bash / zsh)
+   export CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=600000
+
+   # Windows (PowerShell)
+   $env:CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS = "600000"
+
+   # Windows (cmd.exe)
+   set CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=600000
+   ```
+
+   Then retry: for a fresh install, rerun the two install commands above; for an update, run `claude plugin update bwh-blueweight`.
+2. **If an update fails, retry the update — do not uninstall and reinstall.** Reinstalling right after a timed-out update can bring back an old version from a stale cache, and the message can still look like a successful install.
+3. **Always verify the version after installing or updating.** Run `claude plugin list` and check that the Version of `bwh-blueweight` matches the latest release (see the repo's version tags, e.g. `v0.3.16`). **A mismatch means the install or update did not succeed** — set the timeout as in step 1 and retry.
+4. **If it still won't install, install manually from a zip.** Open the repo page <https://github.com/aahealthcrew/bwh-gcards>, choose **Code → Download ZIP** (or download <https://github.com/aahealthcrew/bwh-gcards/archive/refs/heads/main.zip> directly), and unzip it to a location you will keep (the plugin keeps running from that folder — do not delete or move it afterwards). Then run (adjust the path to where you unzipped it):
+
+   ```
+   claude plugin marketplace add <path to the unzipped bwh-gcards-main folder>
+   claude plugin install bwh-blueweight@bwh-gcards
+   ```
+
+   To upgrade later: download the new zip, unzip it to a new folder, run `claude plugin marketplace remove bwh-gcards` first, then repeat the two commands above and verify the version as in step 3. Reinstalling does not touch your health records (they live in `~/BWH健康记录`). Method 2 users can use the same zip: unzip it and copy the whole `plugins/bwh-blueweight/skills/bwh-blueweight/` folder as described in method 2.
 
 **Requirement**: Node.js 18 or later on your computer (the logging script only uses Node's built-in modules; no npm dependencies).
 
