@@ -252,9 +252,11 @@ test('onboard：减重且没选档 → 不写，返回 bw pace 的问话和档�
     const dir = path.join(root, 'data');
     const d = slim(onboardArgs(['--data-dir', dir])).json.data;
     assert.strictEqual(d.写入, false);
-    assert.ok(Array.isArray(d.问话) && d.问话.length === 4, '问话应当是三档加末行');
-    assert.strictEqual(d.问话[3], '之后随时可以改。');
-    assert.deepStrictEqual(d.档.map((x) => x.字母), ['A', 'B', 'C']);
+    // 女 173cm / 68kg（BMI < 24）有规律运动在新系数 28 下 E1=1904（原 30 为 2040），极速减重窄于最小档宽，按原 mergeNarrow 规则并入加速减重
+    assert.ok(Array.isArray(d.问话) && d.问话.length === 3, '问话应当是剩余两档加末行');
+    assert.strictEqual(d.问话[2], '之后随时可以改。');
+    assert.deepStrictEqual(d.档.map((x) => x.字母), ['A', 'B']);
+    assert.deepStrictEqual(d.档.map((x) => x.档名), ['正常减重', '加速减重']);
     assert.ok(!fs.existsSync(path.join(root, 'data', '用户.json')), '没选档时不该建用户');
     // 答了 A（照「档」对照传档名）→ 这次写入
     const d2 = okSlim(onboardArgs(['--所选档', '正常减重', '--data-dir', dir]));

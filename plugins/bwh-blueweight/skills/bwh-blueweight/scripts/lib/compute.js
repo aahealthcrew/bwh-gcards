@@ -739,7 +739,7 @@ function paceCmd(ctx, opts) {
     return { 方向: '维持或增重', 说明: '目标体重不低于当前体重：不出三档，由助手问用户想维持还是增重。' };
   }
   const calc = targets.loadCalc(ctx.skillDir);
-  const t = targets.computeTargets({ 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 目标方向: '减重' }, calc);
+  const t = targets.computeTargets({ 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 活动系数: calc.活动系数[activity], 目标方向: '减重' }, calc);
   if (!t.可用) return { 方向: null, 说明: t.提示 };
   if (t.没有减重空间) {
     return { 方向: '减重', 没有减重空间: true, 说明: t.提示 || '按你现在的活动量，减重空间很小，建议先增加活动。' };

@@ -340,6 +340,18 @@ function main() {
     } catch (e) { pendingLog = null; /* 备日志失败绝不影响命令结果 */ }
   }
   // 写入成功才走到这里（写入失败在 def.run 里抛错）。重建失败不往外抛，只在返回里标出来：记录已经写进 data/。
+  // 老用户升级：本次写命令落库后若当前档案仍未锁定新活动系数，追加一条迁移快照并把一次升级说明句并进返回（第一次写带、以后不带）。
+  if (def.权限 === '写' && cmd.name !== 'init' && cmd.name !== 'user new' && cmd.name !== 'user delete' && ctx.dataDir && data && typeof data === 'object' && data.升级提示 === undefined) {
+    try {
+      const mig = write.ensureCoefficientMigration(ctx);
+      if (mig && mig.升级提示) {
+        const merged = Object.assign({}, data, { 升级提示: mig.升级提示 });
+        if (Array.isArray(data.回复稿)) merged.回复稿 = [mig.升级提示].concat(data.回复稿);
+        else if (typeof data.回复稿 === 'string' && data.回复稿) merged.回复稿 = mig.升级提示 + '\n' + data.回复稿;
+        data = merged;
+      }
+    } catch (e) { /* 迁移说明失败不影响已写入的数据 */ }
+  }
   // 「用户」以命令自己的返回为准（export --用户 / user delete 指的不是当前用户），命令没给才补当前用户。
   const withUser = (rootDir && def.权限 !== '无')
     ? Object.assign({}, data, {

@@ -17,8 +17,13 @@ function person(sex, height, weight, activity, extra) {
   }, extra || {});
 }
 
-test('课程例：女 160 cm、75 kg、有规律运动。极速窄档并入加速', () => {
-  const r = targets.computeTargets(person('女', 160, 75, '有规律运动'), calc);
+// 持久化老快照（从 档案.jsonl 读出、类型为「档案」且没有「活动系数」字段）走历史 25/30 计算
+function legacyPerson(sex, height, weight, activity, extra) {
+  return person(sex, height, weight, activity, Object.assign({ 类型: '档案' }, extra || {}));
+}
+
+test('课程例：女 160 cm、75 kg、有规律运动。极速窄档并入加速（老快照系数 30）', () => {
+  const r = targets.computeTargets(legacyPerson('女', 160, 75, '有规律运动'), calc);
   assert.strictEqual(r.可用, true);
   assert.strictEqual(r.人群, '肥胖');
   assert.strictEqual(r.计算体重, 60);
@@ -66,8 +71,8 @@ test('极端例：男 190 cm、180 kg。最大缺口先于合并，极速不再�
   assert.strictEqual(r.档位.正常减重.上沿, 2500);
 });
 
-test('极端例：女 150 cm、63 kg、系数 25。加速窄于 150，并入正常，正常下沿停在 1200', () => {
-  const r = targets.computeTargets(person('女', 150, 63, '没有规律运动'), calc);
+test('极端例：女 150 cm、63 kg、老快照系数 25。加速窄于 150，并入正常，正常下沿停在 1200', () => {
+  const r = targets.computeTargets(legacyPerson('女', 150, 63, '没有规律运动'), calc);
   assert.strictEqual(r.平衡热量, 1575);
   assert.strictEqual(r.是否封顶, false);
   assert.deepStrictEqual([r.档位.体重维持.下沿, r.档位.体重维持.上沿], [1525, 1625]);
@@ -76,8 +81,8 @@ test('极端例：女 150 cm、63 kg、系数 25。加速窄于 150，并入正�
   assert.strictEqual(r.档位.正常减重.上沿, 1525);
 });
 
-test('极端例：男 175 cm、90 kg、系数 25。正常和加速与分档表一致，极速下沿被宏量底线抬起', () => {
-  const r = targets.computeTargets(person('男', 175, 90, '没有规律运动'), calc);
+test('极端例：男 175 cm、90 kg、老快照系数 25。正常和加速与分档表一致，极速下沿被宏量底线抬起', () => {
+  const r = targets.computeTargets(legacyPerson('男', 175, 90, '没有规律运动'), calc);
   assert.strictEqual(r.平衡热量, 2150);
   assert.deepStrictEqual([r.档位.正常减重.下沿, r.档位.正常减重.上沿], [1720, 2100]);
   assert.deepStrictEqual([r.档位.加速减重.下沿, r.档位.加速减重.上沿], [1500, 1720]);
@@ -86,14 +91,47 @@ test('极端例：男 175 cm、90 kg、系数 25。正常和加速与分档表�
   assert.strictEqual(r.档位.极速减重.上沿, 1500);
 });
 
-test('女 150 cm、45 kg、系数 25：平衡热量是 1125，不是低于下限；减重档宽度不够，不给', () => {
-  const r = targets.computeTargets(person('女', 150, 45, '没有规律运动'), calc);
+test('女 150 cm、45 kg、老快照系数 25：平衡热量是 1125，不是低于下限；减重档宽度不够，不给', () => {
+  const r = targets.computeTargets(legacyPerson('女', 150, 45, '没有规律运动'), calc);
   assert.strictEqual(r.平衡热量, 1125);
   assert.ok(r.平衡热量 > r.不健康线);
   assert.strictEqual(r.档位.正常减重, undefined);
   assert.strictEqual(r.档位.加速减重, undefined);
   assert.strictEqual(r.档位.极速减重, undefined);
   assert.ok(r.提示 && r.提示.includes('建议先增加活动'));
+});
+
+test('新系数 24/28 下的极端例：75kg 规律 2100 恰好不封；63kg 新 24 极速留 1021.25 下沿；90kg 封 2150；45kg 仍无减重档', () => {
+  const course = targets.computeTargets(person('女', 160, 75, '有规律运动'), calc);
+  assert.strictEqual(course.系数, 28);
+  assert.strictEqual(course.平衡热量, 2100);
+  assert.strictEqual(course.是否封顶, false); // 75 × 28 = 2100，等于上端不算超过
+  assert.deepStrictEqual([course.档位.正常减重.下沿, course.档位.正常减重.上沿], [1680, 2050]);
+  assert.deepStrictEqual([course.档位.加速减重.下沿, course.档位.加速减重.上沿], [1100, 1680]);
+  assert.strictEqual(course.档位.极速减重, undefined);
+
+  const f63 = targets.computeTargets(person('女', 150, 63, '没有规律运动'), calc);
+  assert.strictEqual(f63.系数, 24);
+  assert.strictEqual(f63.平衡热量, 1512);
+  assert.deepStrictEqual([f63.档位.体重维持.下沿, f63.档位.体重维持.上沿], [1462, 1562]);
+  assert.strictEqual(f63.档位.加速减重, undefined);
+  assert.deepStrictEqual([f63.档位.正常减重.下沿, f63.档位.正常减重.上沿], [1200, 1462]);
+  assert.deepStrictEqual([f63.档位.极速减重.下沿, f63.档位.极速减重.上沿], [1021.25, 1200]);
+
+  const m90 = targets.computeTargets(person('男', 175, 90, '没有规律运动'), calc);
+  assert.strictEqual(m90.平衡热量, 2150); // 90 × 24 = 2160，封顶到 2150
+  assert.strictEqual(m90.是否封顶, true);
+  assert.deepStrictEqual([m90.档位.正常减重.下沿, m90.档位.正常减重.上沿], [1720, 2100]);
+  assert.deepStrictEqual([m90.档位.加速减重.下沿, m90.档位.加速减重.上沿], [1500, 1720]);
+  assert.deepStrictEqual([m90.档位.极速减重.下沿, m90.档位.极速减重.上沿], [1212.5, 1500]);
+
+  const f45 = targets.computeTargets(person('女', 150, 45, '没有规律运动'), calc);
+  assert.strictEqual(f45.平衡热量, 1080);
+  assert.ok(f45.平衡热量 > f45.不健康线);
+  assert.strictEqual(f45.档位.正常减重, undefined);
+  assert.strictEqual(f45.档位.加速减重, undefined);
+  assert.strictEqual(f45.档位.极速减重, undefined);
+  assert.ok(f45.提示 && f45.提示.includes('建议先增加活动'));
 });
 
 // ---------- 两条专门的验收：课程例子、档位顺序 ----------
@@ -103,11 +141,11 @@ const EPS = 1e-6;
 const LOSS_BANDS = ['极速减重', '加速减重', '正常减重'];
 
 // 课程例：计算结果和课上的例子逐项一致。
-// 例子是课上的那一位：女、身高 1 米 6、75 公斤；系数 30。
+// 例子是课上的那一位：女、身高 1 米 6、75 公斤；现行活动系数 28（75 × 28 = 2100 正好到表 1 上端，各档区间与课程一致）。
 // 断言里等号右边的数都是课上原样写的，哪一行写在断言上面。出处：课程讲义（07 讲、09 讲）。
 // 课上另有两个数卡片没有照用，这里只对配置、不写课上的数：热量下限（09 讲第 24 行）、
 // 膳食纤维（09 讲第 30 行）。
-test('课程例子逐项对得上：女 160 cm、75 kg、系数 30', (root) => {
+test('课程例子逐项对得上：女 160 cm、75 kg、现行系数 28', (root) => {
   const r = targets.computeTargets(person('女', 160, 75, '有规律运动'), calc);
   // 07 讲第 32 行：理想体重大约是 55 公斤（身高厘米数减 105）；实际体重 75 公斤，超重 20 公斤
   assert.strictEqual(r.理想体重, 55);
@@ -118,7 +156,7 @@ test('课程例子逐项对得上：女 160 cm、75 kg、系数 30', (root) => {
   // 07 讲第 28 行：肥胖人群按调整体重计算
   assert.strictEqual(r.人群, '肥胖');
   assert.strictEqual(r.计算体重, 60);
-  assert.strictEqual(r.系数, 30);
+  assert.strictEqual(r.系数, 28);
   // 07 讲第 32 行：按每公斤 1.5 到 2.0 克算，每天的蛋白质目标大约是 90 到 120 克
   assert.deepStrictEqual([r.蛋白.下限, r.蛋白.上限], [90, 120]);
   // 07 讲第 34 行：四个摄入点，三餐再加睡前；每个点每公斤调整体重 0.4 到 0.5 克，一个点就是 24 到 30 克
@@ -218,16 +256,18 @@ test('档位顺序：各极端例子（个头体重的上下极、含课程例�
     ['女', 150, 45, '没有规律运动']    // 没有减重空间的那一位
   ];
   for (const [sex, height, weight, activity] of examples) {
-    const r = targets.computeTargets(person(sex, height, weight, activity), calc);
-    const who = `${sex} ${height} cm、${weight} kg、${activity}`;
-    assert.deepStrictEqual(orderProblems(r), [], who);
-    // 各餐节点的能量是所选档乘三餐比；睡前不单列能量
-    if (r.所选) {
-      for (const meal of ['早餐', '午餐', '晚餐']) {
-        const ratio = calc.三餐比[meal];
-        assert.deepStrictEqual(r.节点[meal].能量, { 下沿: r.所选.下沿 * ratio, 上沿: r.所选.上沿 * ratio }, who + ' ' + meal);
+    for (const legacy of [false, true]) {
+      const r = targets.computeTargets(legacy ? legacyPerson(sex, height, weight, activity) : person(sex, height, weight, activity), calc);
+      const who = `${sex} ${height} cm、${weight} kg、${activity}（${legacy ? '老快照' : '现行'}）`;
+      assert.deepStrictEqual(orderProblems(r), [], who);
+      // 各餐节点的能量是所选档乘三餐比；睡前不单列能量
+      if (r.所选) {
+        for (const meal of ['早餐', '午餐', '晚餐']) {
+          const ratio = calc.三餐比[meal];
+          assert.deepStrictEqual(r.节点[meal].能量, { 下沿: r.所选.下沿 * ratio, 上沿: r.所选.上沿 * ratio }, who + ' ' + meal);
+        }
+        assert.strictEqual(r.节点.睡前.能量, null, who);
       }
-      assert.strictEqual(r.节点.睡前.能量, null, who);
     }
   }
 });
@@ -268,31 +308,35 @@ test('档位顺序：全网格扫描（身高 140 到 200 cm、BMI 18 到 52、�
   let people = 0;
   let excused = 0;
   const seen = {};
-  for (const sex of ['女', '男']) {
-    for (const activity of ['没有规律运动', '有规律运动']) {
-      for (let height = 140; height <= 200; height++) {
-        for (let bmi = 18; bmi <= 52; bmi += 0.25) {
-          const weight = Math.round(bmi * Math.pow(height / 100, 2) * 100) / 100;
-          const r = targets.computeTargets({ 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 目标方向: '减重' }, calc);
-          people += 1;
-          const who = `${sex} ${height} cm、${weight} kg、${activity}：${bandText(r)}`;
-          const problems = orderProblems(r);
-          const hits = knownGaps(r, sex);
-          for (const k of hits) seen[k] = true;
-          if (problems.length) {
-            // 乱了一定要说得出是哪一处已知原因
-            assert.ok(hits.length, '这个人的档位乱了，但不属于已知的三处：' + who + '；' + problems.join('、'));
-            // 这一处已经处理过（开关是 false）的，不许再乱
-            assert.ok(hits.some((k) => KNOWN_GAPS[k]), '这一处已经处理过，档位还乱：' + who + '；' + problems.join('、'));
-            excused += 1;
+  for (const legacy of [false, true]) {
+    for (const sex of ['女', '男']) {
+      for (const activity of ['没有规律运动', '有规律运动']) {
+        for (let height = 140; height <= 200; height++) {
+          for (let bmi = 18; bmi <= 52; bmi += 0.25) {
+            const weight = Math.round(bmi * Math.pow(height / 100, 2) * 100) / 100;
+            const p = { 性别: sex, 身高: height, 当前体重: weight, 活动档: activity, 目标方向: '减重' };
+            if (legacy) p.类型 = '档案';
+            const r = targets.computeTargets(p, calc);
+            people += 1;
+            const who = `${sex} ${height} cm、${weight} kg、${activity}（${legacy ? '老快照' : '现行'}）：${bandText(r)}`;
+            const problems = orderProblems(r);
+            const hits = knownGaps(r, sex);
+            for (const k of hits) seen[k] = true;
+            if (problems.length) {
+              // 乱了一定要说得出是哪一处已知原因
+              assert.ok(hits.length, '这个人的档位乱了，但不属于已知的三处：' + who + '；' + problems.join('、'));
+              // 这一处已经处理过（开关是 false）的，不许再乱
+              assert.ok(hits.some((k) => KNOWN_GAPS[k]), '这一处已经处理过，档位还乱：' + who + '；' + problems.join('、'));
+              excused += 1;
+            }
+            // 命中了已知的一处，档位却齐了：这一处可能已经修好，把开关改成 false
+            if (hits.length) assert.ok(problems.length, '命中了已知的一处，档位却是齐的：' + who);
           }
-          // 命中了已知的一处，档位却齐了：这一处可能已经修好，把开关改成 false
-          if (hits.length) assert.ok(problems.length, '命中了已知的一处，档位却是齐的：' + who);
         }
       }
     }
   }
-  assert.strictEqual(people, 2 * 2 * 61 * 137);
+  assert.strictEqual(people, 2 * 2 * 2 * 61 * 137);
   // 三处都真的扫到了；被放行的只是一小部分人（现在不到一成），放行的范围不许悄悄变大
   assert.deepStrictEqual(Object.keys(seen).sort(), [...keys].sort());
   assert.ok(excused > 0);
@@ -454,6 +498,136 @@ test('默认健康面板不出现周对比', (root) => {
   assert.strictEqual(page.js.includes('周对比'), false, '数据文件里也没有周对比');
   assert.ok(page.html.includes('这一天的三条'), '三条块在（叫「这一天的三条」，画法与今天页同款）');
   assert.strictEqual(Object.prototype.hasOwnProperty.call(page.data, '周对比'), false);
+});
+
+// ---------- 活动系数 24 / 28（定义 5.2.2） ----------
+
+test('活动系数 24/28：新快照四人表平衡热量、老快照无活动系数字段按 25/30 与历史封顶表', () => {
+  const rows = [
+    ['女', 160, 70, 1680, 1960, 1700, 2100],
+    ['女', 160, 55, 1320, 1540, 1375, 1650],
+    ['男', 175, 85, 2040, 2380, 2125, 2550],
+    ['女', 160, 80, 1700, 2100, 1700, 2100] // 两档都封顶：不变
+  ];
+  for (const [sex, height, weight, e24, e28, e25, e30] of rows) {
+    const who = `${sex} ${height} cm、${weight} kg`;
+    assert.strictEqual(targets.computeTargets(person(sex, height, weight, '没有规律运动', { 活动系数: 24 }), calc).平衡热量, e24, who + ' 新 24');
+    assert.strictEqual(targets.computeTargets(person(sex, height, weight, '有规律运动', { 活动系数: 28 }), calc).平衡热量, e28, who + ' 新 28');
+    // 老快照不带「活动系数」字段（从 档案.jsonl 读出，类型为「档案」）：哪怕 config 的活动系数已是 24/28，也按历史 25/30 算
+    assert.strictEqual(targets.computeTargets(legacyPerson(sex, height, weight, '没有规律运动'), calc).平衡热量, e25, who + ' 老 25');
+    assert.strictEqual(targets.computeTargets(legacyPerson(sex, height, weight, '有规律运动'), calc).平衡热量, e30, who + ' 老 30');
+    assert.strictEqual(targets.computeTargets(legacyPerson(sex, height, weight, '没有规律运动'), calc).系数, 25, who + ' 老快照系数取 25');
+  }
+  assert.strictEqual(calc.不健康线.女, 1000, '不健康下限女 1000 不变');
+  assert.strictEqual(calc.不健康线.男, 1200, '不健康下限男 1200 不变');
+});
+
+test('活动系数 24/28：BMI 24 以下无规律运动能选减重档的最低体重边界（女 50、男 58.34）', () => {
+  const p24 = (sex, height, weight) => person(sex, height, weight, '没有规律运动', { 活动系数: 24 });
+  const f49 = targets.computeTargets(p24('女', 160, 49.99), calc);
+  const f50 = targets.computeTargets(p24('女', 160, 50), calc);
+  for (const r of [f49, f50]) assert.ok(r.BMI < 24, '测试前提 BMI < 24');
+  assert.strictEqual(f49.没有减重空间, true);
+  assert.strictEqual(f49.档位.正常减重, undefined);
+  assert.ok(f50.没有减重空间 === false && f50.所选, '女 50 kg 起可选减重档：' + JSON.stringify(f50.档位));
+
+  const m5833 = targets.computeTargets(p24('男', 175, 58.33), calc);
+  const m5834 = targets.computeTargets(p24('男', 175, 58.34), calc);
+  for (const r of [m5833, m5834]) assert.ok(r.BMI < 24, '测试前提 BMI < 24');
+  assert.strictEqual(m5833.没有减重空间, true);
+  assert.strictEqual(m5833.档位.正常减重, undefined);
+  assert.ok(m5834.没有减重空间 === false && m5834.所选, '男 58.34 kg 起可选减重档：' + JSON.stringify(m5834.档位));
+});
+
+test('活动系数 24/28：新写档案快照锁定活动系数与活动档来源，显式改活动档不继承旧系数', (root) => {
+  const dir = path.join(root, '锁定');
+  const base = [
+    'profile', 'set', '--data-dir', dir, '--昵称', '系数锁定', '--性别', '女', '--出生年份', '1994',
+    '--身高', '160', '--当前体重', '70', '--运动习惯', '没有规律运动', '--目标方向', '维持', '--目标体重', '65', '--期望时间', '示例', '--排便规律', 'true'
+  ];
+  const r1 = ok([...base, '--活动档', '没有规律运动'], { BWH_NOW: '2026-12-03T10:00:00+08:00' });
+  assert.strictEqual(r1.记录.活动系数, 24);
+  assert.strictEqual(r1.记录.活动档来源, '建档自选');
+  // 改目标体重不传 --活动档：继承 24 与建档自选，且不再带系数升级句
+  const r2 = ok(['profile', 'set', '--data-dir', dir, '--目标体重', '64', '--变更说明', '改目标体重'], { BWH_NOW: '2026-12-03T11:00:00+08:00' });
+  assert.strictEqual(r2.记录.活动系数, 24);
+  assert.strictEqual(r2.记录.活动档来源, '建档自选');
+  assert.strictEqual(r2.升级提示, undefined);
+  // 显式改 --活动档：系数改成 28、来源改成用户自选
+  const r3 = ok(['profile', 'set', '--data-dir', dir, '--活动档', '有规律运动', '--运动习惯', '每周 150 分钟'], { BWH_NOW: '2026-12-04T10:00:00+08:00' });
+  assert.strictEqual(r3.记录.活动系数, 28);
+  assert.strictEqual(r3.记录.活动档来源, '用户自选');
+  assert.strictEqual(r3.升级提示, undefined);
+});
+
+test('活动系数 24/28：老用户升级当天首次写入迁移并给一次逐字说明句，历史账本不改、只读不写快照', (root) => {
+  // 另建一个普通目录用 bw 正常生成 12-03 的档案与一餐，再把原始记录拷进「老用户」目录并抹掉锁定字段，
+  // 这样 12-03 的数据不经过迁移写入，真实还原 0.3.16 存量数据目录。
+  const src = path.join(root, '升级前源');
+  ok([
+    'profile', 'set', '--data-dir', src, '--昵称', '老用户甲', '--性别', '女', '--出生年份', '1994',
+    '--身高', '160', '--当前体重', '70', '--运动习惯', '没有规律运动', '--活动档', '没有规律运动',
+    '--目标方向', '维持', '--目标体重', '65', '--期望时间', '示例', '--排便规律', 'true'
+  ], { BWH_NOW: '2026-12-03T10:00:00+08:00' });
+  ok([
+    'meal', 'add', '--data-dir', src, '--餐次', '午餐', '--识别', '测试午餐',
+    '--能量', '600', '--蛋白', '30', '--碳水', '60', '--脂肪', '20', '--膳食纤维', '6',
+    '--来源', '文字', '--发生时间', '2026-12-03T12:00:00+08:00', '--时间来源', '用户说明', '--自检-触发第二次', 'false', '--份量状态', '完整'
+  ], { BWH_NOW: '2026-12-03T12:05:00+08:00' });
+
+  const dir = path.join(root, '老用户');
+  ok(['user', 'new', '--data-dir', dir, '--昵称', '测试人'], { BWH_NOW: '2026-12-03T09:00:00+08:00' });
+  const srcData = path.join(h.ud(src), 'data');
+  const dstData = path.join(h.ud(dir), 'data');
+  fs.mkdirSync(dstData, { recursive: true });
+  for (const f of fs.readdirSync(srcData)) {
+    if (!f.endsWith('.jsonl')) continue;
+    let raw = fs.readFileSync(path.join(srcData, f), 'utf8');
+    if (f === '档案.jsonl') {
+      raw = raw.trim().split('\n').filter(Boolean).map((l) => {
+        const r = JSON.parse(l);
+        delete r.活动系数;
+        delete r.活动档来源;
+        return JSON.stringify(r);
+      }).join('\n') + '\n';
+    }
+    fs.writeFileSync(path.join(dstData, f), raw, 'utf8');
+  }
+  const profFile = path.join(dstData, '档案.jsonl');
+  const readProfLines = () => fs.readFileSync(profFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const legacyLines = readProfLines().map((r) => JSON.stringify(r));
+  const histBefore = ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03'], { BWH_NOW: '2026-12-04T09:00:00+08:00' }).能量槽;
+  assert.strictEqual(histBefore.平衡热量, 1700, '老快照当天按 25 且封顶 1700');
+
+  // 只读命令：不写迁移快照、不返回升级提示
+  const beforeCount = readProfLines().length;
+  const view = ok(['profile', 'get', '--data-dir', dir], { BWH_NOW: '2026-12-04T09:30:00+08:00' });
+  assert.strictEqual(view.升级提示, undefined);
+  assert.strictEqual(readProfLines().length, beforeCount, '只读查看不改 data/档案.jsonl');
+
+  // 升级后第一次写命令：迁移 + 逐字说明句（默认精简模式下也要保住升级提示）
+  const w1 = h.runBw(['day', 'complete', '--data-dir', dir, '--日期', '2026-12-04', '--完整', 'true'], { BWH_NOW: '2026-12-04T10:00:00+08:00' }, true);
+  assert.strictEqual(w1.status, 0, w1.stdout);
+  const sentence = '每日目标的算法更新了，你的每日能量从约 1650～1750 千卡调到约 1630～1730 千卡。';
+  assert.strictEqual(w1.json.data.升级提示, sentence, '第一次写命令返回逐字升级句');
+
+  const profAfter = readProfLines();
+  assert.strictEqual(profAfter.length, beforeCount + 1, '迁移只追加一条档案快照');
+  const mig = profAfter[profAfter.length - 1];
+  const schemaJson = JSON.parse(h.readSkill('config/schema.json'));
+  const schemaLib = require(path.join(SKILL_DIR, 'scripts', 'lib', 'schema'));
+  assert.deepStrictEqual(schemaLib.validateRecord(schemaJson, '档案', mig), [], '迁移快照过 schema 校验');
+  assert.strictEqual(mig.活动系数, 24);
+  assert.strictEqual(mig.触发, '系数更新');
+  assert.ok(schemaLib.validateRecord(schemaJson, '档案', JSON.parse(legacyLines[0])), '老格式快照本身仍合法');
+
+  // 历史日期账本仍是 1700；迁移当天起用新系数 1680
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-03'], { BWH_NOW: '2026-12-04T10:05:00+08:00' }).能量槽.平衡热量, 1700, '历史日期账本不改');
+  assert.strictEqual(ok(['ledger', '--data-dir', dir, '--日期', '2026-12-04'], { BWH_NOW: '2026-12-04T10:06:00+08:00' }).能量槽.平衡热量, 1680, '迁移当天起用 24');
+
+  // 第二次写命令不再带升级句
+  const w2 = ok(['day', 'complete', '--data-dir', dir, '--日期', '2026-12-05', '--完整', 'true'], { BWH_NOW: '2026-12-05T10:00:00+08:00' });
+  assert.strictEqual(w2.升级提示, undefined, '第二次写命令不再带升级句');
 });
 
 t.done();

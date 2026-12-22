@@ -315,6 +315,68 @@ function applyProfileFlags(target, opts) {
   return changed;
 }
 
+// 档案快照写「活动系数 / 活动档来源」的统一规则：
+// 显式改 --活动档、或快照还没有锁定系数（含从老快照继承来但没继承到系数）时，按当前活动档写现行系数；
+// 否则沿用 prev 的锁定系数。老快照升级当天第一次走任意写入时也会锁到新系数。
+function lockActivityCoefficient(ctx, body, prev, explicitActivityChanged) {
+  if (!body || !body.活动档) return;
+  let calc;
+  try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { return; }
+  const coeff = calc.活动系数[body.活动档];
+  if (typeof coeff !== 'number') return;
+  const prevLocked = prev && typeof prev.活动系数 === 'number';
+  if (explicitActivityChanged || typeof body.活动系数 !== 'number' || !prevLocked) {
+    body.活动系数 = coeff;
+  }
+  if (explicitActivityChanged) {
+    body.活动档来源 = prev ? '用户自选' : '建档自选';
+  } else if (!body.活动档来源) {
+    body.活动档来源 = '建档自选';
+  }
+}
+
+// 升级说明句（定义 5.2.2 逐字）：A～B / C～D 取用户当前所选能量档（没有则退回体重维持带）的上下沿，显示取整到十位。
+function coefficientUpgradeSentence(oldProfile, newProfile, calc) {
+  try {
+    const oldSlot = targets.computeTargets(oldProfile, calc);
+    const newSlot = targets.computeTargets(newProfile, calc);
+    if (!oldSlot.可用 || !newSlot.可用) return null;
+    const o = oldSlot.所选 || oldSlot.档位.体重维持;
+    const n = newSlot.所选 || newSlot.档位.体重维持;
+    if (!o || !n) return null;
+    const r10 = (x) => Math.round(x / 10) * 10;
+    return '每日目标的算法更新了，你的每日能量从约 ' + r10(o.下沿) + '～' + r10(o.上沿) + ' 千卡调到约 ' + r10(n.下沿) + '～' + r10(n.上沿) + ' 千卡。';
+  } catch (e) {
+    return null;
+  }
+}
+
+// 写命令成功落库后（重建派生前）调用：当前档案快照仍没有「活动系数」时，追加一条锁定新系数的迁移快照。
+// 快照「记录时间」是现在，profileOn 按生效日期取快照，因此迁移日以前的历史日期仍读旧快照（25 / 30），账本不变。
+// 只读命令不调用本函数（守住只读不改 data 红线）。
+function ensureCoefficientMigration(ctx) {
+  if (!ctx.dataDir || !fs.existsSync(ctx.dataDir)) return null;
+  const info = { dir: ctx.dataDir };
+  const loaded = q.loadData(info.dir);
+  const all = q.withStatus(loaded.records);
+  const cur = q.currentProfile(all);
+  if (!cur || cur.活动系数 !== undefined || !cur.活动档) return null;
+  let calc;
+  try { calc = targets.loadCalc(ctx.skillDir); } catch (e) { return null; }
+  const coeff = calc.活动系数[cur.活动档];
+  if (typeof coeff !== 'number') return null;
+  const sentence = coefficientUpgradeSentence(cur, Object.assign({}, cur, { 活动系数: coeff }), calc);
+  if (!sentence) return null;
+  const now = nowIso();
+  const rec = appendWeightSnapshot(ctx, info, all, {
+    活动系数: coeff,
+    活动档来源: cur.活动档来源 || '建档自选',
+    触发: '系数更新',
+    变更说明: '活动系数更新为24/28'
+  }, now);
+  return { 升级提示: sentence, 记录: rec };
+}
+
 // ---------- 1. profile set ----------
 function profileSet(ctx, opts) {
   a.checkAllowed(opts, [...PROFILE_STR, ...PROFILE_INT, ...PROFILE_NUM, ...PROFILE_BOOL, '过敏-乳', '过敏-乳糖不耐受', '过敏-大豆', '过敏-其他', '发生时间', '照片', '照片类别', '不继承']);
@@ -333,6 +395,7 @@ function profileSet(ctx, opts) {
     }
   }
   const changed = applyProfileFlags(body, opts);
+  lockActivityCoefficient(ctx, body, prev, a.has(opts, '活动档'));
   // 多用户：昵称本机唯一（去首尾空格、不分大小写）。改成别人在用的名字拒绝（新建用户在 users.js 里查重）。
   if (a.has(opts, '昵称') && String(a.one(opts, '昵称')).trim() && ctx.registry && ctx.rootDir) {
     const want = String(a.one(opts, '昵称')).trim().toLowerCase();
@@ -372,6 +435,13 @@ function profileSet(ctx, opts) {
   // v1.0 §3.3 口头改档案：写新档案快照后，回复加固定一句「每日目标已按新档案更新」，不出数字。
   // 第一次建档（prev 为 null）不带——建档有自己的收尾和首次评估句。
   if (prev) out.固定句 = '每日目标已按新档案更新';
+  // 老快照用户在第一次写命令直接改档案时，这条新快照本身已完成系数迁移，同样给一次升级说明句
+  if (prev && prev.活动系数 === undefined && typeof rec.活动系数 === 'number') {
+    try {
+      const sentence = coefficientUpgradeSentence(prev, rec, targets.loadCalc(ctx.skillDir));
+      if (sentence) out.升级提示 = sentence;
+    } catch (e) { /* 说明句算不出来不影响档案写入 */ }
+  }
   return out;
 }
 
@@ -1633,6 +1703,7 @@ function appendWeightSnapshot(ctx, info, all, overrides, now) {
     }
   }
   Object.assign(body, overrides);
+  lockActivityCoefficient(ctx, body, prev, false);
   // 头像默认分配：体重联动追加快照也是「档案有修改」，老档案还没有「头像」时跟着补一个。
   // 种子同样是首条档案 id；调用方给 overrides 里带了「头像」时不覆盖。没有旧档案（tl 为空）就不写。
   if (body.头像 === undefined) {
@@ -2253,6 +2324,7 @@ function correctRecord(ctx, opts) {
 
   if (type === '档案') {
     if (applyProfileFlags(rec, opts)) changed = true;
+    if (a.has(opts, '活动档') || typeof rec.活动系数 !== 'number') lockActivityCoefficient(ctx, rec, rec, a.has(opts, '活动档'));
   } else if (type === '饮食') {
     for (const k of ['餐次', '识别', '来源', '提交方式', '点评', '蛋白节点']) {
       if (a.has(opts, k)) { rec[k] = a.one(opts, k); changed = true; }
@@ -2515,4 +2587,4 @@ function correctRecord(ctx, opts) {
 }
 
 // mealPrecheckData 给只读命令 meal precheck 用（compute.js 的 mealPrecheckCmd 调这里）；其余都是写入命令
-module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE, defaultAvatarId };
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE, defaultAvatarId, ensureCoefficientMigration };

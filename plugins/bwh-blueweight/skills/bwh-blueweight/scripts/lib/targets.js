@@ -212,17 +212,23 @@ function computeTargets(profile, calc) {
     };
   }
 
-  const coeff = calc.活动系数[activity];
+  // 活动系数优先级：档案显式锁的「活动系数」 > 持久化老快照（从档案.jsonl 读出、带 类型='档案' 且没有活动系数字段）走历史 25/30 > 现行活动系数。
+  // 内存合成的档案参数（没有 类型 字段）一律按现行系数算，避免调用方漏传字段时静默拿到旧算法。
+  const hist = calc.历史活动系数;
+  const locked = typeof p.活动系数 === 'number' && Number.isFinite(p.活动系数) ? p.活动系数 : null;
+  const legacySnap = locked === null && p.类型 === '档案' && hist && typeof hist[activity] === 'number';
+  const coeff = locked !== null ? locked : (legacySnap ? hist[activity] : calc.活动系数[activity]);
   const ideal = height - val(calc.理想体重减数);
   const bmi = weight / Math.pow(height / 100, 2);
   const group = bmi >= 28 ? '肥胖' : bmi >= 24 ? '超重' : '正常或偏低';
   const adjusted = ideal + (weight - ideal) / 4;
   const calcWeight = bmi >= 28 && weight > ideal ? adjusted : weight;
-  let E1 = weight * coeff;
+  let E1 = typeof p.平衡热量覆盖 === 'number' && Number.isFinite(p.平衡热量覆盖) ? p.平衡热量覆盖 : weight * coeff;
   let capped = false;
-  if (bmi >= 24) {
-    const cap = calc.表1上端[sex][String(coeff)];
-    if (E1 > cap) {
+  if (bmi >= 24 && !(typeof p.平衡热量覆盖 === 'number' && Number.isFinite(p.平衡热量覆盖))) {
+    const capTable = legacySnap ? (hist.表1上端 || calc.表1上端) : calc.表1上端;
+    const cap = capTable[sex] ? capTable[sex][String(coeff)] : undefined;
+    if (typeof cap === 'number' && E1 > cap) {
       E1 = cap;
       capped = true;
     }
