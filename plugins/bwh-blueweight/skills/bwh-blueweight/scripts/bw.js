@@ -353,13 +353,20 @@ function main() {
   emit({ ok: true, data: finalData }, 0);
 }
 
-try {
-  main();
-} catch (e) {
-  if (e instanceof datadir.DataError) {
-    emit({ ok: false, error: { code: e.code, message: e.message, 详情: e.details } }, 1);
-  } else {
-    if (process.env.BWH_DEBUG && e && e.stack) process.stderr.write(e.stack + '\n');
-    emit({ ok: false, error: { code: 'internal_error', message: e && e.message ? String(e.message) : String(e) } }, 2);
+function runMain() {
+  try {
+    main();
+  } catch (e) {
+    if (e instanceof datadir.DataError) {
+      emit({ ok: false, error: { code: e.code, message: e.message, 详情: e.details } }, 1);
+    } else {
+      if (process.env.BWH_DEBUG && e && e.stack) process.stderr.write(e.stack + '\n');
+      emit({ ok: false, error: { code: 'internal_error', message: e && e.message ? String(e.message) : String(e) } }, 2);
+    }
   }
 }
+
+// 测试在进程内调用 runMain；命令行入口行为与之前完全一致。
+if (require.main === module) runMain();
+
+module.exports = { main, runMain };

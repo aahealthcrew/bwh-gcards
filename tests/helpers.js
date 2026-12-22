@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
+const { Worker, workerData } = require('worker_threads');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SKILL_DIR = path.join(REPO_ROOT, 'plugins', 'bwh-blueweight', 'skills', 'bwh-blueweight');
@@ -19,23 +20,106 @@ const NOW = '2026-12-04T10:00:00+08:00';
 // 健康面板分两个文件：外壳 健康面板.html，数据文件 派生/查看页数据.js（数据目录下的相对路径）
 const VIEW_DATA_REL = '派生/查看页数据.js';
 
-function runBw(args, envExtra, raw) {
+function buildBwEnv(envExtra) {
   const env = Object.assign({}, process.env, { BWH_NOW: NOW }, envExtra || {});
   delete env.BWH_DATA_DIR;
   if (envExtra && envExtra.BWH_DATA_DIR) env.BWH_DATA_DIR = envExtra.BWH_DATA_DIR;
-  // envExtra 里传 null 表示「把这个变量从子进程环境里删掉」，用来模拟没有某环境标记的机器（如非 Claude Code 环境）
+  // envExtra 里传 null 表示「把这个变量从环境里删掉」，用来模拟没有某环境标记的机器（如非 Claude Code 环境）
   for (const k of Object.keys(env)) if (env[k] === null) delete env[k];
+  return env;
+}
+
+function fullArgs(args, raw) {
   // 0.3.13 输出精简：命令默认只给精简字段，--详细 恢复 0.3.12 的全量输出。
   // 既有断言都建立在全量字段上，这里统一注入 --详细；测「默认精简」的用例传 raw=true 自己控制。
-  const full = raw || args.includes('--详细') ? args : [...args, '--详细'];
-  const r = spawnSync(process.execPath, [BW, ...full], { encoding: 'utf8', env });
+  return raw || args.includes('--详细') ? args : [...args, '--详细'];
+}
+
+function parseBwResult(status, stdout, stderr) {
   let json = null;
   try {
-    json = JSON.parse((r.stdout || '').trim());
+    json = JSON.parse((stdout || '').trim());
   } catch (e) {
-    throw new Error(`命令输出不是合法 JSON（退出码 ${r.status}）:\nstdout=${r.stdout}\nstderr=${r.stderr}`);
+    throw new Error(`命令输出不是合法 JSON（退出码 ${status}）:\nstdout=${stdout}\nstderr=${stderr}`);
   }
-  return { status: r.status, json, stdout: r.stdout, stderr: r.stderr };
+  return { status, json, stdout, stderr };
+}
+
+// 真起 node 子进程跑 bw.js（旧跑法；冒烟用例与 BWH_TEST_FORCE_SPAWN=1 对照用）
+function runBwProcess(args, envExtra, raw) {
+  const env = buildBwEnv(envExtra);
+  const full = fullArgs(args, raw);
+  const r = spawnSync(process.execPath, [BW, ...full], { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 });
+  return parseBwResult(r.status, r.stdout || '', r.stderr || '');
+}
+
+function replaceEnv(target, source) {
+  for (const k of Object.keys(target)) delete target[k];
+  for (const k of Object.keys(source)) target[k] = String(source[k]);
+}
+
+// 每次调用前清掉技能脚本模块缓存，保证进程内调用和独立 node 进程一样：模块级状态全部全新
+function clearSkillRequireCache() {
+  const prefix = path.join(SKILL_DIR, 'scripts') + path.sep;
+  for (const key of Object.keys(require.cache)) {
+    if (key.startsWith(prefix)) delete require.cache[key];
+  }
+}
+
+function runBwInProcess(args, envExtra, raw) {
+  const env = buildBwEnv(envExtra);
+  const full = fullArgs(args, raw);
+  const prevEnvCopy = Object.assign({}, process.env);
+  const prevArgv = process.argv;
+  const prevExit = process.exitCode;
+  const prevOutWrite = process.stdout.write;
+  const prevErrWrite = process.stderr.write;
+  const prevHomedir = os.homedir;
+  let stdout = '';
+  let stderr = '';
+  replaceEnv(process.env, env);
+  // 子进程里 os.homedir() 读的是子进程环境变量；worker 线程里原生调用读的是进程级环境块，
+  // 所以按注入后的 env 包装 os.homedir，跑完恢复原函数。
+  os.homedir = function () {
+    return (process.platform === 'win32' ? (process.env.USERPROFILE || process.env.HOME) : process.env.HOME) || prevHomedir();
+  };
+  process.argv = [process.execPath, BW, ...full.map(String)];
+  process.exitCode = 0;
+  process.stdout.write = function (chunk, enc, cb) {
+    stdout += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    if (typeof enc === 'function') enc();
+    else if (typeof cb === 'function') cb();
+    return true;
+  };
+  process.stderr.write = function (chunk, enc, cb) {
+    stderr += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    if (typeof enc === 'function') enc();
+    else if (typeof cb === 'function') cb();
+    return true;
+  };
+  let status = 0;
+  try {
+    clearSkillRequireCache();
+    const bw = require(BW);
+    bw.runMain();
+    status = process.exitCode === undefined || process.exitCode === null ? 0 : Number(process.exitCode);
+  } catch (e) {
+    stderr += (e && e.stack) || String(e);
+    status = 1;
+  } finally {
+    os.homedir = prevHomedir;
+    replaceEnv(process.env, prevEnvCopy);
+    process.argv = prevArgv;
+    process.exitCode = prevExit === undefined || prevExit === null ? 0 : prevExit;
+    process.stdout.write = prevOutWrite;
+    process.stderr.write = prevErrWrite;
+  }
+  return parseBwResult(status, stdout, stderr);
+}
+
+function runBw(args, envExtra, raw) {
+  if (process.env.BWH_TEST_FORCE_SPAWN === '1') return runBwProcess(args, envExtra, raw);
+  return runBwInProcess(args, envExtra, raw);
 }
 
 // 多用户（0.3.8）：测试里的写入命令默认有一位用户（模拟先拍过身份卡）。
@@ -70,7 +154,7 @@ function maybeBootstrapUser(args, envExtra) {
       const reg = JSON.parse(fs.readFileSync(path.join(dir, '用户.json'), 'utf8'));
       if ((reg.用户 || []).some((u) => u.短码 === reg.当前)) return;
     } catch (e) { /* 读不到注册表就往下新建 */ }
-    spawnSync(process.execPath, [BW, 'user', 'new', '--data-dir', dir, '--昵称', '测试人'], { encoding: 'utf8', env: Object.assign({}, process.env, { BWH_NOW: NOW }) });
+    runBwInProcess(['user', 'new', '--data-dir', dir, '--昵称', '测试人'], { BWH_NOW: NOW }, true);
   } catch (e) { /* 引导失败就交给命令自己报错 */ }
 }
 
@@ -221,36 +305,130 @@ function tmpBase() {
   return base;
 }
 
-// 一组测试。test() 给每个用例一个空的临时目录，用完删掉；done() 打印合计，有失败时退出码 1。
-function suite(title) {
+// 单条用例执行：独立临时目录、跑完清掉、引导缓存与进程内命令状态按例隔离
+function runOneCase(fn) {
+  bootstrapped.clear();
+  const base = tmpBase();
+  const root = fs.mkdtempSync(path.join(base, 'bwh-test-'));
+  try {
+    fn(root);
+    return { ok: true, message: '', stack: '' };
+  } catch (e) {
+    return { ok: false, message: e && e.message !== undefined ? e.message : String(e), stack: e && e.stack ? String(e.stack) : String(e) };
+  } finally {
+    rmStable(root);
+    bootstrapped.clear();
+  }
+}
+
+// 用例结果打印格式与旧版完全一致（按用例声明顺序）
+function reportResults(results) {
   let passed = 0;
   let failed = 0;
   const failures = [];
-  const base = tmpBase();
-  process.stdout.write(title + '\n');
+  for (const r of results) {
+    if (r.ok) {
+      passed += 1;
+      process.stdout.write(`  PASS  ${r.name}\n`);
+    } else {
+      failed += 1;
+      failures.push(r);
+      process.stdout.write(`  FAIL  ${r.name}\n        ${r.message}\n`);
+    }
+  }
+  process.stdout.write(`\n合计：${passed} 通过，${failed} 失败\n`);
+  if (failed > 0) {
+    for (const f of failures) process.stderr.write(`\n--- ${f.name} ---\n${f.stack}\n`);
+    process.exitCode = 1;
+  }
+}
+
+function workerCount() {
+  if (process.env.BWH_TEST_FORCE_SPAWN === '1') {
+    // 旧跑法子进程很重，默认少开 worker，指定了 BWH_TEST_WORKERS 则照指定
+    if (process.env.BWH_TEST_WORKERS) return Math.max(1, Number(process.env.BWH_TEST_WORKERS));
+    return 1;
+  }
+  if (process.env.BWH_TEST_WORKERS !== undefined && process.env.BWH_TEST_WORKERS !== '') {
+    return Math.max(1, Number(process.env.BWH_TEST_WORKERS));
+  }
+  return Math.min(8, os.cpus().length || 4);
+}
+
+// 一组测试。test() 先收集，done() 统一执行：默认 worker 线程池并行，BWH_TEST_WORKERS=1 进程内串行。
+// worker 收集模式下（workerData.bwhCollect）：只把 {name, fn} 收进 collectList，由 worker.js 跑指定下标。
+const collectList = [];
+function getCollectList() {
+  return collectList;
+}
+
+function suite(title) {
+  // 收集模式（worker 线程里）：不打印标题、不执行，收集顺序与主进程完全一致
+  if (workerData && workerData.bwhCollect) {
+    return {
+      test(name, fn) {
+        if (process.env.BWH_TEST_FILTER && !name.includes(process.env.BWH_TEST_FILTER)) return;
+        collectList.push({ name, fn });
+      },
+      done() { /* worker.js 在 require 完测试文件后统一驱动执行 */ }
+    };
+  }
+
+  const cases = [];
   return {
     test(name, fn) {
       // 调试用过滤器：BWH_TEST_FILTER 设了关键字时只跑名字带它的用例（正式跑不设，全部都跑）
       if (process.env.BWH_TEST_FILTER && !name.includes(process.env.BWH_TEST_FILTER)) return;
-      const root = fs.mkdtempSync(path.join(base, 'bwh-test-'));
-      try {
-        fn(root);
-        passed += 1;
-        process.stdout.write(`  PASS  ${name}\n`);
-      } catch (e) {
-        failed += 1;
-        failures.push({ name, error: e });
-        process.stdout.write(`  FAIL  ${name}\n        ${e.message}\n`);
-      } finally {
-        rmStable(root);
-      }
+      cases.push({ name, fn });
     },
     done() {
-      process.stdout.write(`\n合计：${passed} 通过，${failed} 失败\n`);
-      if (failed > 0) {
-        for (const f of failures) process.stderr.write(`\n--- ${f.name} ---\n${f.error.stack}\n`);
-        process.exit(1);
+      process.stdout.write(title + '\n');
+      const w = workerCount();
+      if (w <= 1 || cases.length <= 1) {
+        const results = cases.map((c) => Object.assign({ name: c.name }, runOneCase(c.fn)));
+        reportResults(results);
+        return;
       }
+      const shardCount = Math.min(w, cases.length);
+      const shards = Array.from({ length: shardCount }, () => []);
+      cases.forEach((c, i) => shards[i % shardCount].push(i));
+      const results = new Array(cases.length);
+      const suiteFile = require.main ? require.main.filename : '';
+      const workerPath = path.join(__dirname, 'worker.js');
+      let remaining = shardCount;
+      let finished = false;
+      const finishOnce = () => {
+        if (finished) return;
+        finished = true;
+        for (let i = 0; i < cases.length; i++) {
+          if (!results[i]) results[i] = { name: cases[i].name, ok: false, message: 'worker 未返回这条用例的结果', stack: '' };
+        }
+        reportResults(results);
+      };
+      shards.forEach((indices, shardIdx) => {
+        const worker = new Worker(workerPath, {
+          workerData: { bwhCollect: true, suiteFile, indices, shardIdx }
+        });
+        worker.on('message', (msg) => {
+          if (msg && msg.type === 'case') {
+            results[msg.index] = Object.assign({ name: cases[msg.index].name }, msg.result);
+          }
+        });
+        worker.on('error', (err) => {
+          for (const idx of indices) {
+            if (!results[idx]) results[idx] = { name: cases[idx].name, ok: false, message: 'worker 异常：' + (err && err.message), stack: (err && err.stack) || '' };
+          }
+        });
+        worker.on('exit', (code) => {
+          if (code !== 0) {
+            for (const idx of indices) {
+              if (!results[idx]) results[idx] = { name: cases[idx].name, ok: false, message: `worker 退出码 ${code}，未跑完该用例`, stack: '' };
+            }
+          }
+          remaining -= 1;
+          if (remaining === 0) finishOnce();
+        });
+      });
     }
   };
 }
@@ -267,4 +445,4 @@ function profileBaseArgs(dir) {
   ];
 }
 
-module.exports = { rmStable, assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs, ud };
+module.exports = { rmStable, assert, fs, os, path, vm, REPO_ROOT, SKILL_DIR, BW, NOW, VIEW_DATA_REL, runBw, runBwProcess, runBwInProcess, ok, fail, makeJpeg, readTree, readSkill, viewFiles, parseViewData, suite, profileBaseArgs, ud, runOneCase, getCollectList };
