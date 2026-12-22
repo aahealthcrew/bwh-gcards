@@ -131,7 +131,6 @@ function materialFor(all, params, asOf, timeline) {
   };
   if (!过了门槛) {
     out.门槛未到 = true;
-    out.还需要 = 3 - 完整日.length;
     out.门槛说明 = '再记满 ' + (3 - 完整日.length) + ' 天完整的记录就能看了';
     return out;
   }

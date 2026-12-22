@@ -141,8 +141,8 @@ function startCmd(ctx, opts) {
   }
   const missing = profile ? missingProfileItems(profile) : [
     // 昵称不是 6 项字段（它是称呼、建用户必需），但没有它建不了用户，放进「缺项」第 1 位
-    { 项: '昵称', 参数: '--昵称', 需要问: true, 说明: '第 1 个问题「想让我怎么称呼你」；创建用户必需' },
-    ...REQUIRED_ITEMS.map((it) => Object.assign({ 需要问: true }, it))
+    { 项: '昵称', 参数: '--昵称', 说明: '第 1 个问题「想让我怎么称呼你」；创建用户必需' },
+    ...REQUIRED_ITEMS
   ];
   const next = !ctx.registry || rows.length === 0
     ? '建档：先问「想让我怎么称呼你」，再用收到的昵称 bw onboard 一轮问完（缺的项见「缺项」）'
@@ -177,7 +177,7 @@ function missingProfileItems(profile) {
     // 「便秘」查档案里的「排便规律」（0.3.16 起建档必填；旧档案只有「便秘」字段的也算答过）
     const v = it.项 === '便秘' ? (profile.排便规律 === undefined ? profile.便秘 : profile.排便规律) : profile[it.项];
     if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) {
-      missing.push(Object.assign({ 需要问: true }, it));
+      missing.push(it);
     }
   }
   const height = _numOrNull(profile.身高);
@@ -185,9 +185,9 @@ function missingProfileItems(profile) {
   const goal = _numOrNull(profile.目标体重);
   const directionOk = profile.目标方向 === '减重' || profile.目标方向 === '维持' || profile.目标方向 === '增重';
   if (!directionOk) {
-    missing.push({ 项: '目标方向', 参数: '--目标方向', 需要问: true, 说明: '目标体重低于当前体重就是 减重；不低于时问「想维持还是增重？」答了传 维持 / 增重' });
+    missing.push({ 项: '目标方向', 参数: '--目标方向', 说明: '目标体重低于当前体重就是 减重；不低于时问「想维持还是增重？」答了传 维持 / 增重' });
   } else if (profile.目标方向 === '减重' && height !== null && cur !== null && goal !== null && goal >= cur) {
-    missing.push({ 项: '目标方向', 参数: '--目标方向', 需要问: true, 说明: '目标体重不低于当前体重：问「想维持还是增重？」，答了传 维持 / 增重' });
+    missing.push({ 项: '目标方向', 参数: '--目标方向', 说明: '目标体重不低于当前体重：问「想维持还是增重？」，答了传 维持 / 增重' });
   }
   return missing;
 }
@@ -223,13 +223,13 @@ function onboardCmd(ctx, opts) {
   }
   // 昵称不是 6 项字段（它是称呼、建用户必需），但缺了建不了用户，照样拦
   if (have.昵称 === null || (typeof have.昵称 === 'string' && !have.昵称.trim())) {
-    missing.unshift({ 项: '昵称', 参数: '--昵称', 需要问: true, 说明: '第 1 个问题「想让我怎么称呼你」；创建用户必需' });
+    missing.unshift({ 项: '昵称', 参数: '--昵称', 说明: '第 1 个问题「想让我怎么称呼你」；创建用户必需' });
   }
   for (const it of REQUIRED_ITEMS) {
     // 「便秘」这一项在传入时已换算成「排便规律」（--便秘 有 → 排便规律 false；没有 → true），按换算后的字段查缺
     const v = it.项 === '便秘' ? have.排便规律 : have[it.项];
     if (v === null || (typeof v === 'string' && !v.trim()) || (it.项 === '出生年份' && nums[it.项] === null)) {
-      missing.push(Object.assign({ 需要问: true }, it));
+      missing.push(it);
     }
   }
   const height = nums.身高;
@@ -244,7 +244,7 @@ function onboardCmd(ctx, opts) {
     direction = null;
   }
   if (direction === null) {
-    missing.push({ 项: '目标方向', 参数: '--目标方向', 需要问: true, 说明: numbersKnown && goal >= cur
+    missing.push({ 项: '目标方向', 参数: '--目标方向', 说明: numbersKnown && goal >= cur
       ? '目标体重不低于当前体重：问「想维持还是增重？」，答维持传 维持、答增重传 增重，不传 --所选档'
       : '目标体重低于当前体重就是 减重（选了 A/B/C 任一档也是 减重）' });
   }
@@ -260,7 +260,7 @@ function onboardCmd(ctx, opts) {
     if (pace.方向 === '减重' && pace.问话) {
       return {
         写入: false,
-        缺项: [{ 项: '所选档（节奏）', 参数: '--所选档', 需要问: true, 说明: '用户答 A / B / C（或「最慢」「最快」这类）后，按「档」里的字母 → 档名对照传档名；对用户只说字母，不念档名' }],
+        缺项: [{ 项: '所选档（节奏）', 参数: '--所选档', 说明: '用户答 A / B / C（或「最慢」「最快」这类）后，按「档」里的字母 → 档名对照传档名；对用户只说字母，不念档名' }],
         问话: pace.问话,
         档: pace.档,
         下一步: '把「问话」的几行照抄发给用户（末行也是问话的一部分）；用户选 C 再补一句「这一档对饮食执行要求较高」；答了以后带 --所选档 再调一次 bw onboard，这次就会写入'

@@ -6958,13 +6958,12 @@ test('bw plan：门槛 3 天完整（早午晚三餐）——不够只回门槛�
   const m1 = ok(['plan', '--data-dir', dir], { BWH_NOW: '2026-12-03T10:00:00+08:00' });
   const m2 = ok(['plan', '--data-dir', dir], { BWH_NOW: '2026-12-05T23:00:00+08:00' });
   assert.deepStrictEqual(noUser(m2), noUser(m1), '同一个数据目录输出完全一样（今天按数据截止时间，不按当前钟）');
-  for (const k of ['说明', '今天', '依据日期', '完整日天数', '完整日', '门槛未到', '还需要', '门槛说明']) assert.ok(k in m1, '输出里有「' + k + '」');
-  assert.ok(Object.keys(m1).every((k) => ['说明', '今天', '依据日期', '完整日天数', '完整日', '门槛未到', '还需要', '门槛说明', '数据问题', '提示', '用户', '用户数'].includes(k)), '门槛未到时输出只有材料这些字段（外加多用户的用户/用户数）');
+  for (const k of ['说明', '今天', '依据日期', '完整日天数', '完整日', '门槛未到', '门槛说明']) assert.ok(k in m1, '输出里有「' + k + '」');
+  assert.ok(Object.keys(m1).every((k) => ['说明', '今天', '依据日期', '完整日天数', '完整日', '门槛未到', '门槛说明', '数据问题', '提示', '用户', '用户数'].includes(k)), '门槛未到时输出只有材料这些字段（外加多用户的用户/用户数）');
   assert.strictEqual(m1.今天, '2026-12-02');
   assert.deepStrictEqual(m1.依据日期, ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'], '最近 7 天、含今天');
   assert.deepStrictEqual([m1.完整日天数, m1.完整日], [0, []], '12-01 只有两餐，三餐口径下不算完整日');
   assert.strictEqual(m1.门槛未到, true);
-  assert.strictEqual(m1.还需要, 3);
   assert.strictEqual(m1.门槛说明, '再记满 3 天完整的记录就能看了');
   assert.ok(m1.说明.includes('完整 = 早、午、晚三餐都有记录') && m1.说明.includes('不读分析框架'), '说明写明口径和写法');
   assert.strictEqual('事实' in m1, false, '门槛未到时没有五块事实');
@@ -7027,7 +7026,6 @@ test('bw plan add：五块落盘、页面显示与色标；单位词拒绝；门
     '--打卡', '[mute]有一天只记了一餐，每餐都拍一下，喝完拍卡'], evening);
   assert.deepStrictEqual(r.依据日期, ['2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'], '最近 7 天、含今天');
   assert.deepStrictEqual(r.完整日, ['2026-11-27', '2026-11-28', '2026-11-29']);
-  assert.strictEqual(r.完整日天数, 3);
   assert.strictEqual(r.文件, 'data/分析.jsonl');
   assert.strictEqual(r.记录.类型, '分析');
   assert.deepStrictEqual(Object.keys(r.记录.块).sort(), ['能量', '蛋白', '膳食纤维', '吃得多样吗', '打卡'].sort(), '落盘的是五块（「明天的深蓝浅蓝」已并入蛋白和纤维）');

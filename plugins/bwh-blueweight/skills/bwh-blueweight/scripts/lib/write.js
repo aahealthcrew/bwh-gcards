@@ -1388,7 +1388,6 @@ function planAdd(ctx, opts) {
   return {
     记录: rec,
     依据日期: material.依据日期,
-    完整日天数: material.完整日天数,
     完整日: material.完整日 || [],
     文件: 'data/' + ctx.schema.记录.分析.文件
   };
