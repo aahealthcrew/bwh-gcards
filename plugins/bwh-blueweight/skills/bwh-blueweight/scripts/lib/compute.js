@@ -783,9 +783,9 @@ function viewCmd(ctx, opts) {
 }
 
 // —— 健康面板卡（08）的命令：只看，不记 ——
-// bw panel [--页 今天|建议|记录|体重]：返回健康面板的路径（带锚点）、今天的三项状态词、当前用户。
+// bw panel [--页 今天|建议|记录|体重|运动]：返回健康面板的路径（带锚点）、今天的三项状态词、当前用户。
 // 面板文件 missing 时重建一次再返回。只读：不建目录、不改 data/（重建只写派生文件和外壳）。
-const PANEL_TABS = { '今天': 'today', '建议': 'week', '记录': 'records', '体重': 'weight' };
+const PANEL_TABS = { '今天': 'today', '建议': 'week', '记录': 'records', '体重': 'weight', '运动': 'exercise' };
 
 function panelCmd(ctx, opts) {
   a.checkAllowed(opts, ['页']);
@@ -793,7 +793,7 @@ function panelCmd(ctx, opts) {
   if (a.has(opts, '页')) {
     页 = a.reqStr(opts, '页');
     if (!PANEL_TABS[页]) {
-      throw new DataError('invalid_arg', '--页 只收这四个之一：今天 / 建议 / 记录 / 体重', { 收到: 页, 可用: Object.keys(PANEL_TABS) });
+      throw new DataError('invalid_arg', '--页 只收这五个之一：今天 / 建议 / 记录 / 体重 / 运动', { 收到: 页, 可用: Object.keys(PANEL_TABS) });
     }
   }
   if (!ctx.dataDir) throw users.noCurrentUserError(ctx);
@@ -857,9 +857,7 @@ function validateCmd(ctx, opts) {
   const undoneBy = new Map();
   const resolvedRoot = path.resolve(ctx.dataDir);
 
-  for (const f of DATA_FILES) {
-    const key = f.replace('.jsonl', '');
-    const fileRes = loaded.文件[key];
+  const checkOneFile = (f, fileRes) => {
     counts[f] = fileRes.records.length;
     total += fileRes.records.length;
 
@@ -896,7 +894,11 @@ function validateCmd(ctx, opts) {
         }
       }
     });
-  }
+  };
+
+  for (const f of DATA_FILES) checkOneFile(f, loaded.文件[f.replace('.jsonl', '')]);
+  // 运动.jsonl 为可选文件（老目录没有不报错）；文件存在才计文件数和记录数
+  if (loaded.文件['运动.jsonl']) checkOneFile('运动.jsonl', loaded.文件['运动.jsonl']);
 
   // data/分析.jsonl：不在 DATA_FILES 里（老数据目录没有它不算问题），文件在就照 schema 校验一遍。
   // 编号查重共用上面的 byId；分析不能被更正、不能被撤销，更正自 / 撤销记录指向它会在上面的跨记录检查里报

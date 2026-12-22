@@ -11,6 +11,10 @@ const { eachDay } = require('./time');
 const { take, paramMeta } = require('./params');
 const targets = require('./targets');
 const panel = require('./panel');
+const dayEnergy = require('./day_energy');
+const { loadExerciseCfg } = require('./exercise_energy');
+let exCfgCache = null;
+function exerciseCfg() { if (!exCfgCache) exCfgCache = loadExerciseCfg(path.resolve(__dirname, '../..')); return exCfgCache; }
 
 const NUTRIENTS = ['能量', '蛋白', '碳水', '脂肪', '膳食纤维'];
 const CATEGORIES = ['蛋白类', '主食', '蔬菜', '水果', '乳制品'];
@@ -186,7 +190,9 @@ function buildDay(all, date, params, asOfValue, timeline) {
   // 目标按「这一天有效的档案」算：改档案只影响改的那天及以后，
   // 改之前的日子照旧。用的哪一条档案写在「档案记录」里，所以派生文件能从 data/ 原样重建。
   const profile = q.profileOn(all, date, timeline);
-  const slot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: '目标配置没读到，这一项暂时算不了；重新安装或更新 BlueWeight 再试，已经记的饮食和打卡不受影响。' };
+  const rawSlot = calc ? targets.computeTargets(profile, calc) : { 可用: false, 暂未覆盖: ['计算配置'], 提示: '目标配置没读到，这一项暂时算不了；重新安装或更新 BlueWeight 再试，已经记的饮食和打卡不受影响。' };
+  const exK = calc ? dayEnergy.kOnDate(all, date, calc, exerciseCfg()) : 0;
+  const slot = dayEnergy.shiftedSlot(rawSlot, exK);
   const dayProducts = q.productsOn(all, date);
   const intake = targets.accumulateIntake(meals, dayProducts, calc || {}, content);
   const confirmed = q.dayConfirmation(all, date) === true;
@@ -210,6 +216,7 @@ function buildDay(all, date, params, asOfValue, timeline) {
     档案记录: profile ? profile.id : null,
     目标: targetsRow,
     能量槽: slot,
+    运动额外消耗: exK,
     含产品摄入: intake,
     全天判断: verdict,
     // 健康面板的显示层数据：状态词、比例、格数由脚本算好，页面只画不算

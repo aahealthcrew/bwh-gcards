@@ -507,7 +507,7 @@ test('往返：旧布局 → 迁移 → 新昵称身份卡新建第二位 → �
 
 // ---------- 面板卡（0.3.8 §5 / §8.2） ----------
 
-test('bw panel：四个页签的返回与锚点；无面板文件时自动重建；今天三项状态词与 ledger 同口径；没有当前用户报 NO_CURRENT_USER', (root) => {
+test('bw panel：五个页签的返回与锚点；无面板文件时自动重建；今天三项状态词与 ledger 同口径；没有当前用户报 NO_CURRENT_USER', (root) => {
   const dir = path.join(root, '面板卡');
   go(['user', 'new', '--data-dir', dir, '--昵称', '甲']);
   go(profileArgs(dir, '甲'));
@@ -521,7 +521,7 @@ test('bw panel：四个页签的返回与锚点；无面板文件时自动重建
   assert.strictEqual(p0.用户.昵称, '甲');
   assert.strictEqual(p0.用户数, 1);
   // 「今天」也是合法页签，锚点 today；不带 --页 时默认今天、不给锚点
-  const tabs = { 今天: 'today', 建议: 'week', 记录: 'records', 体重: 'weight' };
+  const tabs = { 今天: 'today', 建议: 'week', 记录: 'records', 体重: 'weight', 运动: 'exercise' };
   for (const [页, 锚点] of Object.entries(tabs)) {
     const p = go(['panel', '--data-dir', dir, '--页', 页]);
     assert.strictEqual(p.锚点, 锚点);

@@ -19,6 +19,10 @@ const { weekRange, belongDate, addDays } = require('./time');
 const { DataError } = require('./datadir');
 const panel = require('./panel');
 const analysis = require('./analysis');
+const fs = require('fs');
+const dayEnergy = require('./day_energy');
+const exerciseLib = require('./exercise');
+const { loadExerciseCfg } = require('./exercise_energy');
 
 // 数据文件在数据目录下的位置（相对路径，正斜杠，直接写进外壳的 <script src>）；文件里把数据赋给 window.BWH_VIEW_DATA
 const DATA_FILE_REL = '派生/查看页数据.js';
@@ -270,6 +274,10 @@ function pageData(all, params, asOf, problems, analyses, who) {
     第N天: panel.dayNumber(today, 开始),
     连续记录天数: panel.streakDays(all, today),
     时段表: calc && calc.钟点分界 ? calc.钟点分界 : null,
+    版本: (function () {
+      try { return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../..', '.claude-plugin', 'plugin.json'), 'utf8')).version || ''; }
+      catch (e) { return ''; }
+    })(),
     近7天启用: Boolean(calc && calc.面板 && calc.面板.近7天页启用 === true),
     // 多样性三行的固定说明字（每格多少克，数在 calc.json「面板」），页面照抄不自己拼数
     多样性每格: calc && calc.面板
@@ -334,6 +342,19 @@ function pageData(all, params, asOf, problems, analyses, who) {
   page.近7天.启用 = page.面板基础.近7天启用;
   // 「明天怎么调整」：显示最近一条分析；没有分析是 null，页面显示空状态那句话
   page.分析 = analysis.latestAnalysis(analyses);
+  // 运动页与今天页运动行：全部在脚本里算好，页面只画不算
+  if (calc) {
+    const exCfg = loadExerciseCfg(path.resolve(__dirname, '../..'));
+    page.运动 = exerciseLib.panelExerciseData(all, calc);
+    const todayK = dayEnergy.kOnDate(all, today, calc, exCfg);
+    page.今天运动 = {
+      K: todayK,
+      文案: todayK > 0 ? '今天运动多消耗约 ' + Math.round(todayK / 10) * 10 + ' 千卡，已经加进还能吃的量' : ''
+    };
+  } else {
+    page.运动 = { 有运动: false };
+    page.今天运动 = { K: 0, 文案: '' };
+  }
   return page;
 }
 

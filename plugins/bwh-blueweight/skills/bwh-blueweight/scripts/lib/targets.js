@@ -223,15 +223,36 @@ function computeTargets(profile, calc) {
   const group = bmi >= 28 ? '肥胖' : bmi >= 24 ? '超重' : '正常或偏低';
   const adjusted = ideal + (weight - ideal) / 4;
   const calcWeight = bmi >= 28 && weight > ideal ? adjusted : weight;
-  let E1 = typeof p.平衡热量覆盖 === 'number' && Number.isFinite(p.平衡热量覆盖) ? p.平衡热量覆盖 : weight * coeff;
-  let capped = false;
-  if (bmi >= 24 && !(typeof p.平衡热量覆盖 === 'number' && Number.isFinite(p.平衡热量覆盖))) {
-    const capTable = legacySnap ? (hist.表1上端 || calc.表1上端) : calc.表1上端;
-    const cap = capTable[sex] ? capTable[sex][String(coeff)] : undefined;
-    if (typeof cap === 'number' && E1 > cap) {
-      E1 = cap;
-      capped = true;
+  const capTable = legacySnap ? (hist.表1上端 || calc.表1上端) : calc.表1上端;
+  const cappedE1 = (k) => {
+    let v = weight * k;
+    let c = false;
+    if (bmi >= 24) {
+      const cap = capTable[sex] ? capTable[sex][String(k)] : undefined;
+      if (typeof cap === 'number' && v > cap) { v = cap; c = true; }
     }
+    return { E1: v, capped: c };
+  };
+  const hasOverride = typeof p.平衡热量覆盖 === 'number' && Number.isFinite(p.平衡热量覆盖);
+  const hasStep = !hasOverride && Number.isInteger(p.换档步) && p.换档步 > 0 && p.换档步 < 4;
+  let E1;
+  let capped;
+  if (hasOverride) {
+    E1 = p.平衡热量覆盖;
+    capped = false;
+  } else if (hasStep) {
+    // 换档中间步（运动卡定义 5.2）：两档活动系数各自算平衡热量并各自封顶后取差，按第几步取 1/4、2/4、3/4。
+    // 按本快照当前体重现算，所以体重联动更新档案后中间步平衡热量随新体重走，已过去日子的快照仍按旧体重算。
+    const c24 = calc.活动系数['没有规律运动'];
+    const c28 = calc.活动系数['有规律运动'];
+    const e24 = cappedE1(c24).E1;
+    const e28 = cappedE1(c28).E1;
+    E1 = e24 + (e28 - e24) * p.换档步 / 4;
+    capped = false;
+  } else {
+    const one = cappedE1(coeff);
+    E1 = one.E1;
+    capped = one.capped;
   }
   const unhealthy = calc.不健康线[sex];
   const limitedHi = calc.限能量上端[sex];

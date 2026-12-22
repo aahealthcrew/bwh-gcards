@@ -2388,10 +2388,10 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // help：每个命令都带「期」
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
-  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'export', 'ledger', 'meal add', 'onboard', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'start', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
+  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'exercise add', 'exercise guide', 'exercise hold', 'export', 'ledger', 'meal add', 'onboard', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'start', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
   assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 37);
+  assert.strictEqual(help.命令.length, 40);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
@@ -3032,7 +3032,9 @@ test('写入后自动重建：每一种写入命令成功后，健康面板和�
       check: (d) => { assert.strictEqual(d.建议, undefined, '建议不再进查看页数据'); assert.ok(fs.readFileSync(path.join(ud(dir), '派生', '摘要', D4 + '.md'), 'utf8').includes('依据：测试建议'), '摘要仍带建议'); }
     },
     { run: () => ['suggest', 'status', '--data-dir', dir, '--id', sugId, '--新状态', '已取消'], check: () => assert.ok(fs.readFileSync(path.join(ud(dir), '派生', '摘要', D4 + '.md'), 'utf8').includes('这条建议已经取消。'), '摘要带取消说明') },
-    { run: () => ['supplement', 'add', '--data-dir', dir, '--名称', '测试钙片', '--成分', '钙:2:份', '--每日用量', '1', '--用量单位', '粒', '--开始日期', D4, '--来源', '自购'], check: (d) => assert.deepStrictEqual(d.日期列表, [D4]) }
+    { run: () => ['supplement', 'add', '--data-dir', dir, '--名称', '测试钙片', '--成分', '钙:2:份', '--每日用量', '1', '--用量单位', '粒', '--开始日期', D4, '--来源', '自购'], check: (d) => assert.deepStrictEqual(d.日期列表, [D4]) },
+    { run: () => ['exercise', 'add', '--data-dir', dir, '--记录', '有氧|快走|30|中'], check: (d) => assert.ok(d.运动 && d.运动.有运动, '运动进查看页数据') },
+    { run: () => ['exercise', 'hold', '--data-dir', dir], check: (d, res) => assert.ok(Array.isArray(res.回复稿) && res.回复稿.length > 0, '活动档先不变返回回复稿') }
   ];
   steps.forEach((step, i) => {
     const res = ok(step.run(), clock(i));
@@ -3074,7 +3076,7 @@ test('写入后自动重建：每一种写入命令成功后，健康面板和�
   // 且缺项时不写不能盲目重建），就是上面走过的这几种。以后新增写命令时，要在这里和上表各加一行
   const help = ok(['help']);
   const writers = help.命令.filter((c) => c.权限 === '写').map((c) => c.命令).sort();
-  assert.deepStrictEqual(writers, ['correct', 'day complete', 'init', 'meal add', 'onboard', 'plan add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'user delete', 'user new', 'view', 'weight add']);
+  assert.deepStrictEqual(writers, ['correct', 'day complete', 'exercise add', 'exercise hold', 'init', 'meal add', 'onboard', 'plan add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'user delete', 'user new', 'view', 'weight add']);
   assert.ok(help.命令.find((c) => c.命令 === 'view').说明.includes('手动兜底'), 'view 的说明写着它只作手动兜底');
   assert.ok(help.说明.includes('查看页已更新') && help.说明.includes('回复时加一句'), 'help 的说明里写着自动重建和那两个字段');
 });
@@ -3510,7 +3512,7 @@ test('健康面板的外壳和数据文件：外壳用 <script src> 载入数据
   assert.strictEqual(page.findAll((e) => e.tag === 'img').length, 0, '<img …> 是文字，不是标签');
   assert.ok(page.day.includes('<img src=x onerror=alert(1)>'));
   // 原来的技术性 meta 行挪到了页脚（共 N 天有记录这一截去掉了）
-  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-04 10:00 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用 · 版权与许可见说明页');
+  assert.strictEqual(page.foot, 'BlueWeight v' + JSON.parse(fs.readFileSync(path.join(SKILL_DIR, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8')).version + ' · 数据截止 2026-12-04 10:00 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用 · 版权与许可见说明页');
 
   // 数据文件读不到（丢了、坏了）：页面不弹错，页头说一句怎么办（新版提示语），里面不出现命令名和英文
   const broken = renderViewPage(dir, false);
@@ -3930,7 +3932,7 @@ test('健康面板和摘要文件：产品卡的照片显示出来，页头「�
   assert.ok(tables.length >= 3, '这一页至少有各餐、当日账本、产品打卡三张表');
   assert.strictEqual(wraps.reduce((n, w) => n + w.children.filter((c) => c.tag === 'table').length, 0), tables.length, '每张表都包在 .table-wrap 里');
   // 页脚：固定的一句话，数据截止写到分钟
-  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用 · 版权与许可见说明页');
+  assert.strictEqual(page.foot, 'BlueWeight v' + JSON.parse(fs.readFileSync(path.join(SKILL_DIR, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8')).version + ' · 数据截止 2026-12-03 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用 · 版权与许可见说明页');
   // 三条和账本是同一组数，最多两位小数（这一天午餐 + 晚餐两次正餐，三条照画）
   const total = data.账本[D].含产品摄入.全天;
   for (const s of [`合计 · 能量约 ${round2(total.能量)}`, `合计 · 蛋白约 ${round2(total.蛋白)}`, `合计 · 膳食纤维约 ${round2(total.膳食纤维)}`]) assert.ok(page.day.includes(s), '账本合计里应当有「' + s + '」');
@@ -4068,7 +4070,8 @@ test('同一批照片换三种发送顺序：条数、归餐、份数、当日�
 //   2. 手工造一个 CRLF 行结尾的饮食记录文件：读得出、数得对、校验得过，以后在后面接着写也没问题。
 // 数据目录放在含中文和空格的路径下。三套测试整体挪到中文路径下跑，见 helpers.js 的 BWH_TEST_TMP。
 test('插件自己的文件是 CRLF 时照常读写；手工造的 CRLF 饮食记录文件读得出、校验得过、以后接着写也没问题', (root) => {
-  const copy = path.join(root, 'CRLF 插件副本');
+  const pluginCopy = path.join(root, 'plugin');
+  const copy = path.join(pluginCopy, 'skills', 'bwh-blueweight');
   let converted = 0;
   const clone = (from, to) => {
     fs.mkdirSync(to, { recursive: true });
@@ -4083,6 +4086,8 @@ test('插件自己的文件是 CRLF 时照常读写；手工造的 CRLF 饮食�
     }
   };
   clone(SKILL_DIR, copy);
+  fs.mkdirSync(path.join(pluginCopy, '.claude-plugin'), { recursive: true });
+  fs.copyFileSync(path.join(SKILL_DIR, '..', '..', '.claude-plugin', 'plugin.json'), path.join(pluginCopy, '.claude-plugin', 'plugin.json'));
   assert.ok(converted >= 30, '技能目录里的文本文件都拷了');
   const target = fs.readFileSync(path.join(copy, 'scripts', 'lib', 'targets.js'), 'utf8');
   assert.strictEqual(target.includes('\r\n'), true, '拷贝里确实是 CRLF');
@@ -4639,7 +4644,7 @@ test('记一餐的报错能照着改：schema 没过时错误码不变，「怎�
 
   // 类别份数是负数；时间来源不在枚举里；两条一起报，一条一句
   const two = fail(mealArgs(dir, '午餐', '测试食物', est, ['--发生时间', at(12), '--时间来源', '猜的', '--蔬菜', '-1']), 'schema_invalid', now);
-  assert.strictEqual(two.message, '这一餐没有记。--时间来源 只能是：用户说明 / 照片时间 / 推定 / 按餐次推定；--蔬菜 不能小于 0：只写数字，不带单位');
+  assert.strictEqual(two.message, '这一餐没有记。--时间来源 只能是：用户说明 / 照片时间 / 推定 / 按餐次推定 / 截图日期；--蔬菜 不能小于 0：只写数字，不带单位');
   assert.deepStrictEqual(two.详情.参数, ['--时间来源', '--蔬菜']);
   assert.deepStrictEqual(two.详情.错误.map((e) => e.字段), ['时间来源', '分类.蔬菜']);
   nothing();
@@ -6370,7 +6375,7 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
     }, 记录: {} },
     已更正: {}, 已撤销: {},
     周对比: [],
-    面板基础: { 今天日期: D, 开始日期: '2026-12-05', 第N天: 4, 连续记录天数: 4, 时段表: {}, 近7天启用: false, 多样性每格: { 绿叶: '100 g 一格', 水果: '50 g 一格', 豆制品: '折干豆 25 g 一格' } },
+    面板基础: { 版本: JSON.parse(fs.readFileSync(path.join(SKILL_DIR, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8')).version, 今天日期: D, 开始日期: '2026-12-05', 第N天: 4, 连续记录天数: 4, 时段表: {}, 近7天启用: false, 多样性每格: { 绿叶: '100 g 一格', 水果: '50 g 一格', 豆制品: '折干豆 25 g 一格' } },
     知识卡片: [],
     近7天: { 说明: '', 启用: false, 今天日期: D, 各日: [], 周小结: {} }
   });
@@ -6457,7 +6462,7 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
   assert.ok(page.ids['bar-goal'].className.includes('px-bar--hb'), '减重且在降的目标条用 HERB 色');
   assert.ok(page.ids['bar-goal'].textContent.includes('还差约 8.7 kg'), '进度条只说还差多少');
   assert.ok(page.ids.chips.textContent.includes('对齐例 · 女 · 160 cm'), '页头 chip：昵称 · 性别 · 身高');
-  assert.strictEqual(page.foot, 'BlueWeight · 数据截止 2026-12-08 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用 · 版权与许可见说明页');
+  assert.strictEqual(page.foot, 'BlueWeight v' + JSON.parse(fs.readFileSync(path.join(SKILL_DIR, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8')).version + ' · 数据截止 2026-12-08 21:04 · 本页离线可用，数据只存在这台电脑上 · 像素字体 Fusion Pixel（OFL-1.1） · 仅限个人非商业使用 · 版权与许可见说明页');
 
   // —— 翻开关：条目库有 1 条 → 卡片显示但「换一张」藏着；体脂没了 → 开关和面板都不显示 ——
   const d2 = base();
@@ -6624,7 +6629,7 @@ test('分段槽的画法：三根线位置 0.8W×a / 0.8W×b / 0.8W−1u 末根 
 
 // 叫法：蛋白、纤维的输出不再出现「底线」，能量「底线」不受影响；页面上没有「便秘」「排便」
 // 卡片：全套卡片 7 张（00、01、02、03、04、07、08），07 体重卡、08 健康面板卡一起、能点开放大
-test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、能量「底线」保留、页面不提便秘；assets 七张卡、07/08 能放大', () => {
+test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、能量「底线」保留、页面不提便秘；assets 八张卡、07/08 能放大', () => {
   // 建议句的出处（panel.js）里：蛋白说「目标」、纤维说「推荐量」；能量说明里「底线」保留
   const L = PANEL_LIB;
   for (const s of [L.DINNER_ADVICE_LINES.蛋白, L.DINNER_ADVICE_LINES.纤维, L.MEAL_ADVICE_SENTENCES.深蓝.条件句, L.MEAL_ADVICE_SENTENCES.浅蓝.条件句]) {
@@ -6658,10 +6663,10 @@ test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、�
   // 旧派生文件里的 floor 桶值在 cellCls 兜底成 c-*-no（合成数据测试验过）。
   for (const s of ['c-e-slow', 'c-p-over']) assert.ok(tpl.includes(s), '模板有新色格：「' + s + '」');
   for (const s of ['c-p-floor', 'c-f-floor', 'rbar', 'bar-mark']) assert.strictEqual(tpl.includes(s), false, '模板里不再有：「' + s + '」');
-  // 全套卡片：assets/cards 七张，编号对上；模板的 CARD_META 一一对应，每张可点开放大（灯箱）
+  // 全套卡片：assets/cards 八张，编号对上；模板的 CARD_META 一一对应，每张可点开放大（灯箱）
   const cardsDir = path.join(path.dirname(SKILL_DIR), '..', 'assets', 'cards');
   const got = fs.readdirSync(cardsDir).map((f) => /BWH-BLUEWEIGHT-(\d{2})\.jpg/.exec(f)).filter(Boolean).map((m) => m[1]).sort();
-  assert.deepStrictEqual(got, ['00', '01', '02', '03', '04', '07', '08'], 'assets/cards 七张：00–04 + 07 体重卡 + 08 健康面板卡');
+  assert.deepStrictEqual(got, ['00', '01', '02', '03', '04', '06', '07', '08'], 'assets/cards 八张：00–04 + 06 运动卡 + 07 体重卡 + 08 健康面板卡');
   for (const id of got) assert.ok(tpl.includes("id: '" + id + "'"), 'CARD_META 里有 ' + id);
   assert.ok(tpl.includes("'放大 ' + c.name"), '每张卡可点开放大（aria-label）');
   assert.ok(tpl.includes("lb.querySelector('img')") && tpl.includes('lb.hidden = false'), '点卡片打开灯箱');
@@ -6711,7 +6716,7 @@ test('记录页三条与今天页同款分段画法（zone3/fill/over/端帽/线
   });
   // 外壳的标签按钮和页签区块是静态结构，假 DOM 不解析（querySelectorAll 是空桩）：prep 里补桩并接线，
   // 才能真的「点一下」标签验证改名 switchTab 时漏改的调用点（点击原来调的是字符串助手 show，什么都不做）。
-  const tabIds = ['today', 'weight', 'week', 'records', 'cards', 'about'];
+  const tabIds = ['today', 'weight', 'exercise', 'week', 'records', 'cards', 'about'];
   const page = renderViewPage(dir, true, ({ make, ids, document }) => {
     const buttons = tabIds.map((t) => {
       const b = make('button');
@@ -7219,11 +7224,11 @@ function makeViewData() {
   };
 }
 
-// 标签点击：逐个点六个
-test('标签点击：逐个点六个标签，对应的 .screen 显示、其余隐藏', (root) => {
+// 标签点击：逐个点七个
+test('标签点击：逐个点七个标签，对应的 .screen 显示、其余隐藏', (root) => {
   const dir = path.join(root, '标签');
   putViewData(dir, makeViewData());
-  const tabIds = ['today', 'weight', 'week', 'records', 'cards', 'about'];
+  const tabIds = ['today', 'weight', 'exercise', 'week', 'records', 'cards', 'about'];
   const page = renderViewPage(dir, true, ({ make, ids, document }) => {
     const buttons = tabIds.map((t) => {
       const b = make('button');

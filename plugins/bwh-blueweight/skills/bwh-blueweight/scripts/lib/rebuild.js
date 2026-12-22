@@ -13,6 +13,9 @@ const q = require('./query');
 const { loadParams } = require('./params');
 const ledger = require('./ledger');
 const weight = require('./weight');
+const exercise = require('./exercise');
+const exerciseEnergy = require('./exercise_energy');
+const { loadCalc } = require('./targets');
 const view = require('./view');
 const analysis = require('./analysis');
 const { DataError, DATA_FILES } = require('./datadir');
@@ -237,6 +240,8 @@ function rebuildOnce(skillDir, userDir, 派生, dirs, template, rootDir, who) {
   const plan = [{ file: path.join(派生, '目标.json'), text: jsonText(ledger.buildGoal(all, params)), label: '派生/目标.json' }];
   // 派生/体重.json（可删可重建）
   plan.push({ file: path.join(派生, '体重.json'), text: jsonText(weight.buildDerived(all)), label: '派生/体重.json' });
+  // 派生/运动.json（可删可重建，纯函数不含系统时钟）
+  plan.push({ file: path.join(派生, '运动.json'), text: jsonText(exercise.buildExerciseDerived(all, loadCalc(skillDir), exerciseEnergy.loadExerciseCfg(skillDir))), label: '派生/运动.json' });
   const ledgerNames = [];
   const summaryNames = [];
   for (const d of page.日期列表) {

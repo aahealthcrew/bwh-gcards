@@ -52,9 +52,10 @@
     {
       "key": "exercise",
       "id": "BWH-BLUEWEIGHT-06",
-      "name": "运动记录卡",
-      "aliases": [],
-      "phase": "下一期"
+      "name": "运动卡",
+      "aliases": ["运动记录卡"],
+      "phase": "本期",
+      "title_on_card": "运动卡"
     },
     {
       "key": "weight",

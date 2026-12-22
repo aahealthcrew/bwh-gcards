@@ -15,7 +15,7 @@ const { belongDate } = require('./time');
 // 日界线定在 04:00，数在 time.js。
 // 体重按同一条日界线：00:00～03:59 称的归前一天。
 // 别的类型照旧按发生时间的日期：日确认、补剂的发生时间是那一天的零点，挪到前一天就错了。
-const BY_CLOCK_TYPES = new Set(['饮食', '产品服用', '体重']);
+const BY_CLOCK_TYPES = new Set(['饮食', '产品服用', '体重', '运动', '力量测试']);
 
 // 读取时推导出来的两种「不再起作用」的状态：被更正掉了，或者被撤销了
 function isLive(r) {
@@ -34,6 +34,14 @@ function loadData(dataDir) {
     文件[f.replace('.jsonl', '')] = r;
     for (const p of r.problems) problems.push({ 文件: f, ...p });
     for (let i = 0; i < r.records.length; i++) records.push(Object.assign({ _file: f, _line: r.lineNumbers[i] }, r.records[i]));
+  }
+  // data/运动.jsonl 同放运动与力量测试（撤销行也写这里）：不在 DATA_FILES 里，老数据目录没有不算问题，也不预建空文件
+  const exPath = path.join(dataDir, 'data', '运动.jsonl');
+  if (fs.existsSync(exPath)) {
+    const r = store.readFile(exPath);
+    文件['运动.jsonl'] = r;
+    for (const p of r.problems) problems.push({ 文件: '运动.jsonl', ...p });
+    for (let i = 0; i < r.records.length; i++) records.push(Object.assign({ _file: '运动.jsonl', _line: r.lineNumbers[i] }, r.records[i]));
   }
   return { 文件, records, problems };
 }
@@ -138,7 +146,7 @@ function dayOf(r) {
   return typeof r.发生时间 === 'string' ? r.发生时间.slice(0, 10) : '';
 }
 
-// 一条记录归属哪一天。饮食、产品服用按日界线（凌晨 4 点前算前一天），其余按发生时间的日期。
+// 一条记录归属哪一天。BY_CLOCK_TYPES（饮食、产品服用、体重、运动、力量测试）按日界线（凌晨 4 点前算前一天），其余按发生时间的日期。
 // 账本、查看页、照片目录、列记录的日期筛选都用它，不用 dayOf。
 function belongDay(r) {
   if (BY_CLOCK_TYPES.has(r.类型)) return typeof r.发生时间 === 'string' ? belongDate(r.发生时间) : '';

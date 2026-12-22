@@ -71,6 +71,15 @@ const COMPACT = {
   'weight add'(d) {
     return mergeCommon(pick(d, ['记在', '归属日期', '回复', '联动']), d);
   },
+  'exercise add'(d) {
+    return mergeCommon(pick(d, ['已写入', '回复稿']), d);
+  },
+  'exercise guide'(d) {
+    return mergeCommon(pick(d, ['回复稿']), d);
+  },
+  'exercise hold'(d) {
+    return mergeCommon(pick(d, ['回复稿']), d);
+  },
   'product add'(d) {
     return mergeCommon(pick(d, ['记在', '算在', '归到', '归属日期', '只计入全天', '记在几点', '时间来源', '时间一句', '全天建议', '回复稿', '建议状态变更', '该建议尚余份数']), d);
   }

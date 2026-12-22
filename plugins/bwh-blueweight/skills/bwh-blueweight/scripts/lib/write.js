@@ -17,6 +17,7 @@ const a = require('./args');
 const users = require('./users');
 const targets = require('./targets');
 const ledger = require('./ledger');
+const dayEnergy = require('./day_energy');
 const weightLib = require('./weight');
 const panel = require('./panel');
 const analysis = require('./analysis');
@@ -330,6 +331,8 @@ function lockActivityCoefficient(ctx, body, prev, explicitActivityChanged) {
   }
   if (explicitActivityChanged) {
     body.活动档来源 = prev ? '用户自选' : '建档自选';
+    delete body.换档步;
+    if (body.自动换档暂停 !== undefined) body.自动换档暂停 = false;
   } else if (!body.活动档来源) {
     body.活动档来源 = '建档自选';
   }
@@ -840,7 +843,7 @@ function writeDinnerAdvice(ctx, dataDir, date) {
     out.原因 = '当天还没有晚餐记录，不做全天计算（只有睡前、没有晚餐不触发）';
     return out;
   }
-  const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
+  const slotNow = dayEnergy.slotWithExercise(all, date, targets.computeTargets(q.profileOn(all, date), calc), calc);
   if (!slotNow.可用) {
     out.原因 = slotNow.提示 || '每日目标算不出来，不写全天建议';
     return out;
@@ -959,7 +962,7 @@ function dayBars(ctx, dataDir, date) {
   try {
     const all = q.withStatus(q.loadData(dataDir).records);
     const calc = targets.loadCalc(ctx.skillDir);
-    const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
+    const slotNow = dayEnergy.slotWithExercise(all, date, targets.computeTargets(q.profileOn(all, date), calc), calc);
     if (!slotNow.可用) return null;
     const missingContent = new Set();
     const params = loadParams(ctx.skillDir);
@@ -1006,7 +1009,7 @@ function writeNextEatBlock(ctx, dataDir, date) {
       out.原因 = '当天还没有记录，不写（页面的空态句由模板出）';
       return out;
     }
-    const slotNow = targets.computeTargets(q.profileOn(all, date), calc);
+    const slotNow = dayEnergy.slotWithExercise(all, date, targets.computeTargets(q.profileOn(all, date), calc), calc);
     if (!slotNow.可用) {
       out.原因 = slotNow.提示 || '每日目标算不出来，不写「接下来怎么吃」';
       return out;
@@ -2014,7 +2017,7 @@ function assertSuggestionLimits(ctx, all, date, advice) {
 
   // 所选档的上沿按「那一天有效的档案」算（和当日账本用的同一条）。
   // 这次建议的能量只算这次的一份（每款最多提一次，没有叠加名额这回事了）。
-  const slot = targets.computeTargets(q.profileOn(all, date), calc);
+  const slot = dayEnergy.slotWithExercise(all, date, targets.computeTargets(q.profileOn(all, date), calc), calc);
   if (slot.可用 && slot.所选 && contentKnown) {
     const meals = q.mealsOn(all, date);
     const taken = q.productsOn(all, date);
@@ -2169,7 +2172,7 @@ function suggestStatus(ctx, opts) {
 
 // ---------- 8. correct（更正）与 correct --撤销（撤销） ----------
 // 产品服用、体重的记录可以撤销（用户说「多拍了一张」「这条称重记错了」）。别的类型以后要开放时加在这里，数据格式不用改。
-const UNDOABLE_TYPES = ['产品服用', '体重'];
+const UNDOABLE_TYPES = ['产品服用', '体重', '运动', '力量测试'];
 
 // —— 「改最近一条」（v1.0 §4.4）——
 // --最近 体重 / 餐 / 深蓝 / 浅蓝：脚本自己找记录，不用模型先查编号；找不准（没有这类记录）才报错让模型列候选。
@@ -2178,12 +2181,14 @@ const LATEST_KINDS = {
   体重: { 类型: '体重', 名称: '体重' },
   餐: { 类型: '饮食', 名称: '一餐' },
   深蓝: { 类型: '产品服用', 产品: '深蓝', 名称: '深蓝' },
-  浅蓝: { 类型: '产品服用', 产品: '浅蓝', 名称: '浅蓝' }
+  浅蓝: { 类型: '产品服用', 产品: '浅蓝', 名称: '浅蓝' },
+  运动: { 类型: '运动', 名称: '运动' },
+  力量测试: { 类型: '力量测试', 名称: '力量测试' }
 };
 function latestRecordFor(all, kind) {
   const spec = LATEST_KINDS[kind];
   if (!spec) {
-    throw new DataError('invalid_arg', '--最近 只收：体重 / 餐 / 深蓝 / 浅蓝，现在是：' + kind, { 参数: '最近', 值: kind });
+    throw new DataError('invalid_arg', '--最近 只收：体重 / 餐 / 深蓝 / 浅蓝 / 运动 / 力量测试，现在是：' + kind, { 参数: '最近', 值: kind });
   }
   const pool = q.effective(all, spec.类型).filter((r) => (spec.产品 ? r.产品 === spec.产品 : true));
   if (!pool.length) {
@@ -2227,7 +2232,7 @@ function undoRecord(ctx, opts) {
     throw new DataError('already_undone', '这条记录已经撤销过了，不用再撤销', { 编号: oldId, 撤销记录: old.撤销记录 || null });
   }
   if (!UNDOABLE_TYPES.includes(old.类型)) {
-    throw new DataError('undo_unsupported', '目前只能撤销产品服用的记录，不能撤销「' + String(old.类型) + '」', { 编号: oldId, 类型: old.类型 });
+    throw new DataError('undo_unsupported', '目前只能撤销产品服用、体重、运动、力量测试的记录，不能撤销「' + String(old.类型) + '」', { 编号: oldId, 类型: old.类型 });
   }
   if (typeof old.关联建议编号 === 'string') {
     throw new DataError('undo_unsupported', '这一份对上了建议，暂不支持撤销', { 编号: oldId, 关联建议编号: old.关联建议编号 });
@@ -2308,7 +2313,9 @@ function correctRecord(ctx, opts) {
     体重: ['体重', '报数单位', '单位确认', '体脂率', '腰围', '读数来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
     补剂: ['名称', '成分', '清空成分', '每日用量', '用量单位', '服用时间', '开始日期', '停用日期', '清空停用日期', '来源', '时间来源', '照片', '照片类别', '清空照片'],
     建议: ['归属日期', '范围', '状态', '缺口', '清空缺口', '食物建议', '清空食物建议', '产品建议', '清空产品建议', '依据', '发生时间'],
-    建议状态变更: ['新状态', '替代编号', '清空替代编号', '原因']
+    建议状态变更: ['新状态', '替代编号', '清空替代编号', '原因'],
+    运动: ['记录', '时长', '强度', '类型原文', '手表千卡', '时长来源', '强度来源', '发生时间', '时间来源', '照片', '照片类别', '清空照片'],
+    力量测试: ['记录', '成绩', '器械', '瓶数', '哪只手', '发生时间', '时间来源', '照片', '照片类别', '清空照片']
   };
   a.checkAllowed(opts, ['id', '最近', ...(allowedByType[type] || [])]);
 
@@ -2442,6 +2449,14 @@ function correctRecord(ctx, opts) {
     if (a.flagBool(opts, '清空替代编号', false)) { rec.替代它的建议编号 = null; changed = true; }
     else if (a.has(opts, '替代编号')) { rec.替代它的建议编号 = a.one(opts, '替代编号'); changed = true; }
     if (a.has(opts, '原因')) { rec.原因 = a.one(opts, '原因'); changed = true; }
+  } else if (type === '运动') {
+    const patch = require('./exercise').correctExerciseFields(old, rec, opts);
+    Object.assign(rec, patch);
+    changed = changed || Object.keys(patch).some((k) => rec[k] !== old[k]);
+  } else if (type === '力量测试') {
+    const patch = require('./exercise').correctTestFields(old, rec, opts, q.profileOn(all, String(old.发生时间 || '').slice(0, 10)));
+    Object.assign(rec, patch);
+    changed = changed || Object.keys(patch).some((k) => rec[k] !== old[k]);
   }
 
   let plans = [];
@@ -2587,4 +2602,4 @@ function correctRecord(ctx, opts) {
 }
 
 // mealPrecheckData 给只读命令 meal precheck 用（compute.js 的 mealPrecheckCmd 调这里）；其余都是写入命令
-module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE, defaultAvatarId, ensureCoefficientMigration };
+module.exports = { profileSet, mealAdd, dayComplete, productAdd, supplementAdd, suggestAdd, suggestStatus, correctRecord, mealPrecheckData, weightAdd, planAdd, SUGGEST_MEAL_BASIS_RE, defaultAvatarId, ensureCoefficientMigration, appendWeightSnapshot, planPhotos, commitPhotos, latestRecordFor };

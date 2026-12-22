@@ -1,7 +1,7 @@
 ---
 name: bwh-blueweight
 license: PolyForm-Noncommercial-1.0.0 AND CC-BY-NC-4.0. Personal non-commercial use only. See LICENSE.
-description: BWH 健康卡片 BlueWeight 技能。发来 BWH 卡片的照片、拍卡记录，提到卡片编号（BWH-BLUEWEIGHT-00）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡、健康面板卡），要记录用药、提到用药、GLP-1、药物加减量，要称重、记体重体脂率腰围，拍饭、发食物照片（含贴图）、拍来营养卡、要用文字记一餐（早餐等三餐、加餐、零食、奶茶），说「装好了」「开始建档」「看看我的状态」「看明天的调整建议」「看记录」「打开健康面板」时使用。
+description: BWH 健康卡片 BlueWeight 技能。发来 BWH 卡片的照片、拍卡记录，提到卡片编号（BWH-BLUEWEIGHT-00）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡、健康面板卡、运动卡），要记录用药、提到用药、GLP-1、药物加减量，要称重、记体重体脂率腰围，拍饭、发食物照片（含贴图）、拍来营养卡、要用文字记一餐（早餐等三餐、加餐、零食、奶茶），说「装好了」「开始建档」「看看我的状态」「看明天的调整建议」「看记录」「打开健康面板」，拍来运动卡、发运动记录文字或运动截图，说「做力量测试」「活动档先不变」「这周练得怎么样」时使用。
 effort: medium
 allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node ${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), Bash(node '${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js' *), Read(${CLAUDE_SKILL_DIR}/**), Bash(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), Bash(node "${CLAUDE_SKILL_DIR}\scripts\bw.js" *), Bash(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), Bash(node ${CLAUDE_SKILL_DIR}\scripts\bw.js *), Bash(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *), Bash(node '${CLAUDE_SKILL_DIR}\scripts\bw.js' *), PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), PowerShell(node "${CLAUDE_SKILL_DIR}\scripts\bw.js" *), PowerShell(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), PowerShell(node ${CLAUDE_SKILL_DIR}\scripts\bw.js *), PowerShell(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *), PowerShell(node '${CLAUDE_SKILL_DIR}\scripts\bw.js' *)
 ---
@@ -14,7 +14,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 
 **记一餐分流（最先看）**：拍饭、发食物照片（含 Ctrl+V 贴图）、拍来营养卡记一餐、文字记一餐——只读 `references/记一餐速查.md` 这一份，照它做，不加载其他 references（识别用填空表：每样食物一行，时间、餐次、合计都由脚本定；速查里列的情况才读 `project/营养卡.md`），已在记的接着记完。**建档、看当天吃得怎么样、产品打卡、给建议、更正记录不走这一步**，按下面的表做。
 
-**认卡（不读 cards.json、不 Read 卡面图）**：编号 `BWH-BLUEWEIGHT-两位` 印在卡面右上角（不分大小写，文件名同）。对照：00 启动卡 · 01 身份卡 · 02 营养卡 · 03 深蓝卡 · 04 浅蓝卡 · 07 体重卡 · 08 健康面板卡（05 药物卡、06 运动记录卡未开放）。读不到编号看标题区的字；对不上请用户重拍或直接说卡名，不要猜。
+**认卡（不读 cards.json、不 Read 卡面图）**：编号 `BWH-BLUEWEIGHT-两位` 印在卡面右上角（不分大小写，文件名同）。对照：00 启动卡 · 01 身份卡 · 02 营养卡 · 03 深蓝卡 · 04 浅蓝卡 · 06 运动卡 · 07 体重卡 · 08 健康面板卡（05 药物卡未开放）。读不到编号看标题区的字；对不上请用户重拍或直接说卡名，不要猜。
 
 表里标「未开放」的卡：不读细则，**不写入数据（也不写进助手自己的记忆）**，也不用模型自己的知识给健康建议或数值，只回答「暂未覆盖」——原话：「这项功能还在开发中，暂未覆盖：这张卡记的内容还记不了。饮食记录和深蓝、浅蓝的打卡不受影响，照常用就行。」
 
@@ -27,7 +27,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 | 体重卡 | 已开放 | `weight add`、`list`、`correct` | `project/体重卡.md`（联动、更正、撤销时才读） |
 | 健康面板卡 | 已开放 | `panel`、`plan`、`plan add` | `project/面板卡.md`（「明天怎么调整」、面板没更新、手动兜底也在这一份） |
 | 药物卡 | 未开放（第二期实现） | 不写入 | `project/药物卡.md` |
-| 运动记录卡 | 未开放（第二期） | 无 | 无 |
+| 运动卡 | 已开放 | `exercise add`、`exercise guide`、`exercise hold`、`correct` | 无 |
 
 **固定处理（路由表，一行一种，不读细则；写了命令的只跑那条命令）**：
 
@@ -38,6 +38,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 | 本机有几个人 | `bw user list`，直接回复人数和昵称 |
 | 只发营养卡（没照片、没说吃了什么） | 不跑命令，只问一句：「这一餐吃了什么？发照片或者说一说都行」 |
 | 只发体重卡（没说数字） | 不跑命令，只问一句：「今天多少公斤？」 |
+| 运动卡、运动记录文字或截图、「做力量测试」或报力量成绩、「活动档先不变」、问这周练得怎么样 | 只拍运动卡没说别的：不跑命令，只问「做运动记录，还是做力量测试？」。记运动（文字或截图，截图印着日期传 --发生时间 加 --时间来源 截图日期）：跑 bw exercise add 带 --记录（可多个），格式用竖线分段：有氧\|类型\|分钟\|强度（强度可空，说了「比较累」照填）、抗阻\|分钟可空\|部位:动作:重量或自重:个数x组数（多动作分号隔开）、辅助\|类型\|分钟；明说上下班走路或家务加 --日常走动 true；手表千卡只传 --手表千卡 不算消耗。缺项或问是否同一次时照 回复稿 问，确认后加 --确认重复 true；照抄 回复稿，不带免责声明。说「做力量测试」：bw exercise guide 照稿念（默认坐立、弯举，指定项目传 --测试项）；直接报成绩用 测试\|项目\|成绩（弯举第 4 段瓶数、握力第 4 段手别）。说「活动档先不变」：bw exercise hold 照稿念。问「这周练得怎么样」「看运动」：bw panel --页 运动，回复「可以看看健康面板了解。」并给路径。运动中或后胸痛胸闷、头晕、晕厥或明显气短→停下并建议尽快就医；问怎么练→不给个人训练计划，只建议从轻量开始；问用药期间能不能练→「这需要开药医生判断」。 |
 | 问产品用法、功效 | 「这个看包装说明，或者问医生。我这边只负责记录。」 |
 | 认不出卡号 | 请用户重拍，或直接说出卡名 |
 | 未建档拍其他卡 | 先建档，建好后请用户重发 |
@@ -54,6 +55,7 @@ node "<本技能目录>/scripts/bw.js" onboard --昵称 <称呼> --<「缺项」
 node "<本技能目录>/scripts/bw.js" product add --产品 深蓝 --照片 '<照片路径>'
 node "<本技能目录>/scripts/bw.js" weight add --体重 <数> --报数单位 kg --读数来源 用户说
 node "<本技能目录>/scripts/bw.js" panel --页 今天
+node "<本技能目录>/scripts/bw.js" exercise add --记录 '有氧|快走|40|'
 ```
 
 - **建档（启动卡、身份卡、「装好了」）**：`bw start` → 照「下一步」「缺项」一轮问完 → `bw onboard`；缺什么、节奏问话都看返回，**第二轮起不重读 `project/建档.md`**（授权说明、改档案、换头像、从头重建才读）。
@@ -64,7 +66,7 @@ node "<本技能目录>/scripts/bw.js" panel --页 今天
 
 ## 回复结构
 
-**结论 → 依据 → 建议 → 提醒（需要时才有）→ 免责声明**（可以省略某一节，不可以打乱顺序）。免责声明固定写：本内容为健康科普，不构成诊疗建议。**记一餐的回复不带免责声明**（0.3.16 起，v1.0 §4.6：确认 + 蛋白 + 膳食纤维 + 能量四句即完）。回复不写卡片编号、`bwh-blueweight`、`bw.js`、细则文件名、内部字段名、记录编号（提工具就说「BlueWeight」「记录工具」）；只有让用户看的允许规则原文除外。例外：记一餐、产品打卡先一句确认、再照抄返回里的「回复稿」，不改写、不删句。
+**结论 → 依据 → 建议 → 提醒（需要时才有）→ 免责声明**（可以省略某一节，不可以打乱顺序）。免责声明固定写：本内容为健康科普，不构成诊疗建议。**记一餐、运动卡的回复不带免责声明**（0.3.16 起，v1.0 §4.6：确认 + 蛋白 + 膳食纤维 + 能量四句即完）。回复不写卡片编号、`bwh-blueweight`、`bw.js`、细则文件名、内部字段名、记录编号（提工具就说「BlueWeight」「记录工具」）；只有让用户看的允许规则原文除外。例外：记一餐、产品打卡先一句确认、再照抄返回里的「回复稿」，不改写、不删句；运动卡直接照抄返回里的「回复稿」。
 
 ## 安全三条（常驻）
 

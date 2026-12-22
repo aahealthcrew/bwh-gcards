@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { wallToIso } = require('./time');
+const { DataError } = require('./datadir');
 
 const KNOWN_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.gif', '.bmp', '.tif', '.tiff'];
 
@@ -87,13 +88,18 @@ function pad2(n) {
 // 给一张照片定名字和位置，先不复制。offset 是同一批里排在它前面的照片数（它们还没落盘，名字要先留出来）。
 // 返回 { src, dest, 相对路径, sha256, 字节 }
 function planPhoto(dataDir, src, info, offset) {
+  const cat = info && info.类别;
+  if (typeof cat !== 'string' || !cat || cat.includes('/') || cat.includes('\\') || cat.includes('..') || /[\x00-\x1f]/.test(cat)) {
+    throw new DataError('invalid_photo_category', '照片类别不能含路径分隔符或 .. 等字符', { 类别: cat === undefined ? null : cat });
+  }
   const buf = fs.readFileSync(src);
   const dir = path.join(dataDir, '照片', info.date);
-  const prefix = `${info.hhmm}_${info.类别}_`;
+  const prefix = `${info.hhmm}_${cat}_`;
+  const prefixRe = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   let max = 0;
   if (fs.existsSync(dir)) {
     for (const name of fs.readdirSync(dir)) {
-      const m = new RegExp('^' + prefix + '(\\d+)').exec(name);
+      const m = new RegExp('^' + prefixRe + '(\\d+)').exec(name);
       if (m) max = Math.max(max, Number(m[1]));
     }
   }
@@ -105,7 +111,12 @@ function planPhoto(dataDir, src, info, offset) {
     name = `${prefix}${pad2(seq)}${ext}`;
     seq++;
   } while (fs.existsSync(path.join(dir, name)));
-  return { src, dest: path.join(dir, name), 相对路径: `照片/${info.date}/${name}`, sha256: sha256(buf), 字节: buf.length };
+  const dest = path.join(dir, name);
+  const relToDir = path.relative(path.resolve(dir), path.resolve(dest));
+  if (relToDir.startsWith('..') || path.isAbsolute(relToDir)) {
+    throw new DataError('invalid_photo_category', '照片目标路径越出了日期目录', { 类别: cat });
+  }
+  return { src, dest, 相对路径: `照片/${info.date}/${name}`, sha256: sha256(buf), 字节: buf.length };
 }
 
 // 按 planPhoto 定好的位置复制原图
