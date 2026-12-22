@@ -834,4 +834,83 @@ test('数据导出包含可选的运动.jsonl（按范围切、无文件不带�
   assert.ok(!zip2['1-记录/data/运动.jsonl'], '没有运动文件的用户导出包不带 运动.jsonl');
 });
 
+test('参数细节入返回/报错且 SKILL.md 净增 ≤900 B：格式提示与精简投影守卫', (root) => {
+  const dir = mk(root, 'fmt1');
+  setupProfile(dir);
+  const e1 = h.fail(['exercise', 'add', '--data-dir', dir], 'missing_arg', { BWH_NOW: BASE_NOW });
+  assert.ok(e1.详情 && e1.详情.格式 && e1.详情.格式.includes('个数x组数'), 'missing_arg 详情带 --记录 格式');
+  assert.ok(e1.详情.格式.includes('抗阻') && e1.详情.格式.includes('测试'), '格式说明覆盖抗阻与测试');
+  const e2 = h.fail(['exercise', 'add', '--data-dir', dir, '--记录', '快走40分钟'], 'invalid_arg', { BWH_NOW: BASE_NOW });
+  assert.ok(e2.详情 && e2.详情.格式 && e2.详情.格式.includes('个数x组数'), '非法行首报错详情带格式');
+  const miss = ok(['exercise', 'add', '--data-dir', dir, '--记录', '有氧|快走||'], { BWH_NOW: BASE_NOW });
+  assert.strictEqual(miss.已写入, 0);
+  assert.ok(miss.参数格式 && miss.参数格式.includes('个数x组数'), '缺项精简返回带 参数格式');
+  const good = ok(['exercise', 'add', '--data-dir', dir, '--记录', '有氧|快走|40|'], { BWH_NOW: BASE_NOW });
+  assert.strictEqual(good.已写入, 1);
+  assert.strictEqual(good.参数格式, undefined, '成功精简返回不带 参数格式');
+
+  const skill = h.readSkill('SKILL.md');
+  const bytes = Buffer.byteLength(skill, 'utf8');
+  assert.ok(bytes <= 14060, `SKILL.md ${bytes} B 超出 0.3.16(13160) + 900 上限 14060`);
+  for (const s of ['运动卡', '运动截图', '做力量测试', '活动档先不变', '这周练得怎么样', '做运动记录，还是做力量测试？', "exercise add --记录 '有氧|快走|40|'"]) {
+    assert.ok(skill.includes(s), 'SKILL.md 保留：' + s);
+  }
+});
+
+test('部位别名补常见说法：说法2 首次原始 --记录 一次写入成功且三动作正确；免责豁免含运动和力量测试', (root) => {
+  // 说法2 第 1 次调用原样 --记录（2026-12-23 会话事件原话逐字）
+  const dir = mk(root, 'replay');
+  setupProfile(dir, { activity: '有规律运动' });
+  const r = exAdd(dir, '抗阻||下肢:深蹲:20:12x3;上肢:俯卧撑:自重:10x3;背部:划船:15:12x3', [], { BWH_NOW: '2026-12-07T11:00:00+08:00' });
+  assert.strictEqual(r.已写入, 1, '原样重放应一次写入成功：' + JSON.stringify(r.回复稿));
+  const rows = allRecords(dir).filter((x) => x.状态 === '有效');
+  assert.strictEqual(rows.length, 1, '无重复写入，运动.jsonl 仅 1 行有效记录');
+  const rec = rows[0];
+  assert.strictEqual(rec.类, '抗阻');
+  assert.strictEqual(rec.时长, 22.5, '9 组 × 2.5 = 22.5 分钟');
+  assert.strictEqual(rec.时长来源, '推算');
+  assert.strictEqual(rec.类型原文, '臀腿、手臂、胸背', '原命令三格部位原文 下肢/上肢/背部 分别归一为 臀腿/手臂/胸背');
+  assert.deepStrictEqual(rec.部位列表, ['臀腿', '手臂', '胸背']);
+  assert.deepStrictEqual(rec.动作列表, [
+    { 部位: '臀腿', 动作: '深蹲', 重量: 20, 自重: false, 个数: 12, 组数: 3 },
+    { 部位: '手臂', 动作: '俯卧撑', 重量: null, 自重: true, 个数: 10, 组数: 3 },
+    { 部位: '胸背', 动作: '划船', 重量: 15, 自重: false, 个数: 12, 组数: 3 }
+  ]);
+
+  const CASES = [
+    ['背部', '胸背'], ['胸部', '胸背'], ['腹部', '胸背'], ['胸肌', '胸背'], ['腹肌', '胸背'], ['背阔肌', '胸背'],
+    ['臀部', '臀腿'], ['大腿', '臀腿'], ['小腿', '臀腿'], ['臀大肌', '臀腿'],
+    ['肩部', '手臂'], ['肩膀', '手臂'], ['前臂', '手臂'], ['三角肌', '手臂'],
+    ['二头肌', '手臂'], ['三头肌', '手臂'], ['肱二头肌', '手臂'], ['肱三头肌', '手臂']
+  ];
+  CASES.forEach(([alias, part], i) => {
+    const d = mk(root, 'alias' + i);
+    setupProfile(d);
+    const out = exAdd(d, '抗阻|20|' + alias + ':测试动作:自重:10x2');
+    assert.strictEqual(out.已写入, 1, '别名「' + alias + '」应直接写入：' + JSON.stringify(out.回复稿));
+    assert.deepStrictEqual(out.写入[0].部位列表, [part], '别名「' + alias + '」归属 ' + part);
+    assert.strictEqual(out.写入[0].动作列表[0].部位, part);
+  });
+
+  // 已有别名跳过不重复，且归属不变
+  const cfg = JSON.parse(h.readSkill('config/exercise.json'));
+  for (const p of cfg.抗阻部位) {
+    const list = cfg.部位别名[p];
+    assert.strictEqual(new Set(list).size, list.length, '部位别名不得有重复项：' + p);
+  }
+  assert.strictEqual(cfg.部位别名['臀腿'].filter((x) => x === '腿部').length, 1);
+  assert.strictEqual(cfg.部位别名['手臂'].filter((x) => x === '手臂').length, 1);
+
+  // 归属不明确的说法不写入、不硬归桶
+  const ambDir = mk(root, 'ambig');
+  setupProfile(ambDir);
+  for (const w of ['腰部', '下半身', '全身']) {
+    const miss = exAdd(ambDir, '抗阻|20|' + w + ':测试动作:自重:10x2');
+    assert.strictEqual(miss.已写入, 0, '归属不明确的「' + w + '」不应直接写入');
+  }
+
+  const skill = h.readSkill('SKILL.md');
+  assert.ok(skill.includes('记一餐、运动和力量测试的回复不带免责声明'), '常驻回复结构免责声明豁免记运动和力量测试');
+});
+
 t.done();

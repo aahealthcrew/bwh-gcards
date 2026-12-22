@@ -29,7 +29,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 
 体重管理靠的是每天的小事：吃得够不够、吃得多不多、体重往哪个方向走。BlueWeight 把这几件事拆成「记」和「看」两步：
 
-- **记**：每顿饭拍营养卡，每次称重拍体重卡。拍一张、说一句就记好了，不用打开任何 App。
+- **记**：每顿饭拍营养卡，每次称重拍体重卡，运动直接说一句就能记。拍一张、说一句就记好了，不用打开任何 App。
 - **看**：想看自己的状态，拍健康面板卡。助手打开本地的健康面板，告诉你今天能量、蛋白、膳食纤维三项各到了哪里，也能看营养和体重的历史记录。
 
 建档时你会定一个目标体重和一个节奏，之后每一餐的反馈都按这个目标来算。
@@ -67,6 +67,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 |---|---|---|
 | 每顿饭，加餐也算 | **营养卡** 02 | 吃之前先拍饭菜，有空时把这张卡和饭菜照片一起发给助手。可以补一句「这是午饭」「米饭剩了一半」。几餐、一整天的照片也可以一起发；没拍到饭菜，就发这张卡说说吃了什么 |
 | 每次称完体重 | **体重卡** 07 | 拍下这张卡，再说一句「今天 ＿＿ 公斤」。量了体脂率顺口说一句就行。每次在差不多的时间称，前后更好比 |
+| 运动或做力量测试 | **运动卡** 06 | 只发这张卡会问「做运动记录，还是做力量测试？」。也可以不拍卡直接说「快走 40 分钟」「深蹲 20 公斤 12 个 3 组」；说「做力量测试」先看做法再报成绩；说「活动档先不变」保持当前活动档不变；问「这周练得怎么样」看运动页 |
 | 想看看自己的状态 | **健康面板卡** 08 | 只发这张卡：看今天的营养进度。也可以说「看营养和体重记录」，或者「看明天的调整建议」（按近 7 天的记录算） |
 | 每喝一份深蓝 / 浅蓝 | **深蓝卡** 03 / **浅蓝卡** 04 | 喝一份，拍一次。不是刚喝的就说一句「早上 8 点喝的」；拍多了说「撤销」 |
 
@@ -92,7 +93,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 
 健康面板是一个本地网页文件（`健康面板.html`），在你自己的电脑上用浏览器打开。每次记录成功后它会自动更新，路径由助手告诉你。
 
-面板里能看到今天的营养进度、体重变化、营养和体重的记录，以及全套卡片的说明。面板上的数都是估算，都带「约」字。
+面板里能看到今天的营养进度、体重变化、运动记录、营养和体重的历史记录，以及全套卡片的说明。面板上的数都是估算，都带「约」字。
 
 ### 全部卡片
 
@@ -104,7 +105,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 | BWH-BLUEWEIGHT-03 | 深蓝卡 | 蛋白补充产品打卡（含乳） | 已开放 |
 | BWH-BLUEWEIGHT-04 | 浅蓝卡 | 碳水与膳食纤维补充产品打卡 | 已开放 |
 | BWH-BLUEWEIGHT-05 | 药物卡 | 预留 | 二期 |
-| BWH-BLUEWEIGHT-06 | 运动记录卡 | 预留 | 二期 |
+| BWH-BLUEWEIGHT-06 | 运动卡 | 记运动、做力量测试，看本周运动 | 已开放 |
 | BWH-BLUEWEIGHT-07 | 体重卡 | 记体重 | 已开放 |
 | BWH-BLUEWEIGHT-08 | 健康面板卡 | 看状态、看记录、看明天的调整建议 | 已开放 |
 
@@ -185,7 +186,7 @@ BlueWeight is the first set of BWHcards health cards, packaged as an AI assistan
 
 Weight management comes down to small daily things: are you eating enough of the right things, are you eating too much, and which way is your weight moving. BlueWeight splits this into two steps, **log** and **look**:
 
-- **Log**: snap the Meal card at every meal and the Weight card every time you weigh yourself. One photo and one sentence, no app to open.
+- **Log**: snap the Meal card at every meal and the Weight card every time you weigh yourself, or just say what exercise you did. One photo and one sentence, no app to open.
 - **Look**: when you want to check your status, snap the Dashboard card. The assistant opens your local health dashboard and tells you where you stand today on three things: energy, protein and dietary fiber. You can also look back at your meal and weight history.
 
 During setup you choose a target weight and a pace, and every meal's feedback is calculated against that target.
@@ -225,6 +226,7 @@ Setup does not calculate BMI and does not judge whether your goal is too fast or
 |---|---|---|
 | Every meal, snacks included | **Meal card** (营养卡) 02 | Snap your food before eating, then send this card together with the food photos when you have time. You can add a note like "this is lunch" or "I left half the rice". Several meals or a whole day's photos can go in one message; if you didn't get a photo, send the card and describe what you ate |
 | Every time you weigh yourself | **Weight card** (体重卡) 07 | Snap this card and say 「今天 ＿＿ 公斤」 ("＿＿ kg today"). If you measured body fat, just mention it. Weighing at about the same time each day makes comparisons easier |
+| When you exercise or do a strength test | **Exercise card** (运动卡) 06 | Sending just this card asks 「做运动记录，还是做力量测试？」 ("log a workout or do a strength test?"). Or simply describe it, e.g. 「快走 40 分钟」 ("brisk walk 40 minutes") or 「深蹲 20 公斤 12 个 3 组」 ("squat 20 kg, 12 reps, 3 sets"); say 「做力量测试」 ("do a strength test") for instructions then report your scores; say 「活动档先不变」 ("keep my activity level unchanged") to hold the current level; ask 「这周练得怎么样」 ("how's my exercise this week") to see the exercise tab |
 | When you want to check your status | **Dashboard card** (健康面板卡) 08 | Send just this card to see today's nutrition progress. You can also say 「看营养和体重记录」 ("show my meal and weight records") or 「看明天的调整建议」 ("show tomorrow's suggestions", based on the last 7 days) |
 | Every serving of Deep Blue / Light Blue | **Deep Blue card** (深蓝) 03 / **Light Blue card** (浅蓝) 04 | One serving, one snap. If it wasn't just now, say when, e.g. 「早上 8 点喝的」 ("had it at 8 am"); if you snapped one too many, say 「撤销」 ("undo") |
 
@@ -250,7 +252,7 @@ Switching people only works with the ID card. Saying "switch to so-and-so" will 
 
 The health dashboard is a local web page (`健康面板.html`) that you open in a browser on your own computer. It updates automatically after every successful log, and the assistant tells you where it is.
 
-It shows today's nutrition progress, your weight trend, your meal and weight records, and a guide to the full card set. All numbers on it are estimates and are marked "approx." (约).
+It shows today's nutrition progress, your weight trend, your exercise log, your meal and weight history, and a guide to the full card set. All numbers on it are estimates and are marked "approx." (约).
 
 ### All cards
 
@@ -262,7 +264,7 @@ It shows today's nutrition progress, your weight trend, your meal and weight rec
 | BWH-BLUEWEIGHT-03 | Deep Blue card (深蓝) | Check in a protein supplement serving (contains milk) | Available |
 | BWH-BLUEWEIGHT-04 | Light Blue card (浅蓝) | Check in a carbohydrate and dietary fiber supplement serving | Available |
 | BWH-BLUEWEIGHT-05 | Medication card (药物卡) | Reserved | Phase 2 |
-| BWH-BLUEWEIGHT-06 | Exercise card (运动记录卡) | Reserved | Phase 2 |
+| BWH-BLUEWEIGHT-06 | Exercise card (运动卡) | Log workouts and strength tests, see this week's exercise | Available |
 | BWH-BLUEWEIGHT-07 | Weight card (体重卡) | Log your weight | Available |
 | BWH-BLUEWEIGHT-08 | Dashboard card (健康面板卡) | Check your status, records and tomorrow's suggestions | Available |
 
@@ -333,6 +335,7 @@ For users and for AI assistants: pick any one of the three methods below.
 
 ### 版本说明
 
+- **0.3.17（2026-12-23）**：运动卡开放——记有氧、抗阻、辅助运动与力量测试成绩，提供力量测试做法，面板新增「运动」页；活动档系数与运动联动规则同步调整。
 - **0.3.12（2026-12-18）**：工具只负责记录和告诉你营养够不够；蛋白、膳食纤维不够时，深蓝、浅蓝只作为可选项提一次。拍卡照实记录，不再按份数拒记（包装每日推荐量：深蓝 1 份、浅蓝 2 份，只用于「能不能提」）。乳过敏拍深蓝照记并附事实提醒；面板不再显示产品行；卡面与面板页脚减少版权标注露出，完整版权与许可见面板说明页。
 
 测试套件（只写系统临时目录，不动数据目录）/ Test suites (write only to the system temp directory, never to the data folder):

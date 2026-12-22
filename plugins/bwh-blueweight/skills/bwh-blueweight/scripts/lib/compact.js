@@ -72,7 +72,7 @@ const COMPACT = {
     return mergeCommon(pick(d, ['记在', '归属日期', '回复', '联动']), d);
   },
   'exercise add'(d) {
-    return mergeCommon(pick(d, ['已写入', '回复稿']), d);
+    return mergeCommon(pick(d, ['已写入', '回复稿', '参数格式']), d);
   },
   'exercise guide'(d) {
     return mergeCommon(pick(d, ['回复稿']), d);

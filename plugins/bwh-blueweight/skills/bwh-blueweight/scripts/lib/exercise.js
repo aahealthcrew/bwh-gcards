@@ -27,6 +27,7 @@ const Q_MINUTES = '练了多长时间？';
 const Q_INTENSITY = '练的时候能轻松说话，还是要停下来喘口气才能说？';
 const Q_RESIST = '做了哪些动作、几组？或者一共多长时间？';
 const Q_DUP = '今天已经记过一次一样的，是同一次吗？';
+const EX_FORMAT_HINT = '--记录 每行一条（可多个或换行分隔）：有氧|类型|分钟|强度（强度可空，说了体感照填）；抗阻|分钟可空|部位:动作:重量或自重:个数x组数（部位收 臀腿/胸背/手臂 或别名如 腿/胸/背/肩，多动作分号隔开，自重重量写 自重；只说部位可写 抗阻|分钟|部位）；辅助|类型|分钟；测试|项目|成绩（项目只收 坐立/弯举/握力，弯举第4格瓶数、握力第4格手别）。截图印着过去日期传 --发生时间 加 --时间来源 截图日期；上下班走路或家务加 --日常走动 true；手表千卡传 --手表千卡（只照录不算消耗）。缺项照 回复稿 一次问完，同日同类型同分钟确认后加 --确认重复 true。';
 
 const EX_ADD_ALLOWED = ['记录', '日常走动', '时长来源', '手表千卡', '发生时间', '时间来源', '确认重复', '照片', '照片类别', '瓶数', '哪只手', '器械'];
 
@@ -228,7 +229,7 @@ function parseLine(raw, cfg, ctxInfo) {
     if (ctxInfo.哪只手) extra.哪只手 = ctxInfo.哪只手;
     return { kind: 'test', questions, testItem: item, score: val, testExtra: extra };
   }
-  throw new DataError('invalid_arg', '--记录 每行开头只收：有氧 / 抗阻 / 辅助 / 测试，现在是：' + line, { 参数: '记录', 行: line });
+  throw new DataError('invalid_arg', '--记录 每行开头只收：有氧 / 抗阻 / 辅助 / 测试，现在是：' + line, { 参数: '记录', 行: line, 格式: EX_FORMAT_HINT, 怎么改: '按 详情.格式 改写 --记录 后重调' });
 }
 
 function inputLines(opts) {
@@ -461,7 +462,7 @@ function exerciseAdd(ctx, opts) {
   const profile = q.currentProfile(all0) || {};
 
   const rawLines = inputLines(opts);
-  if (!rawLines.length) throw new DataError('missing_arg', '至少传一条 --记录（如 有氧|快走|40|）', { 参数: '记录' });
+  if (!rawLines.length) throw new DataError('missing_arg', '至少传一条 --记录（如 有氧|快走|40|）', { 参数: '记录', 格式: EX_FORMAT_HINT, 怎么改: '按 详情.格式 拼 --记录 后重调' });
 
   if (a.flagBool(opts, '日常走动', false)) {
     return { 已写入: 0, 写入: [], 回复稿: [DAILY_WALK_SENTENCE] };
@@ -483,7 +484,7 @@ function exerciseAdd(ctx, opts) {
     for (const qn of p.questions || []) addNeed(qn);
     if (p.kind !== 'skip') kept.push(p);
   }
-  if (need.length) return { 已写入: 0, 写入: [], 需要补充: need, 回复稿: need };
+  if (need.length) return { 已写入: 0, 写入: [], 需要补充: need, 回复稿: need, 参数格式: EX_FORMAT_HINT };
   if (!kept.length) {
     return { 已写入: 0, 写入: [], 回复稿: [sawDailyWalkSkip ? DAILY_WALK_SENTENCE : '没有可写入的运动内容。'] };
   }
