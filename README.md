@@ -339,6 +339,7 @@ For users and for AI assistants: pick any one of the three methods below.
 
 ### 版本说明
 
+- **0.3.19（2026-12-24）**：修复 0.3.16～0.3.18 记一餐时碳水、脂肪、膳食纤维存错位——记一餐的 `--单品` 行里这三项的顺序，说明文档和脚本不一致（文档按「膳食纤维|碳水|脂肪」、脚本按「碳水|脂肪|膳食纤维」读），照说明文档记的餐后三项存错了位；现在以说明文档为准统一。已记的旧记录一个字都不改；如果你在 0.3.16～0.3.18 记过餐、担心那几餐的数，可以让助手更正或重记那几餐。/ Fixed: in versions 0.3.16–0.3.18 the carbs, fat and dietary-fiber values of logged meals were stored in each other's places — the meal-logging `--单品` row documented one order for these three values while the script read another. The script now follows the documented order. Existing records are not modified; if you logged meals on 0.3.16–0.3.18, ask your assistant to correct or re-log those meals.
 - **0.3.18（2026-12-24）**：知识卡开放——拍知识卡或说「讲个知识点」，讲一个适合你现在的减重知识点；说「讲讲蛋白相关的」点名主题，「再来一个」再讲一条，「我学了多少」看进度；健康面板今天的页面新增知识点，点「学会了」记进学习记录。
 - **0.3.17（2026-12-23）**：运动卡开放——记有氧、抗阻、辅助运动与力量测试成绩，提供力量测试做法，面板新增「运动」页；活动档系数与运动联动规则同步调整。
 - **0.3.12（2026-12-18）**：工具只负责记录和告诉你营养够不够；蛋白、膳食纤维不够时，深蓝、浅蓝只作为可选项提一次。拍卡照实记录，不再按份数拒记（包装每日推荐量：深蓝 1 份、浅蓝 2 份，只用于「能不能提」）。乳过敏拍深蓝照记并附事实提醒；面板不再显示产品行；卡面与面板页脚减少版权标注露出，完整版权与许可见面板说明页。
