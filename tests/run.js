@@ -2327,9 +2327,10 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const rows = skill.split(/\r?\n/).filter((line) => /^\| [^|]+ \| (?:已开放|未开放)/.test(line));
   // 卡片表每一格列出的细则文件。营养卡一格列两份：速查（在 references/）和细则
   const tableFiles = rows.flatMap((row) => [...row.matchAll(/`((?:project|references)\/[^`]+\.md)`/g)].map((m) => m[1]));
-  // 运动记录卡没有细则；深蓝卡、浅蓝卡共用一份；营养卡多一份速查（references/记一餐速查.md）；
-  // 建档.md 是启动卡、身份卡共用的支撑细则（0.3.8 抽出）。+1 与 −1 相抵，所以份数 = 卡数。
-  assert.strictEqual(new Set(tableFiles).size, cards.length, 'SKILL.md 的卡片表里，细则文件的份数不对');
+  // 运动记录卡、知识卡没有细则（0.3.18 起：知识卡的讲解规则由 know show 跟着返回，不读细则）；
+  // 深蓝卡、浅蓝卡共用一份；营养卡多一份速查（references/记一餐速查.md）；
+  // 建档.md 是启动卡、身份卡共用的支撑细则（0.3.8 抽出）。+1 与 −2 相抵，所以份数 = 卡数 − 1。
+  assert.strictEqual(new Set(tableFiles).size, cards.length - 1, 'SKILL.md 的卡片表里，细则文件的份数不对');
   // 入口里（表格和正文）提到的细则文件，就是卡片表里列的这几份，加共用的支撑文件，不多不少
   const listedSet = [...new Set(listed)].filter((f) => f !== 'project/用户管理.md');
   assert.deepStrictEqual(listedSet.sort(), [...new Set(tableFiles)].sort(), 'SKILL.md 正文里提到的细则文件和卡片表里列的对不上');
@@ -6639,7 +6640,7 @@ test('分段槽的画法：三根线位置 0.8W×a / 0.8W×b / 0.8W−1u 末根 
 
 // 叫法：蛋白、纤维的输出不再出现「底线」，能量「底线」不受影响；页面上没有「便秘」「排便」
 // 卡片：全套卡片 7 张（00、01、02、03、04、07、08），07 体重卡、08 健康面板卡一起、能点开放大
-test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、能量「底线」保留、页面不提便秘；assets 八张卡、07/08 能放大', () => {
+test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、能量「底线」保留、页面不提便秘；assets 九张卡、07/08/09 能放大', () => {
   // 建议句的出处（panel.js）里：蛋白说「目标」、纤维说「推荐量」；能量说明里「底线」保留
   const L = PANEL_LIB;
   for (const s of [L.DINNER_ADVICE_LINES.蛋白, L.DINNER_ADVICE_LINES.纤维, L.MEAL_ADVICE_SENTENCES.深蓝.条件句, L.MEAL_ADVICE_SENTENCES.浅蓝.条件句]) {
@@ -6673,10 +6674,10 @@ test('叫法与卡片：句子和页面不再对蛋白纤维说「底线」、�
   // 旧派生文件里的 floor 桶值在 cellCls 兜底成 c-*-no（合成数据测试验过）。
   for (const s of ['c-e-slow', 'c-p-over']) assert.ok(tpl.includes(s), '模板有新色格：「' + s + '」');
   for (const s of ['c-p-floor', 'c-f-floor', 'rbar', 'bar-mark']) assert.strictEqual(tpl.includes(s), false, '模板里不再有：「' + s + '」');
-  // 全套卡片：assets/cards 八张，编号对上；模板的 CARD_META 一一对应，每张可点开放大（灯箱）
+  // 全套卡片：assets/cards 九张，编号对上；模板的 CARD_META 一一对应，每张可点开放大（灯箱）
   const cardsDir = path.join(path.dirname(SKILL_DIR), '..', 'assets', 'cards');
   const got = fs.readdirSync(cardsDir).map((f) => /BWH-BLUEWEIGHT-(\d{2})\.jpg/.exec(f)).filter(Boolean).map((m) => m[1]).sort();
-  assert.deepStrictEqual(got, ['00', '01', '02', '03', '04', '06', '07', '08'], 'assets/cards 八张：00–04 + 06 运动卡 + 07 体重卡 + 08 健康面板卡');
+  assert.deepStrictEqual(got, ['00', '01', '02', '03', '04', '06', '07', '08', '09'], 'assets/cards 九张：00–04 + 06 运动卡 + 07 体重卡 + 08 健康面板卡 + 09 知识卡');
   for (const id of got) assert.ok(tpl.includes("id: '" + id + "'"), 'CARD_META 里有 ' + id);
   assert.ok(tpl.includes("'放大 ' + c.name"), '每张卡可点开放大（aria-label）');
   assert.ok(tpl.includes("lb.querySelector('img')") && tpl.includes('lb.hidden = false'), '点卡片打开灯箱');

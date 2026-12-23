@@ -1,7 +1,7 @@
 ---
 name: bwh-blueweight
 license: PolyForm-Noncommercial-1.0.0 AND CC-BY-NC-4.0. Personal non-commercial use only. See LICENSE.
-description: BWH 健康卡片 BlueWeight 技能。发来 BWH 卡片的照片、拍卡记录，提到卡片编号（BWH-BLUEWEIGHT-00）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡、健康面板卡、运动卡），要记录用药、提到用药、GLP-1、药物加减量，要称重、记体重体脂率腰围，拍饭、发食物照片（含贴图）、拍来营养卡、要用文字记一餐（早餐等三餐、加餐、零食、奶茶），说「装好了」「开始建档」「看看我的状态」「看明天的调整建议」「看记录」「打开健康面板」，拍来运动卡、发运动记录文字或运动截图，说「做力量测试」「活动档先不变」「这周练得怎么样」时使用。
+description: BWH 健康卡片 BlueWeight 技能。发来 BWH 卡片的照片、拍卡记录，提到卡片编号（BWH-BLUEWEIGHT-00）、卡名（启动卡、身份卡、营养卡、深蓝卡、浅蓝卡、体重卡、健康面板卡、运动卡），要记录用药、提到用药、GLP-1、药物加减量，要称重、记体重体脂率腰围，拍饭、发食物照片（含贴图）、拍来营养卡、要用文字记一餐（早餐等三餐、加餐、零食、奶茶），说「装好了」「开始建档」「看看我的状态」「看明天的调整建议」「看记录」「打开健康面板」，拍来运动卡、发运动记录文字或运动截图，说「做力量测试」「活动档先不变」「这周练得怎么样」，拍来知识卡、想学减重知识、说「讲个知识点」「再来一个」「讲讲蛋白相关的」「我学了多少」时使用。
 effort: medium
 allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js" *), Bash(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), Bash(node ${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js *), Bash(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), Bash(node '${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js' *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js" *), PowerShell(node "${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js" *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js *), PowerShell(node ${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}/skills/bwh-blueweight/scripts/bw.js' *), PowerShell(node '${CLAUDE_PLUGIN_ROOT}\skills\bwh-blueweight\scripts\bw.js' *), Read(${CLAUDE_SKILL_DIR}/**), Bash(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), Bash(node "${CLAUDE_SKILL_DIR}\scripts\bw.js" *), Bash(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), Bash(node ${CLAUDE_SKILL_DIR}\scripts\bw.js *), Bash(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *), Bash(node '${CLAUDE_SKILL_DIR}\scripts\bw.js' *), PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/bw.js" *), PowerShell(node "${CLAUDE_SKILL_DIR}\scripts\bw.js" *), PowerShell(node ${CLAUDE_SKILL_DIR}/scripts/bw.js *), PowerShell(node ${CLAUDE_SKILL_DIR}\scripts\bw.js *), PowerShell(node '${CLAUDE_SKILL_DIR}/scripts/bw.js' *), PowerShell(node '${CLAUDE_SKILL_DIR}\scripts\bw.js' *)
 ---
@@ -14,7 +14,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 
 **记一餐分流（最先看）**：拍饭、发食物照片（含 Ctrl+V 贴图）、拍来营养卡记一餐、文字记一餐——只读 `references/记一餐速查.md` 这一份，照它做，不加载其他 references（识别用填空表：每样食物一行，时间、餐次、合计都由脚本定；速查里列的情况才读 `project/营养卡.md`），已在记的接着记完。**建档、看当天吃得怎么样、产品打卡、给建议、更正记录不走这一步**，按下面的表做。
 
-**认卡（不读 cards.json、不 Read 卡面图）**：编号 `BWH-BLUEWEIGHT-两位` 印在卡面右上角（不分大小写，文件名同）。对照：00 启动卡 · 01 身份卡 · 02 营养卡 · 03 深蓝卡 · 04 浅蓝卡 · 06 运动卡 · 07 体重卡 · 08 健康面板卡（05 药物卡未开放）。读不到编号看标题区的字；对不上请用户重拍或直接说卡名，不要猜。
+**认卡（不读 cards.json、不 Read 卡面图）**：编号 `BWH-BLUEWEIGHT-两位` 印在卡面右上角（不分大小写，文件名同）。对照：00 启动卡 · 01 身份卡 · 02 营养卡 · 03 深蓝卡 · 04 浅蓝卡 · 06 运动卡 · 07 体重卡 · 08 健康面板卡 · 09 知识卡（05 药物卡未开放）。读不到编号看标题区的字；对不上请用户重拍或直接说卡名，不要猜。
 
 表里标「未开放」的卡：不读细则，**不写入数据（也不写进助手自己的记忆）**，也不用模型自己的知识给健康建议或数值，只回答「暂未覆盖」——原话：「这项功能还在开发中，暂未覆盖：这张卡记的内容还记不了。饮食记录和深蓝、浅蓝的打卡不受影响，照常用就行。」
 
@@ -28,6 +28,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 | 健康面板卡 | 已开放 | `panel`、`plan`、`plan add` | `project/面板卡.md`（「明天怎么调整」、面板没更新、手动兜底也在这一份） |
 | 药物卡 | 未开放（第二期实现） | 不写入 | `project/药物卡.md` |
 | 运动卡 | 已开放 | `exercise add`、`exercise guide`、`exercise hold`、`correct` | 无 |
+| 知识卡 | 已开放 | `know candidates`、`know show`、`know stats`、`know undo` | 无（讲解规则由 `know show` 跟着返回，不读细则） |
 
 **固定处理（路由表，一行一种，不读细则；写了命令的只跑那条命令）**：
 
@@ -35,6 +36,9 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(node "${CLAUDE_PLUGIN_ROOT}/
 |---|---|
 | 看今天、问状态、「今天吃得怎么样」、打开健康面板 | `bw panel`，回复「可以看看健康面板了解。」并给返回的路径；**对话里不说状态** |
 | 看记录 | `bw panel`（同一路径，加 `#records` 锚点说一句），对话里不说状态 |
+| 只发知识卡、「讲个知识点」、「再来一个」 | `bw know candidates` 挑一条（默认讲第一个；「再来一个」直接 `bw know show` 队列头那条），`bw know show --id … --理由 一句事实理由`，照返回的「回复稿」讲 |
+| 「讲讲××相关的」 | `bw know candidates --主题 ××`，同样流程；一条都没有回「这一类暂未覆盖」 |
+| 「我学了多少」 | `bw know stats`，照返回的句子回复并附面板路径；「撤销」「刚才点错了」用 `bw know undo` |
 | 本机有几个人 | `bw user list`，直接回复人数和昵称 |
 | 只发营养卡（没照片、没说吃了什么） | 不跑命令，只问一句：「这一餐吃了什么？发照片或者说一说都行」 |
 | 只发体重卡（没说数字） | 不跑命令，只问一句：「今天多少公斤？」 |

@@ -72,6 +72,14 @@
       "title_on_card": "健康面板",
       "aliases": ["面板卡", "看看我的状态"],
       "phase": "本期"
+    },
+    {
+      "key": "knowledge",
+      "id": "BWH-BLUEWEIGHT-09",
+      "name": "知识卡",
+      "title_on_card": "知识卡",
+      "aliases": [],
+      "phase": "本期"
     }
   ]
 }

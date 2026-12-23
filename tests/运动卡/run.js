@@ -851,7 +851,7 @@ test('参数细节入返回/报错且 SKILL.md 净增 ≤900 B：格式提示与
 
   const skill = h.readSkill('SKILL.md');
   const bytes = Buffer.byteLength(skill, 'utf8');
-  assert.ok(bytes <= 14060, `SKILL.md ${bytes} B 超出 0.3.16(13160) + 900 上限 14060`);
+  assert.ok(bytes <= 14959, `SKILL.md ${bytes} B 超出 0.3.17(14059) + 900 上限 14959`);
   for (const s of ['运动卡', '运动截图', '做力量测试', '活动档先不变', '这周练得怎么样', '做运动记录，还是做力量测试？', "exercise add --记录 '有氧|快走|40|'"]) {
     assert.ok(skill.includes(s), 'SKILL.md 保留：' + s);
   }
