@@ -688,25 +688,34 @@ function knowCandidates(ctx, opts) {
   const a = require('./args');
   a.checkAllowed(opts, ['主题', '详细']);
   const sel = loadSelection(ctx.skillDir);
-  if (a.has(opts, '主题')) {
-    const t = a.one(opts, '主题');
-    if (!TOPICS.includes(t)) throw new DataError('invalid_arg', '--主题 只能是：' + TOPICS.join(' / '), { 参数: '主题', 值: t });
-  }
+  const t = a.has(opts, '主题') ? a.one(opts, '主题') : null;
+  if (t !== null && !TOPICS.includes(t)) throw new DataError('invalid_arg', '--主题 只能是：' + TOPICS.join(' / '), { 参数: '主题', 值: t });
   const loaded = q.loadData(ctx.dataDir);
   const all = q.withStatus(loaded.records);
   const now = timeLib.nowIso();
   const path = replayPath(all, ctx.skillDir, now, sel);
   const profile = currentProfile(all);
-  const ranking = buildRanking(all, path, profile, ctx.skillDir, now, { 主题: a.has(opts, '主题') ? a.one(opts, '主题') : null });
+  const ranking = buildRanking(all, path, profile, ctx.skillDir, now, { 主题: t });
   const base = loadBase(ctx.skillDir);
   const summary = buildSummary(all, path, profile, ctx.skillDir, now, sel);
   const candidates = ranking.候选.map((c) => {
     const e = base.byId.get(c.知识点);
     return { 知识点: c.知识点, 标题: e.标题, 主题: e.主题, 层: c.层, 理由: c.理由, 标签: (e.触发标签 || []).slice(), 限定: e.讲解限定 };
   });
+  // 下一步：候选给出后直接给出可照抄的 show 完整命令；
+  // 带 --主题 时命令里 --主题 已填好（不要省略），不带 --主题 时命令里不出现主题参数。
+  const 下一步 = candidates.length
+    ? {
+      命令: 'bw know show --id ' + candidates[0].知识点 + (t !== null ? ' --主题 ' + t : ''),
+      说明: t !== null
+        ? '照抄这条完整命令执行，不要省略任何参数（--主题 必须带上）；换讲其他候选时只把 --id 换成那一条的 id。'
+        : '照抄这条完整命令执行，不要省略参数；换讲其他候选时只把 --id 换成那一条的 id。'
+    }
+    : null;
   return {
     近况: summary,
     候选: candidates,
+    下一步,
     推送原则: [
       '只从候选里挑。',
       '默认讲第一个。',
@@ -741,6 +750,7 @@ function knowShow(ctx, opts) {
   let picked = null;
   let 来源 = null;
   let newQueue = null;
+  let 候选上下文 = null; // 主题请求时落盘的候选列表=该主题的候选；默认/队列路径=null，用默认排序候选
   if (a.has(opts, '主题')) {
     const t = a.one(opts, '主题');
     if (!TOPICS.includes(t)) throw new DataError('invalid_arg', '--主题 只能是：' + TOPICS.join(' / '), { 参数: '主题', 值: t });
@@ -748,6 +758,7 @@ function knowShow(ctx, opts) {
     picked = ranking.候选.find((c) => c.知识点 === id);
     if (!picked) throw new DataError('knowledge_not_candidate', '这条不在「' + t + '」主题的候选里', { id, 主题: t });
     来源 = '模型';
+    候选上下文 = ranking;
     picked = Object.assign({}, picked, { 层: '主题请求' });
   } else if (path.队列.length && path.队列[0].知识点 === id) {
     picked = path.队列[0];
@@ -795,7 +806,7 @@ function knowShow(ctx, opts) {
     信号标签: picked.信号标签 || null,
     信号目标: picked.信号目标 || null,
     理由: a.has(opts, '理由') ? a.one(opts, '理由') : (picked.理由 || null),
-    候选列表: rankingAll.候选.map((c) => ({ 知识点: c.知识点, 层: c.层, 理由: c.理由 })),
+    候选列表: (候选上下文 || rankingAll).候选.map((c) => ({ 知识点: c.知识点, 层: c.层, 理由: c.理由 })),
     接下来: newQueue
   };
   const errs = validateRecord(ctx.schema, '知识', rec);

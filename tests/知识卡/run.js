@@ -196,6 +196,68 @@ test('show 回复稿：原文逐字带出处、要点、理由、收尾「已记
   assert.strictEqual(r2.层, '主题请求');
 });
 
+// ---------- candidates 的「下一步」show 命令（2026-12-24 第四次裁定①） ----------
+
+test('candidates 带 --主题：返回「下一步」show 完整命令，--主题 已填好，说明写明照抄、不要省略', (root) => {
+  const dir = path.join(root, 'K19');
+  setup(dir);
+  const c = candidates(dir, NOW, ['--主题', '蛋白']);
+  assert.ok(c.候选.length > 0, '主题候选非空');
+  assert.ok(c.下一步, '主题请求候选应带「下一步」');
+  assert.strictEqual(c.下一步.命令, 'bw know show --id ' + c.候选[0].知识点 + ' --主题 蛋白', '完整命令、--主题 已填好');
+  assert.ok(c.下一步.说明.includes('照抄'), '说明写明照抄');
+  assert.ok(c.下一步.说明.includes('不要省略'), '说明写明不要省略');
+  assert.ok(c.下一步.说明.includes('--id'), '说明写明换讲其他候选时替换 --id');
+});
+
+test('candidates 默认（不带 --主题）：同样带「下一步」，但命令里不出现主题参数', (root) => {
+  const dir = path.join(root, 'K20');
+  setup(dir);
+  const c = candidates(dir, NOW);
+  assert.ok(c.下一步, '默认候选也带「下一步」');
+  assert.strictEqual(c.下一步.命令, 'bw know show --id ' + c.候选[0].知识点, '完整命令指向候选第一条');
+  assert.ok(!c.下一步.命令.includes('--主题'), '默认流程命令不出现主题参数');
+  assert.ok(c.下一步.说明.includes('照抄'));
+  assert.ok(c.下一步.说明.includes('不要省略'));
+});
+
+// ---------- 按返回命令原样执行的落盘链路（2026-12-24 第四次裁定②，0 token） ----------
+
+// 把「下一步.命令」拆成参数（命令不含 --data-dir，测试补上；id 与主题值都不含空格，可安全按空格拆）
+function nextArgs(ret) {
+  return ret.下一步.命令.replace(/^bw know show/, '').trim().split(/\s+/);
+}
+
+test('主题请求链路：按 candidates 返回的命令原样执行 show——层=主题请求、候选列表是该主题的、已学只记 1 条', (root) => {
+  const dir = path.join(root, 'K21');
+  setup(dir);
+  const c = candidates(dir, NOW, ['--主题', '食物选择']);
+  const themeIds = c.候选.map((x) => x.知识点);
+  ok(['know', 'show', '--data-dir', dir].concat(nextArgs(c)), { BWH_NOW: NOW });
+  const lines = knowLines(dir);
+  assert.strictEqual(lines.length, 1, '已学只记 1 条');
+  assert.strictEqual(lines[0].层, '主题请求', '层记为主题请求');
+  assert.strictEqual(lines[0].挑选来源, '模型');
+  assert.deepStrictEqual(lines[0].候选列表.map((x) => x.知识点), themeIds, '落盘候选列表=该主题的候选（非默认候选）');
+});
+
+test('默认流程与「再来一个」不变：按默认候选命令执行层=起步、不是主题请求；队列头 show 挑选来源=队列', (root) => {
+  const dir = path.join(root, 'K22');
+  setup(dir);
+  const c = candidates(dir, NOW);
+  ok(['know', 'show', '--data-dir', dir].concat(nextArgs(c)), { BWH_NOW: NOW });
+  const lines = knowLines(dir);
+  assert.strictEqual(lines.length, 1);
+  assert.strictEqual(lines[0].层, '起步', '默认第一条=起步层');
+  assert.notStrictEqual(lines[0].层, '主题请求');
+  assert.deepStrictEqual(lines[0].候选列表.map((x) => x.知识点), c.候选.map((x) => x.知识点), '默认路径落盘候选列表=默认候选（不变）');
+  // 「再来一个」：show 返回的队列头，不带 --主题，挑选来源=队列
+  const again = ok(['know', 'show', '--data-dir', dir, '--id', lines[0].接下来[0].知识点], { BWH_NOW: NOW });
+  assert.strictEqual(again.挑选来源, '队列');
+  assert.notStrictEqual(again.层, '主题请求');
+  assert.strictEqual(knowLines(dir).length, 2);
+});
+
 // ---------- 事件标签（B4.3 / B9.5 / B9.7 / B9.8 / B9.9） ----------
 
 test('首次记体重：命中 → 首讲 KP-G-028；撤销体重后信号消失', (root) => {
