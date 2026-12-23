@@ -676,28 +676,41 @@ test('老年阈值从 config 读（重点标签阈值.老年岁数=65，附依�
   assert.deepStrictEqual(knowledge.validateSelection(SEL, KB), [], '现行配置校验通过');
 });
 
-test('主题请求「讲讲食物选择」返回非空（B9.14）；起步包学完后每次都是轮换、8 次之内 8 个主题都讲到（B9.11）', (root) => {
+test('主题请求「讲讲食物选择」返回非空（B9.14）；起步包学完每次都讲已学最少的主题、起步加轮换 8 个主题都讲到（B9.11，负责人 2026-12-23 裁定①改期望）', (root) => {
   const dir = path.join(root, 'K17');
   setup(dir);
   assert.ok(candidates(dir, NOW, ['--主题', '食物选择']).候选.length > 0, '食物选择主题请求非空');
+  // 负责人裁定①（2026-12-23）：不改起步包、不改算法，期望改为——起步包学完、没有信号和焦点时，
+  // 每次都讲已学最少的主题（并列按配置主题顺序）；起步包加上之后的轮换，8 个主题都讲到
+  // （「体重与身体变化」在起步包里有 028、032 两条，由起步包覆盖，不要求轮换再讲到）。
+  const counts = {}; // 主题 → 本用例内已学条数
+  const bump = (id) => { const tp = KB.byId.get(id).主题; counts[tp] = (counts[tp] || 0) + 1; return tp; };
+  const starterTopics = [];
   for (let i = 0; i < 8; i++) {
     const c = candidates(dir, NOW);
     assert.strictEqual(c.候选[0].层, '起步', '第 ' + (i + 1) + ' 条还是起步包（无信号无焦点）');
-    show(dir, c.候选[0].知识点, NOW);
+    const id0 = c.候选[0].知识点;
+    show(dir, id0, NOW);
+    starterTopics.push(bump(id0));
   }
-  const topics = [];
+  const order = SEL.主题顺序;
+  const rotationTopics = [];
   for (let i = 0; i < 8; i++) {
     const c = candidates(dir, NOW);
     assert.strictEqual(c.候选[0].层, '轮换', '起步讲完后按主题轮换');
-    topics.push(c.候选[0].主题);
-    show(dir, c.候选[0].知识点, NOW);
+    const available = c.候选.filter((x) => x.层 === '轮换').map((x) => x.主题);
+    const expected = available.slice()
+      .sort((a, b) => ((counts[a] || 0) - (counts[b] || 0)) || (order.indexOf(a) - order.indexOf(b)))[0];
+    assert.strictEqual(c.候选[0].主题, expected,
+      '第 ' + (i + 1) + ' 轮应讲已学最少的主题（并列按主题顺序）：可讲 ' + available.join('、') +
+      '，已学 ' + JSON.stringify(counts) + '，实际讲 ' + c.候选[0].主题);
+    const id1 = c.候选[0].知识点;
+    show(dir, id1, NOW);
+    rotationTopics.push(bump(id1));
   }
-  // 实测序列：起步包里 028、032 同属「体重与身体变化」，起步后该主题已学 2 条；轮换按「当时已学最少」
-  // （并列按配置顺序）依次是 食物选择、能量、蛋白、纤维、三餐与进餐、食物选择、运动、生活习惯——
-  // 体重与身体变化 8 次内没轮到。B9.11「8 个主题都讲到」的期望与起步包双条同主题在数学上不一致，
-  // 算法本身照 B4.3 第 4 层实现，已列批次报告等负责人裁定（改起步包或改期望）。
-  assert.deepStrictEqual(topics, ['食物选择', '能量', '蛋白', '纤维', '三餐与进餐', '食物选择', '运动', '生活习惯'],
-    '轮换序列应是「当时已学最少」主题（实际 ' + topics.join('、') + '）');
+  const covered = new Set(starterTopics.concat(rotationTopics));
+  assert.deepStrictEqual(covered, new Set(knowledge.TOPICS),
+    '起步包加上之后的轮换，8 个主题都讲到（缺 ' + knowledge.TOPICS.filter((tp) => !covered.has(tp)).join('、') + '）');
 });
 
 test('改配置里的起步包或首讲表，排序跟着变，不用改代码（B9.15；在技能目录拷贝里改，不动发布包）', (root) => {
