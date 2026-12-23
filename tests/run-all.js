@@ -50,7 +50,8 @@ function runOne(suite, opts, outDir, workers) {
     const t0 = Date.now();
     const env = Object.assign({}, process.env, {
       BWH_TEST_SUITE_LABEL: suite.label,
-      BWH_TEST_WORKERS: String(workers)
+      BWH_TEST_WORKERS: String(workers),
+      BWH_SERVE_OFF: '1' // 默认不拉起知识卡面板写入服务的守护进程；个别用例自己在 env 里删掉它
     });
     delete env.BWH_DATA_DIR;
     if (opts.filter) env.BWH_TEST_FILTER = opts.filter;

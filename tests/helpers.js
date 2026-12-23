@@ -21,7 +21,9 @@ const NOW = '2026-12-04T10:00:00+08:00';
 const VIEW_DATA_REL = '派生/查看页数据.js';
 
 function buildBwEnv(envExtra) {
-  const env = Object.assign({}, process.env, { BWH_NOW: NOW }, envExtra || {});
+  // 默认关掉知识卡面板写入服务的后台守护进程（0.3.18）：测试与回归不拉起常驻进程；
+  // 需要真拉起的用例在 envExtra 里传 BWH_SERVE_OFF: null 删掉它。
+  const env = Object.assign({}, process.env, { BWH_NOW: NOW, BWH_SERVE_OFF: '1' }, envExtra || {});
   delete env.BWH_DATA_DIR;
   if (envExtra && envExtra.BWH_DATA_DIR) env.BWH_DATA_DIR = envExtra.BWH_DATA_DIR;
   // envExtra 里传 null 表示「把这个变量从环境里删掉」，用来模拟没有某环境标记的机器（如非 Claude Code 环境）

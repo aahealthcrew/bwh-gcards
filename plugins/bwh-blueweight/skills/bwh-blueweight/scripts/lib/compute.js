@@ -779,6 +779,8 @@ function viewCmd(ctx, opts) {
   res.用户目录 = info.dir;
   res.查看页 = shell;
   res.查看页数据 = rebuild.dataFilePath(info.dir);
+  // 生成面板时顺带拉起知识卡面板写入服务（B1：已在跑就复用；拉起失败不影响面板）
+  try { require('./serve').ensureServeCmd(ctx, {}); } catch (e) { /* 服务没起来就用「先存浏览器、下次打开补交」的老路 */ }
   return res;
 }
 
@@ -816,6 +818,8 @@ function panelCmd(ctx, opts) {
       今天 = Object.keys(三条).map((k) => ({ 项: k, 词: 三条[k].词 === undefined ? null : 三条[k].词, 色: 三条[k].色 === undefined ? null : 三条[k].色 }));
     }
   }
+  // 打开面板时顺带拉起知识卡面板写入服务（B1：已在跑就复用；拉起失败不影响面板）
+  try { require('./serve').ensureServeCmd(ctx, {}); } catch (e) { /* 服务没起来就用「先存浏览器、下次打开补交」的老路 */ }
   return {
     查看页: shell + (页 ? '#' + PANEL_TABS[页] : ''),
     锚点: 页 ? PANEL_TABS[页] : null,

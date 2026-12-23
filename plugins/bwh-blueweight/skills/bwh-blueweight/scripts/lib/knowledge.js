@@ -142,8 +142,18 @@ function loadBase(skillDir) {
 function loadSelection(skillDir) {
   if (selCache) return selCache;
   const obj = readJson(path.join(skillDir, SEL_REL));
+  const errors = validateSelection(obj, loadBase(skillDir));
+  if (errors.length) {
+    throw new DataError('knowledge_invalid', '知识选题配置校验没有通过', { 问题: errors });
+  }
+  selCache = obj;
+  return obj;
+}
+
+// 校验选题配置（B2）：清单里的 id 都存在且审核通过、标签 / 主题词都在表里、阈值是数。
+// 纯函数，测试可以直接喂假配置。
+function validateSelection(obj, kb) {
   const errors = [];
-  const kb = loadBase(skillDir);
   const checkIds = (label, ids) => {
     for (const id of ids || []) {
       const e = kb.byId.get(id);
@@ -161,11 +171,9 @@ function loadSelection(skillDir) {
     for (const t of obj.本周焦点.状态词对应主题[situ]) if (!TOPICS.includes(t)) errors.push('本周焦点主题不认识：' + t);
   }
   for (const t of obj.主题顺序 || []) if (!TOPICS.includes(t)) errors.push('主题顺序里不认识：' + t);
-  if (errors.length) {
-    throw new DataError('knowledge_invalid', '知识选题配置校验没有通过', { 问题: errors });
-  }
-  selCache = obj;
-  return obj;
+  const thr = obj.重点标签阈值 || {};
+  if (typeof thr.老年岁数 !== 'number' || !(thr.老年岁数 >= 0)) errors.push('重点标签阈值.老年岁数 应是非负数');
+  return errors;
 }
 
 // —— 显示替换：课程原名 → 显示名（只在给用户看的字符串上做） ——
@@ -199,10 +207,13 @@ function mean(xs) {
 function currentProfile(all) {
   return q.currentProfile(all) || null;
 }
-function isOlder(profile, nowIsoStr) {
+function isOlder(profile, sel, nowIsoStr) {
   if (!profile || typeof profile.出生年份 !== 'number') return false;
   const year = Number(String(nowIsoStr).slice(0, 4));
-  return year - profile.出生年份 >= 65; // 老年：按现有档案的出生年份，65 岁及以上（批次报告备案）
+  // 老年的岁数线从 config/知识选题.json「重点标签阈值.老年岁数」读，不写死在代码里
+  const cfg = sel && sel.重点标签阈值 ? sel.重点标签阈值 : {};
+  const 线 = typeof cfg.老年岁数 === 'number' ? cfg.老年岁数 : 65;
+  return year - profile.出生年份 >= 线;
 }
 function isMoveRare(all, profile, derived) {
   // 运动少：优先看运动记录（近 7 天没有专门安排的运动记录），没有记录时看档案的活动档
@@ -429,7 +440,7 @@ function buildRanking(all, path, profile, skillDir, nowIsoStr, opts) {
   const base = loadBase(skillDir);
   const sel = loadSelection(skillDir);
   const derived = exerciseLib.buildExerciseDerived(all, targets.loadCalc(skillDir), require('./exercise_energy').loadExerciseCfg(skillDir));
-  const older = isOlder(profile, nowIsoStr);
+  const older = isOlder(profile, sel, nowIsoStr);
   const moveRare = isMoveRare(all, profile, derived);
   const cmpTopic = topicCompare(profile, path.时期, moveRare, older);
   const 时期 = path.时期;
@@ -827,7 +838,12 @@ function learnFromPanel(ctx, opts) {
     const ranking = buildRanking(all, path, profile, ctx.skillDir, now, null);
     // 面板显示的就是排序第一个；队列空时显示默认顺序第一条（B6）
     const idx = ranking.排序表.findIndex((c) => c.知识点 === id);
-    if (idx < 0) throw new DataError('knowledge_not_candidate', '这条不是面板当前显示的知识点', { id });
+    if (idx < 0) {
+      // 学过的条目已经不在排序表里（硬过滤把它滤掉了）：重复「学会了」→ 不重复记（B9.4）。
+      // 复习不走这里：复习条目带「复习」层、在排序表里。
+      if (learned) return { 已学过: true, 提示: '这一条已经学过了，没有重复记。' };
+      throw new DataError('knowledge_not_candidate', '这条不是面板当前显示的知识点', { id });
+    }
     picked = ranking.排序表[Math.min(idx, ranking.排序表.length - 1)];
     来源 = '默认顺序';
   }
@@ -970,6 +986,7 @@ function pathSnapshot(all, skillDir, nowIsoStr) {
 
 module.exports = {
   validateBase,
+  validateSelection,
   loadBase,
   loadSelection,
   replayPath,

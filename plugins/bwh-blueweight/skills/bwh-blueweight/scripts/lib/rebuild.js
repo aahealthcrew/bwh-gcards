@@ -19,6 +19,7 @@ const exerciseEnergy = require('./exercise_energy');
 const { loadCalc } = require('./targets');
 const view = require('./view');
 const analysis = require('./analysis');
+const serve = require('./serve');
 const { DataError, DATA_FILES } = require('./datadir');
 
 // 健康面板外壳的名字（2026-12-09 起由 查看记录.html 改名，改名逻辑见 LEGACY_SHELL_NAME）；
@@ -201,7 +202,13 @@ function rebuildOnce(skillDir, userDir, 派生, dirs, template, rootDir, who) {
   const problems = loaded.problems.concat(analyses.problems);
 
   // 先在内存里算好全部内容，再落盘
-  const page = view.pageData(all, params, asOf, problems, analyses.records, who);
+  // 面板写入服务信息（0.3.18 B1）：服务在跑时把一次性口令带进面板数据；服务文件不在就是 null
+  let 服务Info = null;
+  try {
+    const si = serve.readServeInfo(userDir);
+    if (si) 服务Info = { 地址: 'http://127.0.0.1:' + si.端口, 口令: si.口令, 用户键: si.用户键 };
+  } catch (e) { 服务Info = null; }
+  const page = view.pageData(all, params, asOf, problems, analyses.records, who, { 服务Info });
   const embedded = Object.assign({}, page);
   // 不嵌进查看页数据的两块：「周对比」（记录页删了页首周对比；派生/周报照旧生成）和
   // 「建议」（记录页删了「建议」区块；派生/摘要还在用，page.建议 保留）。周对比的旧开关 BWH_SHOW_WEEK 一并取消。

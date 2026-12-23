@@ -492,4 +492,188 @@ test('知识卡不改变记录类回复：记一餐的回复稿字段仍在、�
   assert.ok(ex.写入 && ex.写入.length === 1, '记运动写入照旧');
 });
 
+// ---------- 面板写入服务（B1；负责人裁定：来源只放行面板实际来源、口令每次校验、被拒不写入） ----------
+// HTTP 断言在独立 node 子进程里跑（场景脚本，事件循环可用），套件用例本身保持同步。
+const { spawnSync } = require('child_process');
+const SERVE_LIB = path.join(SKILL_DIR, 'scripts', 'lib', 'serve');
+
+const SCENARIO_PRELUDE = [
+  'const h = require(' + JSON.stringify(path.join(h.REPO_ROOT, 'tests', 'helpers.js')) + ');',
+  'const serve = require(' + JSON.stringify(SERVE_LIB) + ');',
+  'const assert = h.assert; const fs = h.fs; const path = h.path; const ok = h.ok; const ud = h.ud;',
+  'const http = require("http");',
+  'function req(port, method, p, body, headers) {',
+  '  return new Promise((resolve, reject) => {',
+  '    const data = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");',
+  '    const r = http.request({ host: "127.0.0.1", port, method, path: p, headers: Object.assign({}, data ? { "Content-Type": "application/json", "Content-Length": data.length } : {}, headers || {}) }, (res) => {',
+  '      let b = ""; res.on("data", (d) => { b += d.toString("utf8"); });',
+  '      res.on("end", () => { let j = null; try { j = JSON.parse(b); } catch (e) { /* 保留原文 */ } resolve({ status: res.statusCode, headers: res.headers, json: j, text: b }); });',
+  '    });',
+  '    r.on("error", reject);',
+  '    if (data) r.write(data);',
+  '    r.end();',
+  '  });',
+  '}',
+  'function knowLines(dir) { const f = path.join(ud(dir), "data", "知识.jsonl"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\\n").filter(Boolean) : []; }',
+  'function setup(dir) { ok(["profile", "set", "--data-dir", dir, "--昵称", "测试甲", "--性别", "女", "--出生年份", "1990", "--身高", "160", "--当前体重", "70", "--腰围", "4", "--运动习惯", "没有", "--活动档", "没有规律运动", "--过敏-乳", "false", "--过敏-乳糖不耐受", "false", "--过敏-大豆", "false", "--过敏-其他", "无", "--目标体重", "65", "--目标方向", "减重", "--期望时间", "示例周期"], { BWH_NOW: h.NOW }); }',
+  ''
+].join('\n');
+
+function runScenario(root, name, bodyLines) {
+  const file = path.join(root, name + '.scenario.js');
+  const src = SCENARIO_PRELUDE + '\n(async () => {\nconst root = ' + JSON.stringify(root) + ';\n' + bodyLines.join('\n') + '\n})().catch((e) => { process.stdout.write(JSON.stringify({ pass: false, message: String(e && e.message), stack: String(e && e.stack) }) + "\\n"); });\n';
+  fs.writeFileSync(file, src);
+  const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: 120000 });
+  let out = null;
+  for (const l of (r.stdout || '').trim().split('\n')) {
+    try { const j = JSON.parse(l); if (j && typeof j.pass === 'boolean') out = j; } catch (e) { /* 非判定行忽略 */ }
+  }
+  assert.ok(out, name + '：场景脚本没有输出判定（退出码 ' + r.status + '）\nstdout=' + (r.stdout || '') + '\nstderr=' + (r.stderr || ''));
+  assert.strictEqual(out.pass, true, name + '：' + (out.message || '') + (out.stack ? '\n' + out.stack : ''));
+}
+
+// 场景公用准备：建档 + 用户键（= 首条档案记录 id，和面板数据同一个）+ 排序第一条 + 起服务
+function serveFixup(dirName) {
+  return [
+    'const dir = path.join(root, ' + JSON.stringify(dirName) + ');',
+    'setup(dir);',
+    'const udir = ud(dir);',
+    'const userKey = JSON.parse(fs.readFileSync(path.join(udir, "data", "档案.jsonl"), "utf8").split("\\n")[0]).id;',
+    'const kid = ok(["know", "candidates", "--data-dir", dir], { BWH_NOW: h.NOW }).候选[0].知识点;',
+    'const srv = await serve.startServer({ userDir: udir, rootDir: dir, skillDir: h.SKILL_DIR, userKey, userCode: "t0", userCount: 1 });'
+  ];
+}
+
+test('面板写入服务：来源对但没口令 / 口令错 / 陌生来源 / 用户键不对 → 一律 403 且一条都不写（裁定补充测试）', (root) => {
+  runScenario(root, 'S1', serveFixup('S1').concat([
+    'const before = knowLines(dir).length;',
+    'const noTok = await req(srv.port, "POST", "/learn", { 用户键: userKey, 知识点: kid }, { Origin: "null" });',
+    'assert.strictEqual(noTok.status, 403, "没带口令应 403，实际 " + noTok.status);',
+    'assert.strictEqual(noTok.json.error.code, "token_invalid");',
+    'assert.strictEqual(noTok.json.error.详情["带了口令"], false);',
+    'const badTok = await req(srv.port, "POST", "/learn", { 口令: "f".repeat(32), 用户键: userKey, 知识点: kid }, { Origin: "null" });',
+    'assert.strictEqual(badTok.status, 403, "口令不对应 403");',
+    'assert.strictEqual(badTok.json.error.code, "token_invalid");',
+    'assert.strictEqual(badTok.json.error.详情["带了口令"], true, "详情区分「没带」与「不对」");',
+    'const evil = await req(srv.port, "POST", "/learn", { 口令: srv.token, 用户键: userKey, 知识点: kid }, { Origin: "http://evil.example" });',
+    'assert.strictEqual(evil.status, 403, "陌生来源应 403");',
+    'assert.strictEqual(evil.json.error.code, "forbidden_origin");',
+    'assert.strictEqual(evil.headers["access-control-allow-origin"], undefined, "陌生来源响应不带放行头");',
+    'const other = await req(srv.port, "POST", "/learn", { 口令: srv.token, 用户键: "别人", 知识点: kid }, { Origin: "null" });',
+    'assert.strictEqual(other.status, 403);',
+    'assert.strictEqual(other.json.error.code, "user_mismatch");',
+    'assert.strictEqual(knowLines(dir).length, before, "被拒的请求一条都不写入");',
+    'await srv.shutdown();',
+    'process.stdout.write(JSON.stringify({ pass: true }) + "\\n");'
+  ]));
+});
+
+test('面板写入服务：来源放行 + 口令对 → 写入成功（方式=面板、来源=默认顺序）；重复学会不重复记；/next 反映已学数', (root) => {
+  runScenario(root, 'S2', serveFixup('S2').concat([
+    'const good = await req(srv.port, "POST", "/learn", { 口令: srv.token, 用户键: userKey, 知识点: kid }, { Origin: "null" });',
+    'assert.strictEqual(good.status, 200, "应写入成功，实际 " + good.status + " " + good.text);',
+    'assert.strictEqual(good.json.ok, true);',
+    'assert.ok(good.json.data.写入, "应返回写入 id");',
+    'assert.strictEqual(knowLines(dir).length, 1);',
+    'const rec = JSON.parse(knowLines(dir)[0]);',
+    'assert.strictEqual(rec.方式, "面板");',
+    'assert.strictEqual(rec.挑选来源, "默认顺序");',
+    'const again = await req(srv.port, "POST", "/learn", { 口令: srv.token, 用户键: userKey, 知识点: kid }, { Origin: "null" });',
+    'assert.strictEqual(again.status, 200);',
+    'assert.strictEqual(again.json.data.已学过, true, "重复学会不重复记");',
+    'assert.strictEqual(knowLines(dir).length, 1, "仍只有一条记录");',
+    'const nos = await req(srv.port, "GET", "/next?" + encodeURIComponent("口令") + "=" + encodeURIComponent(srv.token) + "&" + encodeURIComponent("用户键") + "=" + encodeURIComponent(userKey), undefined, { Origin: "null" });',
+    'assert.strictEqual(nos.status, 200);',
+    'assert.strictEqual(nos.json.ok, true);',
+    'assert.strictEqual(nos.json.data.已学数, 1, "/next 反映已学数");',
+    'const nosBad = await req(srv.port, "GET", "/next?" + encodeURIComponent("口令") + "=" + encodeURIComponent("错的口令") + "&" + encodeURIComponent("用户键") + "=" + encodeURIComponent(userKey), undefined, { Origin: "null" });',
+    'assert.strictEqual(nosBad.status, 403);',
+    'await srv.shutdown();',
+    'process.stdout.write(JSON.stringify({ pass: true }) + "\\n");'
+  ]));
+});
+
+test('面板写入服务：OPTIONS 预检回显来源不用星号；服务在跑时重建后面板数据带口令，退出后清掉', (root) => {
+  runScenario(root, 'S3', serveFixup('S3').concat([
+    'serve.writeInfoFile(udir, { 端口: srv.port, 口令: srv.token, 用户键: userKey, 进程: process.pid, 启动于: h.NOW });',
+    'const opt = await req(srv.port, "OPTIONS", "/learn", undefined, { Origin: "null", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" });',
+    'assert.strictEqual(opt.status, 204);',
+    'assert.strictEqual(opt.headers["access-control-allow-origin"], "null", "回显来源（file:// 的 Origin 是字符串 null）");',
+    'assert.notStrictEqual(opt.headers["access-control-allow-origin"], "*", "不用通配符");',
+    'assert.ok(String(opt.headers["access-control-allow-methods"]).includes("POST"));',
+    'const optEvil = await req(srv.port, "OPTIONS", "/learn", undefined, { Origin: "http://evil.example", "Access-Control-Request-Method": "POST" });',
+    'assert.strictEqual(optEvil.status, 403);',
+    'assert.strictEqual(optEvil.headers["access-control-allow-origin"], undefined, "陌生来源预检不放行");',
+    'ok(["view", "--data-dir", dir], { BWH_NOW: h.NOW });',
+    'let vd = h.viewFiles(dir).data;',
+    'assert.ok(vd.知识卡片 && vd.知识卡片.服务, "重建后服务字段在");',
+    'assert.strictEqual(vd.知识卡片.服务.口令, srv.token, "口令进了面板数据");',
+    'assert.ok(String(vd.知识卡片.服务.地址).indexOf("http://127.0.0.1:") === 0, "只听 127.0.0.1");',
+    'assert.strictEqual(vd.知识卡片.服务.用户键, userKey);',
+    'await srv.shutdown();',
+    'ok(["view", "--data-dir", dir], { BWH_NOW: h.NOW });',
+    'vd = h.viewFiles(dir).data;',
+    'assert.strictEqual(vd.知识卡片.服务, null, "服务退出后服务字段清掉");',
+    'process.stdout.write(JSON.stringify({ pass: true }) + "\\n");'
+  ]));
+});
+
+test('面板写入服务：bw serve 拉起守护进程（跨进程存活）→ 复用 → 口令随面板数据生效 → 跨进程写入成功', (root) => {
+  runScenario(root, 'S4', [
+    'process.env.BWH_SERVE_IDLE_MS = "20000";',
+    'const dir = path.join(root, "S4");',
+    'setup(dir);',
+    'const udir = ud(dir);',
+    'const userKey = JSON.parse(fs.readFileSync(path.join(udir, "data", "档案.jsonl"), "utf8").split("\\n")[0]).id;',
+    'const kid = ok(["know", "candidates", "--data-dir", dir], { BWH_NOW: h.NOW }).候选[0].知识点;',
+    'const r1 = ok(["serve", "--data-dir", dir], { BWH_NOW: h.NOW, BWH_SERVE_OFF: null });',
+    'assert.strictEqual(r1.已启动, true, "第一次应拉起：" + JSON.stringify(r1));',
+    'let info = null;',
+    'for (let i = 0; i < 100 && !info; i++) { await new Promise((res) => setTimeout(res, 100)); info = serve.readServeInfo(udir); }',
+    'assert.ok(info, "服务文件应出现");',
+    'assert.strictEqual(info.用户键, userKey);',
+    'const r2 = ok(["serve", "--data-dir", dir], { BWH_NOW: h.NOW, BWH_SERVE_OFF: null });',
+    'assert.strictEqual(r2.已启动, true);',
+    'assert.strictEqual(r2.复用, true, "已在跑就复用");',
+    'assert.strictEqual(r2.端口, info.端口);',
+    'ok(["view", "--data-dir", dir], { BWH_NOW: h.NOW });',
+    'const vd = h.viewFiles(dir).data;',
+    'assert.ok(vd.知识卡片.服务 && vd.知识卡片.服务.口令 === info.口令, "口令随重建进面板数据");',
+    'const good = await req(info.端口, "POST", "/learn", { 口令: info.口令, 用户键: userKey, 知识点: kid }, { Origin: "null" });',
+    'assert.strictEqual(good.status, 200, "跨进程写入应成功，实际 " + good.status + " " + good.text);',
+    'assert.strictEqual(knowLines(dir).length, 1);',
+    'try { process.kill(info.进程); } catch (e) { /* 已退出 */ }',
+    'let dead = false;',
+    'for (let i = 0; i < 50 && !dead; i++) { await new Promise((res) => setTimeout(res, 100)); dead = !serve.pidAlive(info.进程); }',
+    'try { fs.unlinkSync(serve.infoFile(udir)); } catch (e) { /* 没有就算了 */ }',
+    'process.stdout.write(JSON.stringify({ pass: true }) + "\\n");'
+  ]);
+});
+
+test('面板写入服务：BWH_SERVE_OFF=1 时不拉起；用户还没建档时不拉起', (root) => {
+  const dir = path.join(root, 'S5');
+  setup(dir);
+  const r = ok(['serve', '--data-dir', dir], { BWH_NOW: NOW });
+  assert.strictEqual(r.已启动, false, '默认环境（BWH_SERVE_OFF=1）不拉起');
+  assert.strictEqual(r.复用, false);
+  assert.ok(r.原因, '应给原因');
+  assert.strictEqual(fs.existsSync(path.join(ud(dir), '派生', '服务.json')), false, '不写服务文件');
+  const dir2 = path.join(root, 'S6');
+  ok(['user', 'new', '--data-dir', dir2, '--昵称', '无档案人'], { BWH_NOW: NOW });
+  const r2 = ok(['serve', '--data-dir', dir2], { BWH_NOW: NOW, BWH_SERVE_OFF: null });
+  assert.strictEqual(r2.已启动, false, '还没建档不拉起');
+  assert.strictEqual(r2.原因, '还没有建档');
+});
+
+test('老年阈值从 config 读（重点标签阈值.老年岁数=65，附依据）；阈值坏了配置校验拦下', () => {
+  assert.strictEqual(SEL.重点标签阈值.老年岁数, 65);
+  assert.ok(SEL.重点标签阈值.老年岁数依据.indexOf('体重管理指导原则') >= 0, '配置里注明依据');
+  const bad = JSON.parse(JSON.stringify(SEL));
+  delete bad.重点标签阈值;
+  assert.ok(knowledge.validateSelection(bad, KB).some((x) => x.indexOf('老年岁数') >= 0), '阈值缺失要报错');
+  bad.重点标签阈值 = { 老年岁数: '六十五' };
+  assert.ok(knowledge.validateSelection(bad, KB).length > 0, '阈值不是数要报错');
+  assert.deepStrictEqual(knowledge.validateSelection(SEL, KB), [], '现行配置校验通过');
+});
+
 t.done();

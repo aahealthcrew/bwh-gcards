@@ -19,6 +19,7 @@ const { weekRange, belongDate, addDays } = require('./time');
 const { DataError } = require('./datadir');
 const panel = require('./panel');
 const analysis = require('./analysis');
+const knowledge = require('./knowledge');
 const fs = require('fs');
 const dayEnergy = require('./day_energy');
 const exerciseLib = require('./exercise');
@@ -194,7 +195,7 @@ function recent7(all, params, asOf, timeline, today) {
 
 // 查看页的全部数据。analyses 是 data/分析.jsonl 里的记录（调用方用 analysis.loadAnalyses 读好传进来；
 // 文件不在传 null / 空数组都行）：页面「明天怎么调整」显示其中记录时间最新的一条。
-function pageData(all, params, asOf, problems, analyses, who) {
+function pageData(all, params, asOf, problems, analyses, who, extras) {
   const replacementByOld = new Map();
   for (const r of all) {
     if (r && typeof r.更正自 === 'string' && typeof r.id === 'string') {
@@ -252,6 +253,14 @@ function pageData(all, params, asOf, problems, analyses, who) {
   // 算默认头像显示，不回写）；「首条档案记录」给首条档案快照的 id，页面算默认头像用它当种子（算法与头像包
   // BWHAvatar.pickDefault 一致，与写入命令 defaultAvatarId 同一处规则）。页面自己不算别的、不写数据目录。
   if (profile) page.档案 = { 昵称: profile.昵称 === undefined ? null : profile.昵称, 性别: profile.性别 === undefined ? null : profile.性别, 身高: profile.身高 === undefined ? null : profile.身高, 头像: profile.头像 === undefined ? null : profile.头像, 档案记录: profile.id, 首条档案记录: profileList[0].r.id };
+  // 知识卡片块（0.3.18 B6）：队列头或排序第一条、接下来、已学数、记录页按主题；服务在跑时带一次性口令。
+  // 知识库 / 配置读不了（不该发生）时整块不显示——保持旧形状 []，页面按空处理。
+  try {
+    const skillDir = path.resolve(__dirname, '../..');
+    const sel = knowledge.loadSelection(skillDir);
+    const kpath = knowledge.replayPath(all, skillDir, asOf, sel);
+    page.知识卡片 = knowledge.panelBlock(all, kpath, profile, skillDir, asOf, sel, (extras && extras.服务Info) || null);
+  } catch (e) { page.知识卡片 = []; }
   // 多用户（who 由 rebuild 传入）：页头显示「本机共 N 位」，本机换头像的存储键按用户键分开。
   // 用户键 = 首条档案记录的 id（没有档案时是 null，页面按无档案处理，不分配头像键）。
   page.用户 = {

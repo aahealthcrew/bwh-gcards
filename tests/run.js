@@ -2389,9 +2389,9 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
   assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'exercise add', 'exercise guide', 'exercise hold', 'export', 'know candidates', 'know show', 'know stats', 'know undo', 'ledger', 'meal add', 'onboard', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'start', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
-  assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'where']);
+  assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'serve', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 44);
+  assert.strictEqual(help.命令.length, 45);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
@@ -4093,7 +4093,7 @@ test('插件自己的文件是 CRLF 时照常读写；手工造的 CRLF 饮食�
   assert.strictEqual(target.includes('\r\n'), true, '拷贝里确实是 CRLF');
   assert.strictEqual(target.replace(/\r\n/g, '').includes('\n'), false, '拷贝里只有 CRLF 一种行尾');
   const runCopy = (args, env) => {
-    const r = spawnSync(process.execPath, [path.join(copy, 'scripts', 'bw.js'), ...args], { encoding: 'utf8', env: Object.assign({}, process.env, { BWH_NOW: NOW }, env || {}) });
+    const r = spawnSync(process.execPath, [path.join(copy, 'scripts', 'bw.js'), ...args], { encoding: 'utf8', env: Object.assign({}, process.env, { BWH_NOW: NOW, BWH_SERVE_OFF: '1' }, env || {}) });
     const j = JSON.parse(r.stdout.trim());
     assert.strictEqual(j.ok, true, '拷贝里的脚本应当成功: ' + r.stdout.slice(0, 300));
     return j.data;
