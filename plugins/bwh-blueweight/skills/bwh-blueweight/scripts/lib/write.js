@@ -1146,7 +1146,7 @@ function alldaySameAsPrevious(ctx, dataDir, date, newSugId) {
 }
 
 // —— 填空表（v1.0 §4.6）：--单品 一行一样，竖线分隔 ——
-// 格式：名称|份量|能量|蛋白|碳水|脂肪|膳食纤维|把握|拿不准在哪（第 9 格选填）。
+// 格式：名称|份量|能量|蛋白|膳食纤维|碳水|脂肪|把握|拿不准在哪（第 9 格选填）。
 // 营养四格+能量可以留空（未识别的食物不估值），留空按 0 加总；把握 = 高 / 中 / 低。
 // 这里只解析和加总，不校验「把握」的值（它是模型的自我标注，记录里不存单品明细——数据格式 1.0 一餐一行不变）。
 function parse单品Rows(opts) {
@@ -1155,7 +1155,7 @@ function parse单品Rows(opts) {
   for (const raw of raws) {
     const parts = String(raw).split('|').map((s) => s.trim());
     if (parts.length < 8 || parts.length > 9) {
-      throw new DataError('invalid_arg', '--单品 一行写成：名称|份量|能量|蛋白|碳水|脂肪|膳食纤维|把握|拿不准在哪（最后一格选填），现在是：' + raw, { 参数: '单品', 值: raw });
+      throw new DataError('invalid_arg', '--单品 一行写成：名称|份量|能量|蛋白|膳食纤维|碳水|脂肪|把握|拿不准在哪（最后一格选填），现在是：' + raw, { 参数: '单品', 值: raw });
     }
     const num = (s) => {
       if (s === '' || s === '-') return 0;
@@ -1167,15 +1167,15 @@ function parse单品Rows(opts) {
       份量: parts[1],
       能量: num(parts[2]),
       蛋白: num(parts[3]),
-      碳水: num(parts[4]),
-      脂肪: num(parts[5]),
-      膳食纤维: num(parts[6]),
+      膳食纤维: num(parts[4]),
+      碳水: num(parts[5]),
+      脂肪: num(parts[6]),
       把握: parts[7],
       拿不准在哪: parts[8] || null
     });
   }
   if (!out.length) {
-    throw new DataError('invalid_arg', '--单品 传了但没有内容：每样食物一行，名称|份量|能量|蛋白|碳水|脂肪|膳食纤维|把握|拿不准在哪', { 参数: '单品' });
+    throw new DataError('invalid_arg', '--单品 传了但没有内容：每样食物一行，名称|份量|能量|蛋白|膳食纤维|碳水|脂肪|把握|拿不准在哪', { 参数: '单品' });
   }
   return out;
 }
@@ -1243,7 +1243,7 @@ function multiPhotoConfirm(ctx, all, photoFiles) {
 //      meal add（--餐次 <餐次>）；不同餐的分开调，各带自己的照片和 --餐次。确认问句占追问一轮
 //      3 个名额里的一个（速查的追问轮里问）。
 //   ③ 填空表（每样食物一行）代替模型读识别细则：模型传 --单品（一行一样，竖线分隔：
-//      名称|份量|能量|蛋白|碳水|脂肪|膳食纤维|把握|拿不准在哪，营养可以留空=未识别），合计由脚本加总；
+//      名称|份量|能量|蛋白|膳食纤维|碳水|脂肪|把握|拿不准在哪，营养可以留空=未识别），合计由脚本加总；
 //      传了 --单品 就不能再传 --能量 等合计参数（避免两处真相）。类别份数（--蛋白类 等）照旧由模型传。
 //   自检（心算折算）仍是模型的事，待 v1.0 第 10 节测试 B 再定归属，本批不动。
 function mealAdd(ctx, opts) {
