@@ -69,6 +69,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 | 每次称完体重 | **体重卡** 07 | 拍下这张卡，再说一句「今天 ＿＿ 公斤」。量了体脂率顺口说一句就行。每次在差不多的时间称，前后更好比 |
 | 运动或做力量测试 | **运动卡** 06 | 只发这张卡会问「做运动记录，还是做力量测试？」。也可以不拍卡直接说「快走 40 分钟」「深蹲 20 公斤 12 个 3 组」；说「做力量测试」先看做法再报成绩；说「活动档先不变」保持当前活动档不变；问「这周练得怎么样」看运动页 |
 | 想看看自己的状态 | **健康面板卡** 08 | 只发这张卡：看今天的营养进度。也可以说「看营养和体重记录」，或者「看明天的调整建议」（按近 7 天的记录算） |
+| 想学一点减重知识 | **知识卡** 09 | 只发这张卡：讲一个适合你现在的知识点，讲完记进学习记录。也可以不拍卡直接说「讲个知识点」「讲讲蛋白相关的」「我学了多少」；听完说「再来一个」再讲一条 |
 | 每喝一份深蓝 / 浅蓝 | **深蓝卡** 03 / **浅蓝卡** 04 | 喝一份，拍一次。不是刚喝的就说一句「早上 8 点喝的」；拍多了说「撤销」 |
 
 记一餐以后，助手会告诉你这一餐哪些够了、哪些还差，必要时提一句这一餐要不要补一份深蓝。想看完整的情况，再拍健康面板卡。
@@ -93,7 +94,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 
 健康面板是一个本地网页文件（`健康面板.html`），在你自己的电脑上用浏览器打开。每次记录成功后它会自动更新，路径由助手告诉你。
 
-面板里能看到今天的营养进度、体重变化、运动记录、营养和体重的历史记录，以及全套卡片的说明。面板上的数都是估算，都带「约」字。
+面板里能看到今天的营养进度、体重变化、运动记录、今天的知识点（点「学会了」记进学习记录）、营养和体重的历史记录，以及全套卡片的说明。面板上的数都是估算，都带「约」字。
 
 ### 全部卡片
 
@@ -108,6 +109,7 @@ BlueWeight 是 BWHcards 健康卡片的第一套，做成了一个 AI 助手技�
 | BWH-BLUEWEIGHT-06 | 运动卡 | 记运动、做力量测试，看本周运动 | 已开放 |
 | BWH-BLUEWEIGHT-07 | 体重卡 | 记体重 | 已开放 |
 | BWH-BLUEWEIGHT-08 | 健康面板卡 | 看状态、看记录、看明天的调整建议 | 已开放 |
+| BWH-BLUEWEIGHT-09 | 知识卡 | 讲一个适合你现在的知识点，记进学习记录 | 已开放 |
 
 卡面图在 [`plugins/bwh-blueweight/assets/cards/`](plugins/bwh-blueweight/assets/cards/)，可以打印出来用，也可以直接拍屏幕上的图。
 
@@ -228,6 +230,7 @@ Setup does not calculate BMI and does not judge whether your goal is too fast or
 | Every time you weigh yourself | **Weight card** (体重卡) 07 | Snap this card and say 「今天 ＿＿ 公斤」 ("＿＿ kg today"). If you measured body fat, just mention it. Weighing at about the same time each day makes comparisons easier |
 | When you exercise or do a strength test | **Exercise card** (运动卡) 06 | Sending just this card asks 「做运动记录，还是做力量测试？」 ("log a workout or do a strength test?"). Or simply describe it, e.g. 「快走 40 分钟」 ("brisk walk 40 minutes") or 「深蹲 20 公斤 12 个 3 组」 ("squat 20 kg, 12 reps, 3 sets"); say 「做力量测试」 ("do a strength test") for instructions then report your scores; say 「活动档先不变」 ("keep my activity level unchanged") to hold the current level; ask 「这周练得怎么样」 ("how's my exercise this week") to see the exercise tab |
 | When you want to check your status | **Dashboard card** (健康面板卡) 08 | Send just this card to see today's nutrition progress. You can also say 「看营养和体重记录」 ("show my meal and weight records") or 「看明天的调整建议」 ("show tomorrow's suggestions", based on the last 7 days) |
+| When you want to learn something about weight management | **Knowledge card** (知识卡) 09 | Send just this card: the assistant explains one knowledge point that fits your current situation and logs it to your learning record. Or skip the card and say 「讲个知识点」 ("teach me something"), 「讲讲蛋白相关的」 ("tell me about protein") or 「我学了多少」 ("how much have I learned"); say 「再来一个」 ("one more") for the next one |
 | Every serving of Deep Blue / Light Blue | **Deep Blue card** (深蓝) 03 / **Light Blue card** (浅蓝) 04 | One serving, one snap. If it wasn't just now, say when, e.g. 「早上 8 点喝的」 ("had it at 8 am"); if you snapped one too many, say 「撤销」 ("undo") |
 
 After each meal is logged, the assistant tells you what that meal covered and what is still short, and may mention whether this meal could use a serving of Deep Blue. For the full picture, snap the Dashboard card.
@@ -252,7 +255,7 @@ Switching people only works with the ID card. Saying "switch to so-and-so" will 
 
 The health dashboard is a local web page (`健康面板.html`) that you open in a browser on your own computer. It updates automatically after every successful log, and the assistant tells you where it is.
 
-It shows today's nutrition progress, your weight trend, your exercise log, your meal and weight history, and a guide to the full card set. All numbers on it are estimates and are marked "approx." (约).
+It shows today's nutrition progress, your weight trend, your exercise log, today's knowledge point (tap 「学会了」 ("learned it") to add it to your learning record), your meal and weight history, and a guide to the full card set. All numbers on it are estimates and are marked "approx." (约).
 
 ### All cards
 
@@ -267,6 +270,7 @@ It shows today's nutrition progress, your weight trend, your exercise log, your 
 | BWH-BLUEWEIGHT-06 | Exercise card (运动卡) | Log workouts and strength tests, see this week's exercise | Available |
 | BWH-BLUEWEIGHT-07 | Weight card (体重卡) | Log your weight | Available |
 | BWH-BLUEWEIGHT-08 | Dashboard card (健康面板卡) | Check your status, records and tomorrow's suggestions | Available |
+| BWH-BLUEWEIGHT-09 | Knowledge card (知识卡) | Explains one knowledge point that fits your situation and logs it to your learning record | Available |
 
 Card images are in [`plugins/bwh-blueweight/assets/cards/`](plugins/bwh-blueweight/assets/cards/). You can print them, or simply photograph them on a screen.
 
@@ -335,6 +339,7 @@ For users and for AI assistants: pick any one of the three methods below.
 
 ### 版本说明
 
+- **0.3.18（2026-12-24）**：知识卡开放——拍知识卡或说「讲个知识点」，讲一个适合你现在的减重知识点；说「讲讲蛋白相关的」点名主题，「再来一个」再讲一条，「我学了多少」看进度；健康面板今天的页面新增知识点，点「学会了」记进学习记录。
 - **0.3.17（2026-12-23）**：运动卡开放——记有氧、抗阻、辅助运动与力量测试成绩，提供力量测试做法，面板新增「运动」页；活动档系数与运动联动规则同步调整。
 - **0.3.12（2026-12-18）**：工具只负责记录和告诉你营养够不够；蛋白、膳食纤维不够时，深蓝、浅蓝只作为可选项提一次。拍卡照实记录，不再按份数拒记（包装每日推荐量：深蓝 1 份、浅蓝 2 份，只用于「能不能提」）。乳过敏拍深蓝照记并附事实提醒；面板不再显示产品行；卡面与面板页脚减少版权标注露出，完整版权与许可见面板说明页。
 
