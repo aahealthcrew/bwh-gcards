@@ -443,6 +443,23 @@
   .ex-test-name { min-width: calc(var(--px) * 24); display: inline-block; }
   .ex-howto { margin: calc(var(--px) * 3) 0 0; line-height: 1.6; }
 
+/* ---------- 知识卡（0.3.18 B6）---------- */
+/* 知识紫阶五件套（o 描边 / s 暗部 / b 固有 / l 亮部 / h 高光）：与像素包四条功能色阶
+   （蛋白红、运动蓝、纤维黄、饮食青绿）全不同色；像素包本身没有紫阶，按运动蓝先例在这里补，
+   已列入批次报告等负责人过目。 */
+:root { --kb-o: #2B0A3D; --kb-s: #5B2A86; --kb-b: #8A4BC8; --kb-l: #B583E8; --kb-h: #EDDFFF; }
+.px-btn--kb { background: var(--kb-b); }
+.px-btn--kb:hover { background: var(--kb-l); }
+.px-btn[disabled] { opacity: .55; }
+/* 知识条：一条 10 格，学满换新的一条，旁边写「第 N 条」 */
+.kb-strip { display: flex; align-items: center; gap: var(--px); margin-bottom: calc(var(--px) * 2); }
+.kb-cell { width: calc(var(--px) * 6); height: calc(var(--px) * 4); background: var(--slot-bg); box-shadow: inset 0 0 0 var(--px) var(--kb-s); flex: none; }
+.kb-cell.kb-on { background: var(--kb-b); box-shadow: inset 0 0 0 var(--px) var(--kb-o); }
+.kb-strip .mute { margin-left: calc(var(--px) * 2); }
+.kb-topic { margin-top: calc(var(--px) * 3); }
+.kb-topic .px-t1 { color: var(--kb-l); }
+.kb-done-tag { color: var(--kb-l); }
+
 /*BWH:INLINE:PAGE_CSS:END*/
 </style>
 <style>
