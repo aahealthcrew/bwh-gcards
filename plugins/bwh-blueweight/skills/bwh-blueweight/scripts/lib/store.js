@@ -5,6 +5,7 @@
 // 读：按 \r?\n 分行（文件被人改成 CRLF 也能读）；最后一行不完整就跳过，并报告出来。
 
 const fs = require('fs');
+const crypto = require('crypto');
 const { stripBom } = require('./datadir');
 
 // 读一个 JSONL 文件。返回 { records, problems, lines, lineNumbers, bom, exists }
@@ -63,9 +64,57 @@ function stopCapture() {
   return ids;
 }
 
+// —— 记录 id 查重（0.3.18，开发说明 v1.5 修订单 §17）：makeId 的 4 位十六进制随机后缀
+// 只有 65,536 个，同一秒批量写入偶发撞 id。落盘前与「目标文件既有 id + 本次命令
+// （=本进程）已经写过的 id」比对，撞上就只重掷这 4 位后缀（前缀、日期、钟点不动），
+// 从机制上消除同秒撞 id。makeId 本身不改动；文件里的坏行（不是 JSON）不参与查重，
+// validate 会另报。非标准形状的 id（测试造的旧行等）不动、不报错。 ——
+const ID_SHAPE = /^(.+-\d{8}-\d{6})-([0-9a-f]{4})$/;
+const ROLL_ATTEMPTS = 64;
+const sessionIds = new Set();
+
+function collectIds(file) {
+  const ids = new Set();
+  for (const id of sessionIds) ids.add(id);
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    return ids; // 目标文件还没有：只比本命令已写过的 id
+  }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  for (const line of text.split(/\r?\n/)) {
+    if (!line) continue;
+    try {
+      const rec = JSON.parse(line);
+      if (rec && typeof rec.id === 'string') ids.add(rec.id);
+    } catch (e) { /* 坏行不参与查重 */ }
+  }
+  return ids;
+}
+
+function uniquifyIds(file, records) {
+  if (!records.some((r) => r && typeof r.id === 'string')) return;
+  const taken = collectIds(file);
+  for (const r of records) {
+    if (!r || typeof r.id !== 'string') continue;
+    const m = ID_SHAPE.exec(r.id);
+    if (!m) continue;
+    let rolls = 0;
+    while (taken.has(r.id)) {
+      if (rolls >= ROLL_ATTEMPTS) throw new Error('id 查重：重掷 ' + ROLL_ATTEMPTS + ' 次仍撞上，中止写入（' + r.id + '）');
+      r.id = m[1] + '-' + crypto.randomBytes(2).toString('hex');
+      rolls += 1;
+    }
+    taken.add(r.id);
+    sessionIds.add(r.id);
+  }
+}
+
 // 追加若干条记录（同一次写入，整段一次写完）
 function append(file, records) {
   if (!records.length) return;
+  uniquifyIds(file, records);
   if (capture) {
     for (const r of records) if (r && typeof r.id === 'string') capture.push(r.id);
   }

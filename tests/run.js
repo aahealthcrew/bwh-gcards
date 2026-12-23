@@ -7564,6 +7564,58 @@ test('面板头像接线：优先级 本机＞档案＞默认；一致清本机�
   assert.ok(page5.ids['av-sync'].textContent.includes('现在档案里记的头像是「企鹅」'), '按档案显示');
 });
 
+// ---------- 记录 id 查重（0.3.18，修订单 §17） ----------
+// makeId 的 4 位十六进制随机后缀只有 65,536 个，同一秒批量写入偶发撞 id。
+// store.append 落盘前与「目标文件既有 id + 本次命令已分配过的 id」比对，撞上就只重掷这 4 位后缀。
+
+test('记录 id 查重：撞上文件既有 id 重掷后缀、格式不变；批量同写批内唯一；无碰撞 id 不动；跨 append 同命令不撞；写入id 日志记最终 id', (root) => {
+  const store = require(path.join(SKILL_DIR, 'scripts', 'lib', 'store.js'));
+  const rec = (id) => ({ id, 类型: '饮食', 状态: '有效' });
+  const readIds = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).id);
+
+  // ① 撞上文件既有 id：重掷后缀，前缀、日期、钟点保持，仍是 4 位十六进制
+  const f1 = path.join(root, 'a.jsonl');
+  fs.writeFileSync(f1, JSON.stringify(rec('MEAL-20261203-120000-83f1')) + '\n', 'utf8');
+  store.append(f1, [rec('MEAL-20261203-120000-83f1')]);
+  const ids1 = readIds(f1);
+  assert.strictEqual(ids1.length, 2);
+  assert.notStrictEqual(ids1[1], 'MEAL-20261203-120000-83f1', '撞上既有 id 要重掷');
+  assert.ok(/^MEAL-20261203-120000-[0-9a-f]{4}$/.test(ids1[1]), '重掷后仍是「前缀-日期-钟点-4 位十六进制」');
+
+  // ①b 写入id 日志（capture）记的是最终写入的 id，与文件一致
+  store.startCapture();
+  store.append(f1, [rec('MEAL-20261203-120000-83f1')]);
+  const capIds = store.stopCapture();
+  const ids1b = readIds(f1);
+  assert.deepStrictEqual(capIds, [ids1b[ids1b.length - 1]], 'capture 应记最终落盘的 id');
+  assert.notStrictEqual(ids1b[ids1b.length - 1], 'MEAL-20261203-120000-83f1');
+
+  // ② 批量同写：三条同 id 全部落成唯一（A0.5 par2 同秒 30 条的场景）
+  const f2 = path.join(root, 'b.jsonl');
+  store.append(f2, [
+    rec('PRODUCT-20261204-100000-00ff'),
+    rec('PRODUCT-20261204-100000-00ff'),
+    rec('PRODUCT-20261204-100000-00ff')
+  ]);
+  const ids2 = readIds(f2);
+  assert.strictEqual(new Set(ids2).size, 3, '同批同秒三条要各得唯一 id');
+  for (const id of ids2) assert.ok(/^PRODUCT-20261204-100000-[0-9a-f]{4}$/.test(id));
+
+  // ③ 无碰撞：id 一个字节都不动；再 append 别的 id 后，第一行的 id 保持原样
+  const f3 = path.join(root, 'c.jsonl');
+  store.append(f3, [rec('WEIGHT-20261205-080000-abcd')]);
+  assert.ok(fs.readFileSync(f3, 'utf8').includes('"id":"WEIGHT-20261205-080000-abcd"'), '无碰撞不改 id');
+  store.append(f3, [rec('WEIGHT-20261205-080001-eeee')]);
+  assert.strictEqual(readIds(f3)[0], 'WEIGHT-20261205-080000-abcd');
+
+  // ④ 跨多次 append（同一次命令里先后两笔写入）：第二次撞上第一次的 id 也重掷
+  const f4 = path.join(root, 'd.jsonl');
+  store.append(f4, [rec('SUGGEST-20261205-090000-1234')]);
+  store.append(f4, [rec('SUGGEST-20261205-090000-1234')]);
+  const ids4 = readIds(f4);
+  assert.strictEqual(new Set(ids4).size, 2, '同命令跨两次 append 撞上也要重掷');
+});
+
 // 插件校验：claude plugin validate --strict 通过（本机没有 claude 命令就跳过，不算失败）
 test('插件校验：claude plugin validate --strict 通过', () => {
   const r = spawnSync('claude', ['plugin', 'validate', 'plugins/bwh-blueweight', '--strict'], { encoding: 'utf8', shell: process.platform === 'win32', cwd: REPO_ROOT });
