@@ -634,7 +634,7 @@ function faceSentence(entry, skillDir) {
   let x = null;
   if (note.参数 === '蛋白目标') x = '每公斤体重 ' + fmt(calc.蛋白系数.下限) + ' 到 ' + fmt(calc.蛋白系数.上限) + ' 克';
   else if (note.参数 === '纤维目标') x = '每天 ' + fmt(calc.纤维.无便秘下限) + ' 到 ' + fmt(calc.纤维.有便秘下限) + ' 克（按排便规律取）';
-  else if (note.参数 === '能量缺口') x = '所选档的缺口宽度（每天 ' + fmt(calc.分档宽度.一档) + ' 到 ' + fmt(calc.分档宽度.三档) + ' 千卡，上限 ' + fmt(calc.最大缺口.值) + ' 千卡）';
+  else if (note.参数 === '能量缺口') x = '每天缺口最多 ' + fmt(calc.最大缺口.值) + ' 千卡';
   else if (note.参数 === '减重目标') x = '你档案里记的目标体重';
   else if (note.参数 === '每周运动分钟') x = '每周 ' + fmt(exCfg.周目标分钟.值) + ' 分钟';
   else x = null;
@@ -710,7 +710,7 @@ function knowCandidates(ctx, opts) {
     推送原则: [
       '只从候选里挑。',
       '默认讲第一个。',
-      '用户刚说过想学哪一类，就按主题请求处理（bw know candidates --主题 …）。',
+      '用户点名主题（比如「讲讲蛋白相关的」）时，必须带 --主题 重取候选（bw know candidates --主题 …），不能从默认候选里挑，也不能直接说没有。',
       '已经连着讲了 ' + (sel['同一主题连续几次后可改选']) + ' 次同一主题，可以改选下一个不同主题的候选。',
       '理由只说事实和状态词。',
       '讲解限定优先于一切。',

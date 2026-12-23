@@ -453,7 +453,7 @@ test('面板说明句：×× 从 config 现取；输出里没有活动系数；�
   const r = show(dir, 'KP-G-002', NOW, ['--主题', '能量', '--理由', '面板说明']);
   const text = r.回复稿.join('\n');
   const calc = JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'config', 'calc.json'), 'utf8'));
-  assert.ok(text.includes('BlueWeight 面板目前按所选档的缺口宽度（每天 ' + calc.分档宽度.一档 + ' 到 ' + calc.分档宽度.三档 + ' 千卡，上限 ' + calc.最大缺口.值 + ' 千卡）计算。'), '能量缺口的面板说明句按 config 拼');
+  assert.ok(text.includes('BlueWeight 面板目前按每天缺口最多 ' + calc.最大缺口.值 + ' 千卡计算。'), '能量缺口的面板说明句按 config 拼（裁定② 2026-12-24：只说最大缺口，150/450 是档宽与门槛不是每日缺口）');
   assert.ok(!text.includes('活动系数'), '不出现活动系数');
   assert.ok(!/[^0-9]24[^0-9]|[^0-9]28[^0-9]/.test(text.replace(/150|450|1000|300|500/g, '')), '系数值 24/28 不出现');
   // 运动分钟的面板说明
@@ -680,6 +680,13 @@ test('主题请求「讲讲食物选择」返回非空（B9.14）；起步包学
   const dir = path.join(root, 'K17');
   setup(dir);
   assert.ok(candidates(dir, NOW, ['--主题', '食物选择']).候选.length > 0, '食物选择主题请求非空');
+  // 负责人裁定③（2026-12-24）：默认候选返回里必须有点名主题的提示——要带 --主题 重取，
+  // 不能从默认候选里挑，也不能直接说没有（先写失败用例再改）
+  const cHint = candidates(dir, NOW);
+  const hint = (cHint.推送原则 || []).find((s2) => s2.includes('--主题'));
+  assert.ok(hint, '默认候选返回里有主题请求提示');
+  assert.ok(hint.includes('不能从默认候选里挑'), '提示写明不能从默认候选里挑');
+  assert.ok(hint.includes('不能直接说没有'), '提示写明不能直接说没有');
   // 负责人裁定①（2026-12-23）：不改起步包、不改算法，期望改为——起步包学完、没有信号和焦点时，
   // 每次都讲已学最少的主题（并列按配置主题顺序）；起步包加上之后的轮换，8 个主题都讲到
   // （「体重与身体变化」在起步包里有 028、032 两条，由起步包覆盖，不要求轮换再讲到）。
