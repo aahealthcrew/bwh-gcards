@@ -3475,8 +3475,12 @@ test('健康面板的外壳和数据文件：外壳用 <script src> 载入数据
   assert.ok(/^用户\/测试人_[a-z0-9]{4}\/派生\/查看页数据\.js$/.test(srcRel), '数据文件路径应当是 用户/<昵称>_<短码>/派生/查看页数据.js：' + srcRel);
   assert.ok(fs.existsSync(path.join(dir, ...srcRel.split('/'))), '外壳指的数据文件应当存在');
   assert.strictEqual(html.includes('bwh-data'), false, '外壳里不再嵌数据');
-  assert.strictEqual(html.includes('application/json'), false);
-  assert.strictEqual(/fetch\s*\(/.test(html), false, '不用 fetch（file:// 下浏览器一般不允许）');
+  assert.strictEqual((html.match(/application\/json/g) || []).length, 1, 'application/json 只在知识卡服务请求头里出现（数据不再嵌 JSON）');
+  // 0.3.18 B1 起：知识卡面板的「学会了」用 fetch 打本地写入服务（http://127.0.0.1，B1 实测：file:// 页面
+  // 带服务端 CORS 头可以发出并读到响应）；数据仍然只用 <script src> 载入，不许 fetch 字面相对路径
+  const fetchUses = (html.match(/fetch\s*\(/g) || []).length;
+  assert.strictEqual(fetchUses, 2, 'fetch 只在知识卡服务调用（postLearn / fetchNext）里用');
+  assert.strictEqual(/fetch\s*\(\s*['"]/.test(html), false, 'fetch 不许打字面相对路径（数据走 <script src>）');
   assert.strictEqual(html.includes('XMLHttpRequest'), false);
   assert.strictEqual(EXTERNAL_REF_RE.test(html), false, '外壳不引外链资源');
   assert.strictEqual(EXTERNAL_REF_RE.test(js), false, '数据文件不引外链资源');
@@ -6466,13 +6470,19 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
 
   // —— 翻开关：条目库有 1 条 → 卡片显示但「换一张」藏着；体脂没了 → 开关和面板都不显示 ——
   const d2 = base();
-  d2.知识卡片 = [{ 文字: '示例知识条目', 来源: '测试来源' }];
+  d2.知识卡片 = { 展示: { 知识点: 'KP-G-001', 标题: '示例知识点', 摘要: '示例知识条目', 出处: '测试出处', 层: '起步', 来源: '默认顺序' }, 接下来: [], 已学数: 1, 总数: 48, 各主题: { 能量: 1 }, 各主题总数: { 能量: 5 }, 学完的主题: [], 记录: { 能量: [{ 知识点: 'KP-G-001', 标题: '示例知识点' }] }, 服务: null };
   d2.体重.派生.每日值 = d2.体重.派生.每日值.map((x) => Object.assign(x, { 体脂率: null }));
   put(d2);
   const page2 = renderViewPage(dir);
-  assert.strictEqual(page2.ids['cards-panel'].hidden, false, '有已审核条目时卡片显示');
-  assert.ok(page2.ids['tip-text'].textContent.includes('「示例知识条目」'));
-  assert.strictEqual(page2.ids['tip-next'].hidden, true, '只有一张时不用换一张');
+  assert.strictEqual(page2.ids['cards-panel'].hidden, false, '有可学条目时知识卡片显示');
+  assert.ok(page2.ids['kb-title'].textContent.includes('示例知识点'), '标题画出来');
+  assert.ok(page2.ids['kb-text'].textContent.includes('示例知识条目'), '摘要画出来');
+  assert.ok(page2.ids['kb-src'].textContent.includes('测试出处'), '出处画出来');
+  assert.strictEqual(page2.ids['kb-done'].hidden, true, '还没学完不出「都学完了」');
+  assert.strictEqual(page2.ids['kb-strip-panel'].hidden, false, '已学数大于 0 时知识条显示');
+  assert.ok(page2.ids['kb-count'].textContent.includes('已学 1 个'), '知识条计数');
+  assert.strictEqual(page2.ids['kb-records-panel'].hidden, false, '有已学记录时记录页知识区显示');
+  assert.ok(page2.ids['kb-records'].textContent.includes('示例知识点'), '记录页按主题列已学');
   const bfTitle2 = page2.ids.weight.querySelectorAll('.px-panel__title').filter((t) => t.textContent.includes('体脂率'))[0];
   assert.ok(bfTitle2 && bfTitle2._parent.hidden === true, '没有体脂数据时体脂小图整块不显示');
 

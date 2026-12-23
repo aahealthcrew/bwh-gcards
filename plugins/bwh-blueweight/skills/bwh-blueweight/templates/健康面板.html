@@ -53,6 +53,7 @@
   --mp-o: #0B2244; --mp-s: #1E4C8C; --mp-b: #2F6BA8; --mp-l: #5FA2E6; --mp-h: #CDE8FF;   /* 运动 */
   --rg-o: #4A2806; --rg-s: #B0650C; --rg-b: #EDA515; --rg-l: #FFD84A; --rg-h: #FFF6C2;   /* 膳食纤维 */
   --hb-o: #0E3A35; --hb-s: #1F6B55; --hb-b: #3E9E78; --hb-l: #84D39F; --hb-h: #DDF5DC;   /* 饮食/蔬果 */
+  --kb-o: #2B0A3D; --kb-s: #5B2A86; --kb-b: #8A4BC8; --kb-l: #B583E8; --kb-h: #EDDFFF;   /* 知识 */
 
   /* ---- 语义 ---- */
   --scene-bg: var(--c-abyss);
@@ -221,6 +222,17 @@
 .px-btn--rg { background: var(--rg-s); }
 .px-btn--rg:hover { background: var(--rg-b); }
 .px-btn:focus-visible, .px-slot:focus-visible { outline: var(--px) solid var(--rg-l); outline-offset: var(--px); }
+.px-btn--kb { background: var(--kb-b); }
+.px-btn--kb:hover { background: var(--kb-l); }
+.px-btn[disabled] { opacity: .55; }
+/* 知识条（0.3.18 B6）：一条 10 格，学满换新的一条，旁边写「第 N 条」 */
+.kb-strip { display: flex; align-items: center; gap: var(--px); margin-bottom: calc(var(--px) * 2); }
+.kb-cell { width: calc(var(--px) * 6); height: calc(var(--px) * 4); background: var(--slot-bg); box-shadow: inset 0 0 0 var(--px) var(--kb-s); flex: none; }
+.kb-cell.kb-on { background: var(--kb-b); box-shadow: inset 0 0 0 var(--px) var(--kb-o); }
+.kb-strip .mute { margin-left: calc(var(--px) * 2); }
+.kb-topic { margin-top: calc(var(--px) * 3); }
+.kb-topic .px-t1 { color: var(--kb-l); }
+.kb-done-tag { color: var(--kb-l); }
 
 /* ---------- 提示框 Tooltip ---------- */
 .px-tip {
@@ -578,9 +590,20 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
         </div>
 
         <div class="px-panel" id="cards-panel" hidden>
-          <div class="px-panel__title"><span class="px-t2">知识卡片</span><span class="mute" id="tip-no"></span></div>
-          <div class="reply"><p id="tip-text"></p><p class="mute" id="tip-src"></p></div>
-          <div class="row sec"><button class="px-btn px-t1" id="tip-next" type="button">换一张</button></div>
+          <div class="px-panel__title"><span class="px-t2">知识卡片</span><span class="mute" id="kb-state"></span></div>
+          <div id="kb-body">
+            <div class="reply"><p id="kb-title" class="px-t1"></p><p id="kb-text"></p><p class="mute" id="kb-src"></p></div>
+            <div class="row sec">
+              <button class="px-btn px-t1 px-btn--kb" id="kb-learn" type="button">学会了</button>
+              <button class="px-btn px-t1" id="kb-seen" type="button">看看已学过的</button>
+            </div>
+          </div>
+          <p class="px-t1" id="kb-done" hidden>这一期的知识都学完了</p>
+        </div>
+
+        <div class="px-panel" id="kb-strip-panel" hidden>
+          <div class="px-panel__title"><span class="px-t2">知识</span><span class="px-t1" id="kb-count"></span></div>
+          <div id="kb-strips"></div>
         </div>
 
         <div class="px-panel">
@@ -670,6 +693,11 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
         </div>
       </div>
     </div>
+
+    <div class="px-panel" id="kb-records-panel" hidden>
+      <div class="px-panel__title"><span class="px-t2">学过的知识点</span><span class="mute">按主题列，学完的主题标「学完」</span></div>
+      <div id="kb-records"></div>
+    </div>
   </section>
 
   <!-- ================= 全套卡片 ================= -->
@@ -696,6 +724,7 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
         <li id="about-week">「近 7 天」还没打开。</li>
         <li>体重卡（BWH-BLUEWEIGHT-07）已定稿 v1.0。</li>
         <li>健康面板卡（BWH-BLUEWEIGHT-08）：只发这张卡给助手，回复今天营养进度的面板。</li>
+        <li>知识卡（BWH-BLUEWEIGHT-09）：想学一点减重知识时拍卡，讲一条适合你现在的知识点；这个页面也能看到今天的一条，点「学会了」记进学习记录。</li>
         <li>BlueWeight 由 BlueWellnessHub 出品。工具负责记录，并告诉你营养够不够；提到深蓝、浅蓝时只是可选项，怎么用以包装说明为准。</li>
         <li>© 2026 BlueWellnessHub · 代码 PolyForm Noncommercial 1.0.0 · 内容（卡面与文字）CC BY-NC 4.0 · 仅限个人非商业使用。完整许可文本见仓库 LICENSE 与 LICENSES/。</li>
       </ul>
@@ -1886,23 +1915,146 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     return p;
   }
 
-  // ---------- 知识卡片（10.2：条目库没有已审核条目时整块不显示；有就一条一条换着看） ----------
-  var cardI = 0;
-  function showCard() {
-    var cards = D.知识卡片 || [];
-    if (!cards.length) return;
-    if (cardI >= cards.length) cardI = 0;
-    var c = cards[cardI];
-    $('tip-no').textContent = (cardI + 1) + ' / ' + cards.length;
-    $('tip-text').textContent = '「' + (c.文字 !== undefined && c.文字 !== null ? c.文字 : JSON.stringify(c)) + '」';
-    $('tip-src').textContent = c.来源 ? '摘自' + c.来源 : '';
-  }
-  $('tip-next').addEventListener('click', function () {
-    var n = (D.知识卡片 || []).length;
-    if (!n) return;
-    cardI = (cardI + 1) % n;
-    showCard();
-  });
+  // ---------- 知识卡片（0.3.18 B6）：显示队列第一条（没有就是排序第一条），「学会了」走本地写入服务；
+  // 服务没开时先存在浏览器里、下次打开面板自动补交（服务端按已学去重，不会重复记）。
+  // 旧数据形状（知识卡片是数组）整块不显示。页面只画不算：展示、接下来、已学数都来自数据文件。 ----------
+  var KB = (function () {
+    var raw = D ? D.知识卡片 : null;
+    var data = raw && !Array.isArray(raw) ? raw : null;
+    var svc = data && data.服务 && data.服务.地址 ? data.服务 : null;
+    var USER = D && D.用户 && D.用户.用户键 ? String(D.用户.用户键) : '';
+    var pendingKey = 'BWH_KB_PENDING' + (USER ? '_' + USER : '');
+    var current = data && data.展示 ? data.展示 : null;
+    var upcoming = data && data.接下来 ? data.接下来.slice() : [];
+    var learnedN = data ? (data.已学数 || 0) : 0;
+    function loadPending() {
+      try { var v = JSON.parse(localStorage.getItem(pendingKey) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+    }
+    function savePending(list) { try { localStorage.setItem(pendingKey, JSON.stringify(list)); } catch (e) { /* 本机存不了就放弃暂存 */ } }
+    function postLearn(id) {
+      return fetch(svc.地址 + '/learn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 口令: svc.口令, 用户键: USER, 知识点: id })
+      }).then(function (r) { return r.json(); });
+    }
+    function fetchNext() {
+      var q = '?' + encodeURIComponent('口令') + '=' + encodeURIComponent(svc.口令) + '&' + encodeURIComponent('用户键') + '=' + encodeURIComponent(USER);
+      return fetch(svc.地址 + '/next' + q).then(function (r) { return r.json(); });
+    }
+    function apply(d) {
+      if (!d) return;
+      current = d.展示 || null;
+      upcoming = (d.接下来 || []).slice();
+      learnedN = d.已学数 || 0;
+      renderCard();
+      renderStrips();
+    }
+    function learnOk() {
+      learnedN += 1;
+      renderStrips();
+      $('kb-state').textContent = '已记进学习记录';
+      if (upcoming.length) { current = upcoming.shift(); renderCard(); return; }
+      // 数据里没带下一条（接下来用完了）：问服务要当前展示；要不到就保留原样，再点一次会重试
+      fetchNext().then(function (j2) { if (j2 && j2.ok) apply(j2.data); }).catch(function () { /* 下次打开再取 */ });
+    }
+    function onLearn() {
+      if (!current || !svc) return;
+      var id = current.知识点;
+      var btn = $('kb-learn');
+      btn.disabled = true;
+      postLearn(id).then(function (j) {
+        btn.disabled = false;
+        if (j && j.ok && !(j.data && j.data.已学过)) { learnOk(); return; }
+        // 已学过 / 页面推进和服务器对不上：以服务当前的展示为准
+        return fetchNext().then(function (j2) { if (j2 && j2.ok) apply(j2.data); }).catch(function () { /* 保留原样 */ });
+      }).catch(function () {
+        btn.disabled = false;
+        // 服务没开（或没起来）：先存在浏览器里，下次打开面板时同步
+        var list = loadPending();
+        if (list.indexOf(id) < 0) list.push(id);
+        savePending(list);
+        $('kb-state').textContent = '已记下，下次打开面板时同步';
+        if (upcoming.length) { current = upcoming.shift(); renderCard(); }
+      });
+    }
+    function renderCard() {
+      var panel = $('cards-panel');
+      var body = $('kb-body');
+      var done = $('kb-done');
+      if (!data || (!current && learnedN <= 0)) { panel.hidden = true; return; } // 第一次就没有适合的：整块不显示
+      panel.hidden = false;
+      if (!current) { // 都学完了
+        body.hidden = true;
+        done.hidden = false;
+        return;
+      }
+      body.hidden = false;
+      done.hidden = true;
+      $('kb-title').textContent = current.标题;
+      $('kb-text').textContent = current.摘要;
+      $('kb-src').textContent = current.出处 ? '摘自 ' + current.出处 : '';
+    }
+    function renderStrips() {
+      var panel = $('kb-strip-panel');
+      if (!data || learnedN <= 0) { panel.hidden = true; return; }
+      panel.hidden = false;
+      $('kb-count').textContent = '已学 ' + learnedN + ' 个';
+      var box = $('kb-strips');
+      box.textContent = '';
+      var PER = 10;
+      var left = learnedN;
+      var rowNo = 0;
+      while (left > 0) {
+        rowNo += 1;
+        var row = el('div', 'kb-strip');
+        var on = Math.min(left, PER);
+        for (var i = 0; i < PER; i++) row.appendChild(el('i', 'kb-cell' + (i < on ? ' kb-on' : '')));
+        if (rowNo >= 2) row.appendChild(el('span', 'mute', '第 ' + rowNo + ' 条'));
+        box.appendChild(row);
+        left -= PER;
+      }
+    }
+    function renderRecords() {
+      var panel = $('kb-records-panel');
+      var box = $('kb-records');
+      if (!data || !data.记录 || !Object.keys(data.记录).length) { panel.hidden = true; return; }
+      panel.hidden = false;
+      box.textContent = '';
+      var doneTopics = data['学完的主题'] || [];
+      Object.keys(data.记录).forEach(function (t) {
+        var line = el('div', 'kb-topic');
+        line.appendChild(el('span', 'px-t1', t));
+        line.appendChild(document.createTextNode(' '));
+        if (doneTopics.indexOf(t) >= 0) line.appendChild(el('span', 'kb-done-tag', '学完'));
+        box.appendChild(line);
+        var names = el('div', 'mute');
+        names.textContent = (data.记录[t] || []).map(function (x) { return x.标题; }).join('、');
+        box.appendChild(names);
+      });
+    }
+    $('kb-learn').addEventListener('click', onLearn);
+    $('kb-seen').addEventListener('click', function () { switchTab('records'); });
+    function init() {
+      renderCard();
+      renderStrips();
+      renderRecords();
+      // 待补交：服务开着就逐条补交（服务端按已学去重，不会重复记），成功后取回当前展示
+      var list = loadPending();
+      if (!svc || !list.length) return;
+      var chain = Promise.resolve();
+      list.forEach(function (id) {
+        chain = chain.then(function () {
+          return postLearn(id).then(function (j) {
+            savePending(loadPending().filter(function (x) { return x !== id; }));
+            return fetchNext().then(function (j2) { if (j2 && j2.ok) apply(j2.data); }).catch(function () { /* 下次再取 */ });
+          }).catch(function () { /* 服务没开：留在待补交 */ });
+        });
+      });
+    }
+    return { init: init, renderRecords: renderRecords };
+  })();
+  KB.init();
 
   // ---------- 今天 ----------
   function renderToday() {
@@ -2100,17 +2252,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       });
     }
 
-    // 知识卡片：条目库没有已审核条目时整块不显示（§10.2）
-    var cards = D.知识卡片 || [];
-    var cpanel = $('cards-panel');
-    if (cards.length) {
-      cpanel.hidden = false;
-      cardI = 0;
-      showCard();
-      $('tip-next').hidden = cards.length < 2;
-    } else {
-      cpanel.hidden = true;
-    }
+    // 知识卡片块与知识条由 KB.init 统一画（数据来自数据文件，不随今天的账本变），这里不再处理
 
     // 记录成就：连续记录 N 天 · 今天记了 M 条（脚本算好）
     var achv = $('achv');
@@ -3046,7 +3188,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
 
   // ---------- 标签页（只显示当前 .screen，按标签重画；全套卡片页隐藏页头印章）。函数名用 switchTab：records 区的 show(v) 是「暂未覆盖」字符串助手，两个名字不能撞 ----------
   var cur = 'today';
-  var renderers = { today: renderToday, weight: renderWeightTab, exercise: renderExerciseTab, week: renderWeekTab, records: function () { renderDay(current); }, cards: renderCards, about: function () {} };
+  var renderers = { today: renderToday, weight: renderWeightTab, exercise: renderExerciseTab, week: renderWeekTab, records: function () { renderDay(current); KB.renderRecords(); }, cards: renderCards, about: function () {} };
   function switchTab(tab) {
     cur = tab;
     document.querySelectorAll('[data-tab]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'); });
