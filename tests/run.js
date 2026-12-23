@@ -2388,10 +2388,10 @@ test('入口文件自检：SKILL.md 的 frontmatter 和卡片表、细则文件�
   // help：每个命令都带「期」
   const help = ok(['help']);
   const byPhase = (phase) => help.命令.filter((c) => c.期 === phase).map((c) => c.命令).sort();
-  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'exercise add', 'exercise guide', 'exercise hold', 'export', 'ledger', 'meal add', 'onboard', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'start', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
+  assert.deepStrictEqual(byPhase('首期'), ['check-ul', 'correct', 'day complete', 'exercise add', 'exercise guide', 'exercise hold', 'export', 'know candidates', 'know show', 'know stats', 'know undo', 'ledger', 'meal add', 'onboard', 'pace', 'panel', 'plan', 'plan add', 'product add', 'profile get', 'profile set', 'start', 'suggest add', 'suggest list', 'suggest status', 'user current', 'user delete', 'user list', 'user new', 'user use', 'validate', 'view', 'weight add']);
   assert.deepStrictEqual(byPhase('首期辅助'), ['get', 'help', 'init', 'list', 'meal precheck', 'photo time', 'rules add', 'where']);
   assert.deepStrictEqual(byPhase('第二期'), ['month', 'supplement add', 'week']);
-  assert.strictEqual(help.命令.length, 40);
+  assert.strictEqual(help.命令.length, 44);
   // 入口里点名第二期命令的地方，只有「首期不调用」那一句
   for (const name of byPhase('第二期').filter((n) => n !== 'suggest list')) {
     for (const line of skill.split(/\r?\n/)) {
@@ -3076,7 +3076,7 @@ test('写入后自动重建：每一种写入命令成功后，健康面板和�
   // 且缺项时不写不能盲目重建），就是上面走过的这几种。以后新增写命令时，要在这里和上表各加一行
   const help = ok(['help']);
   const writers = help.命令.filter((c) => c.权限 === '写').map((c) => c.命令).sort();
-  assert.deepStrictEqual(writers, ['correct', 'day complete', 'exercise add', 'exercise hold', 'init', 'meal add', 'onboard', 'plan add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'user delete', 'user new', 'view', 'weight add']);
+  assert.deepStrictEqual(writers, ['correct', 'day complete', 'exercise add', 'exercise hold', 'init', 'know show', 'know undo', 'meal add', 'onboard', 'plan add', 'product add', 'profile set', 'suggest add', 'suggest status', 'supplement add', 'user delete', 'user new', 'view', 'weight add']);
   assert.ok(help.命令.find((c) => c.命令 === 'view').说明.includes('手动兜底'), 'view 的说明写着它只作手动兜底');
   assert.ok(help.说明.includes('查看页已更新') && help.说明.includes('回复时加一句'), 'help 的说明里写着自动重建和那两个字段');
 });

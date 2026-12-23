@@ -24,7 +24,8 @@ const BASE_SUITES = [
   { label: '导出', rel: 'tests/导出/run.js' },
   { label: '技能瘦身', rel: 'tests/技能瘦身/run.js' },
   { label: '第二期', rel: 'tests/第二期/run.js' },
-  { label: '运动卡', rel: 'tests/运动卡/run.js' }
+  { label: '运动卡', rel: 'tests/运动卡/run.js' },
+  { label: '知识卡', rel: 'tests/知识卡/run.js' }
 ];
 const SMOKE = { label: '进程冒烟', rel: 'tests/进程冒烟/run.js' };
 

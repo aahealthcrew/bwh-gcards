@@ -43,6 +43,14 @@ function loadData(dataDir) {
     for (const p of r.problems) problems.push({ 文件: '运动.jsonl', ...p });
     for (let i = 0; i < r.records.length; i++) records.push(Object.assign({ _file: '运动.jsonl', _line: r.lineNumbers[i] }, r.records[i]));
   }
+  // data/知识.jsonl 同放知识已学与撤销（0.3.18 知识卡）：同样是可选文件，老数据目录没有不算问题
+  const knowPath = path.join(dataDir, 'data', '知识.jsonl');
+  if (fs.existsSync(knowPath)) {
+    const r = store.readFile(knowPath);
+    文件['知识.jsonl'] = r;
+    for (const p of r.problems) problems.push({ 文件: '知识.jsonl', ...p });
+    for (let i = 0; i < r.records.length; i++) records.push(Object.assign({ _file: '知识.jsonl', _line: r.lineNumbers[i] }, r.records[i]));
+  }
   return { 文件, records, problems };
 }
 

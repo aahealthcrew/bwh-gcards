@@ -135,6 +135,7 @@ const WRITE_VERBS = {
   suggest: new Set(['add', 'status']),
   weight: new Set(['add']),
   exercise: new Set(['add', 'hold']),
+  know: new Set(['show', 'undo']),
   correct: null, // correct 本身就是写命令
   plan: new Set(['add']),
   view: null

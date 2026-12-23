@@ -14,6 +14,7 @@ const { loadParams } = require('./params');
 const ledger = require('./ledger');
 const weight = require('./weight');
 const exercise = require('./exercise');
+const knowledge = require('./knowledge');
 const exerciseEnergy = require('./exercise_energy');
 const { loadCalc } = require('./targets');
 const view = require('./view');
@@ -242,6 +243,8 @@ function rebuildOnce(skillDir, userDir, 派生, dirs, template, rootDir, who) {
   plan.push({ file: path.join(派生, '体重.json'), text: jsonText(weight.buildDerived(all)), label: '派生/体重.json' });
   // 派生/运动.json（可删可重建，纯函数不含系统时钟）
   plan.push({ file: path.join(派生, '运动.json'), text: jsonText(exercise.buildExerciseDerived(all, loadCalc(skillDir), exerciseEnergy.loadExerciseCfg(skillDir))), label: '派生/运动.json' });
+  // 派生/知识路径.json（0.3.18 知识卡，可删可重建）：时期、待讲信号、队列、本周焦点，全部由 data/ 记录全量重放
+  plan.push({ file: path.join(派生, '知识路径.json'), text: jsonText(knowledge.pathSnapshot(all, skillDir, asOf)), label: '派生/知识路径.json' });
   const ledgerNames = [];
   const summaryNames = [];
   for (const d of page.日期列表) {

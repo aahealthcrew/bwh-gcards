@@ -899,6 +899,8 @@ function validateCmd(ctx, opts) {
   for (const f of DATA_FILES) checkOneFile(f, loaded.文件[f.replace('.jsonl', '')]);
   // 运动.jsonl 为可选文件（老目录没有不报错）；文件存在才计文件数和记录数
   if (loaded.文件['运动.jsonl']) checkOneFile('运动.jsonl', loaded.文件['运动.jsonl']);
+  // 知识.jsonl（0.3.18 知识卡）同为可选文件：文件在才校验
+  if (loaded.文件['知识.jsonl']) checkOneFile('知识.jsonl', loaded.文件['知识.jsonl']);
 
   // data/分析.jsonl：不在 DATA_FILES 里（老数据目录没有它不算问题），文件在就照 schema 校验一遍。
   // 编号查重共用上面的 byId；分析不能被更正、不能被撤销，更正自 / 撤销记录指向它会在上面的跨记录检查里报
