@@ -6491,7 +6491,7 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
 
   // —— 翻开关：条目库有 1 条 → 卡片显示但「换一张」藏着；体脂没了 → 开关和面板都不显示 ——
   const d2 = base();
-  d2.知识卡片 = { 展示: { 知识点: 'KP-G-001', 标题: '示例知识点', 摘要: '示例知识条目', 出处: '测试出处', 层: '起步', 来源: '默认顺序' }, 接下来: [], 已学数: 1, 总数: 48, 各主题: { 能量: 1 }, 各主题总数: { 能量: 5 }, 学完的主题: [], 记录: { 能量: [{ 知识点: 'KP-G-001', 标题: '示例知识点' }] }, 服务: null };
+  d2.知识卡片 = { 展示: { 知识点: 'KP-G-001', 标题: '示例知识点', 主题: '能量', 内容: '示例知识条目', 出处: '测试出处', 层: '起步', 来源: '默认顺序' }, 接下来: [], 已学数: 1, 主题进度: [{ 主题: '能量', 学过: 1, 还剩: 10 }, { 主题: '纤维', 学过: 8, 还剩: 0 }], 服务: null };
   d2.体重.派生.每日值 = d2.体重.派生.每日值.map((x) => Object.assign(x, { 体脂率: null }));
   put(d2);
   const page2 = renderViewPage(dir);
@@ -6503,7 +6503,8 @@ test('健康面板：能量条填充和竖线按 u 取整、饮食建议行新�
   assert.strictEqual(page2.ids['kb-strip-panel'].hidden, false, '已学数大于 0 时知识条显示');
   assert.ok(page2.ids['kb-count'].textContent.includes('已学 1 个'), '知识条计数');
   assert.strictEqual(page2.ids['kb-records-panel'].hidden, false, '有已学记录时记录页知识区显示');
-  assert.ok(page2.ids['kb-records'].textContent.includes('示例知识点'), '记录页按主题列已学');
+  assert.strictEqual(page2.ids['kb-records'].textContent, '能量学过 1 个还剩 10 个纤维学过 8 个学完了', '记录页每个主题只写学过几个、还剩几个');
+  assert.ok(!page2.ids['kb-src'].textContent.includes('摘自'), '出处前不带「摘自」');
   const bfTitle2 = page2.ids.weight.querySelectorAll('.px-panel__title').filter((t) => t.textContent.includes('体脂率'))[0];
   assert.ok(bfTitle2 && bfTitle2._parent.hidden === true, '没有体脂数据时体脂小图整块不显示');
 

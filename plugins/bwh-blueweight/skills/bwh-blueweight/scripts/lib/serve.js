@@ -154,7 +154,7 @@ function startServer(opts) {
         const now = timeLib.nowIso();
         const kpath = knowledge.replayPath(all, opts.skillDir, now, sel);
         const block = knowledge.panelBlock(all, kpath, q.currentProfile(all) || null, opts.skillDir, now, sel, null);
-        send(res, 200, { ok: true, data: { 展示: block.展示, 接下来: block.接下来, 已学数: block.已学数, 总数: block.总数, 各主题: block.各主题, 学完的主题: block.学完的主题 } }, cors);
+        send(res, 200, { ok: true, data: { 展示: block.展示, 接下来: block.接下来, 已学数: block.已学数, 主题进度: block.主题进度 } }, cors);
       } catch (e) {
         if (e instanceof DataError) { send(res, 400, { ok: false, error: { code: e.code, message: e.message } }, cors); return; }
         send(res, 500, { ok: false, error: { code: 'internal_error', message: String((e && e.message) || e) } }, cors);

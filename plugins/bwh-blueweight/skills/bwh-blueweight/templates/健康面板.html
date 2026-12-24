@@ -456,8 +456,7 @@
 .kb-cell { width: calc(var(--px) * 6); height: calc(var(--px) * 4); background: var(--slot-bg); box-shadow: inset 0 0 0 var(--px) var(--kb-s); flex: none; }
 .kb-cell.kb-on { background: var(--kb-b); box-shadow: inset 0 0 0 var(--px) var(--kb-o); }
 .kb-strip .mute { margin-left: calc(var(--px) * 2); }
-.kb-topic { margin-top: calc(var(--px) * 3); }
-.kb-topic .px-t1 { color: var(--kb-l); }
+.kb-topics { display: grid; grid-template-columns: auto auto 1fr; column-gap: calc(var(--px) * 16); row-gap: calc(var(--px) * 6); margin-top: calc(var(--px) * 3); }
 .kb-done-tag { color: var(--kb-l); }
 
 /*BWH:INLINE:PAGE_CSS:END*/
@@ -600,7 +599,7 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
             <div class="reply"><p id="kb-title" class="px-t1"></p><p id="kb-text"></p><p class="mute" id="kb-src"></p></div>
             <div class="row sec">
               <button class="px-btn px-t1 px-btn--kb" id="kb-learn" type="button">学会了</button>
-              <button class="px-btn px-t1" id="kb-seen" type="button">看看已学过的</button>
+              <button class="px-btn px-t1" id="kb-seen" type="button">看看学了多少</button>
             </div>
           </div>
           <p class="px-t1" id="kb-done" hidden>这一期的知识都学完了</p>
@@ -700,7 +699,7 @@ table.week.left th, table.week.left td { text-align: left; vertical-align: top; 
     </div>
 
     <div class="px-panel" id="kb-records-panel" hidden>
-      <div class="px-panel__title"><span class="px-t2">学过的知识点</span><span class="mute">按主题列，学完的主题标「学完」</span></div>
+      <div class="px-panel__title"><span class="px-t2">学过的知识点</span><span class="mute">按主题统计</span></div>
       <div id="kb-records"></div>
     </div>
   </section>
@@ -1932,6 +1931,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     var current = data && data.展示 ? data.展示 : null;
     var upcoming = data && data.接下来 ? data.接下来.slice() : [];
     var learnedN = data ? (data.已学数 || 0) : 0;
+    var progress = data && data.主题进度 ? data.主题进度 : [];
     function loadPending() {
       try { var v = JSON.parse(localStorage.getItem(pendingKey) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
     }
@@ -1949,6 +1949,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     }
     function apply(d) {
       if (!d) return;
+      progress = d.主题进度 || progress;
       current = d.展示 || null;
       upcoming = (d.接下来 || []).slice();
       learnedN = d.已学数 || 0;
@@ -1957,6 +1958,7 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     }
     function learnOk() {
       learnedN += 1;
+      progress.forEach(function (x) { if (current && x.主题 === current.主题 && x.还剩 > 0) { x.学过 += 1; x.还剩 -= 1; } });
       renderStrips();
       $('kb-state').textContent = '已记进学习记录';
       if (upcoming.length) { current = upcoming.shift(); renderCard(); return; }
@@ -1997,8 +1999,8 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
       body.hidden = false;
       done.hidden = true;
       $('kb-title').textContent = current.标题;
-      $('kb-text').textContent = current.摘要;
-      $('kb-src').textContent = current.出处 ? '摘自 ' + current.出处 : '';
+      $('kb-text').textContent = current.内容;
+      $('kb-src').textContent = current.出处 || '';
     }
     function renderStrips() {
       var panel = $('kb-strip-panel');
@@ -2023,20 +2025,16 @@ window.BWH_CARD_IMAGES = {"00": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQAB
     function renderRecords() {
       var panel = $('kb-records-panel');
       var box = $('kb-records');
-      if (!data || !data.记录 || !Object.keys(data.记录).length) { panel.hidden = true; return; }
+      if (!data || learnedN <= 0 || !progress.length) { panel.hidden = true; return; }
       panel.hidden = false;
       box.textContent = '';
-      var doneTopics = data['学完的主题'] || [];
-      Object.keys(data.记录).forEach(function (t) {
-        var line = el('div', 'kb-topic');
-        line.appendChild(el('span', 'px-t1', t));
-        line.appendChild(document.createTextNode(' '));
-        if (doneTopics.indexOf(t) >= 0) line.appendChild(el('span', 'kb-done-tag', '学完'));
-        box.appendChild(line);
-        var names = el('div', 'mute');
-        names.textContent = (data.记录[t] || []).map(function (x) { return x.标题; }).join('、');
-        box.appendChild(names);
+      var grid = el('div', 'kb-topics');
+      progress.forEach(function (x) {
+        grid.appendChild(el('span', 'px-t1', x.主题));
+        grid.appendChild(el('span', x.学过 ? 'kb-done-tag' : 'mute', '学过 ' + x.学过 + ' 个'));
+        grid.appendChild(el('span', 'mute', x.还剩 ? '还剩 ' + x.还剩 + ' 个' : '学完了'));
       });
+      box.appendChild(grid);
     }
     $('kb-learn').addEventListener('click', onLearn);
     $('kb-seen').addEventListener('click', function () { switchTab('records'); });

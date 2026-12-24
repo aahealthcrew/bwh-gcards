@@ -62,39 +62,47 @@ function knowLines(dir) {
 
 // ---------- 库与配置（B2） ----------
 
-test('库：正好 48 条、编号 KP-G-001..048 连续、全是通用库、全审核通过、没有 KP-T；引文逐字抽查', () => {
-  assert.strictEqual(KB.list.length, 48);
+test('库：正好 95 条、编号连续、全是通用库、全审核通过；每条一段内容一个出处、不超长、不带内部编号', () => {
+  assert.strictEqual(KB.list.length, 95);
   KB.list.forEach((e, i) => assert.strictEqual(e.id, 'KP-G-' + String(i + 1).padStart(3, '0'), '第 ' + (i + 1) + ' 条编号应连续'));
+  assert.strictEqual(new Set(KB.list.map((e) => e.标题)).size, 95, '标题不重复');
   for (const e of KB.list) {
     assert.strictEqual(e.库, '通用');
     assert.ok(e.审核状态.startsWith('审核通过'), e.id + ' 应审核通过');
-    assert.ok(!e.id.startsWith('KP-T'), '使用技巧 KP-T 不进发布包');
-    for (const s of e.说法) assert.ok(s.出处, e.id + ' 说法应有出处');
+    assert.ok(e.标题.length <= 15 && e.内容.length <= 70 && e.出处.length <= 28, e.id + ' 超长');
+    assert.ok(!/KP-|\n/.test(e.标题 + e.内容 + e.出处), e.id + ' 不带内部编号、不换行');
+    assert.ok(e.依据.length >= 1 && e.依据.every((s) => s.原文 && s.出处), e.id + ' 依据齐全');
+    for (const p of e.前置) assert.strictEqual(KB.byId.get(p).前置.length, 0, e.id + ' 前置最多一层');
   }
-  // 逐字抽查：KP-G-002 说法 1 与源文件原文一字不差（完整逐字比对由内部转换器 --check 做，这里锁一条防回归）
-  const e2 = KB.byId.get('KP-G-002');
-  assert.ok(e2.说法[0].原文.startsWith('减重就需要在这个基础上，形成每天'), '说法原文逐字（前缀）');
-  assert.ok(e2.说法[0].原文.includes('形成每天 300 到 500 千卡的缺口'));
-  assert.strictEqual(KB.byId.get('KP-G-002').面板说明.参数, '能量缺口');
-  assert.strictEqual(KB.byId.get('KP-G-008').面板说明.参数, '蛋白目标');
-  assert.strictEqual(KB.byId.get('KP-G-013').面板说明.参数, '纤维目标');
-  assert.strictEqual(KB.byId.get('KP-G-034').面板说明.参数, '减重目标');
-  assert.strictEqual(KB.byId.get('KP-G-038').面板说明.参数, '每周运动分钟');
+  // 定稿抽查：热量缺口按指南（负责人 2026-12-24）、每餐先吃蛋白质按课程第 7 讲
+  assert.ok(KB.byId.get('KP-G-002').内容.includes('每天减少 500 到 1000 千卡'));
+  assert.ok(KB.byId.get('KP-G-002').出处.includes('体重管理指导原则'));
+  assert.strictEqual(KB.byId.get('KP-G-019').内容, '每餐先吃蛋白质，再吃主食和蔬菜，有助于增加饱腹感。');
+  // 面板说明句只留口径不同的那一条
+  assert.deepStrictEqual(KB.list.filter((e) => e.面板说明).map((e) => e.id), ['KP-G-038']);
+  // 首讲都没有前置：信号来了直接讲到
+  for (const tag of Object.keys(SEL.首讲)) {
+    const e = KB.byId.get(SEL.首讲[tag]);
+    assert.strictEqual(e.前置.length, 0, tag + ' 首讲没有前置');
+    assert.ok(e.触发标签.includes(tag), tag + ' 首讲带这个标签');
+  }
 });
 
-test('库校验：缺字段、前置不存在、说法无出处、适用条件不对、时期格不对、未审核——一律报错', () => {
+test('库校验：缺字段、前置不存在、依据无出处、超长、带内部编号、适用条件不对、时期格不对、未审核——一律报错', () => {
   const clone = (e) => JSON.parse(JSON.stringify(e));
   const base = KB.byId.get('KP-G-001');
   const cases = [
     ['缺字段', (e) => { delete e.适用条件; }],
     ['前置不存在', (e) => { e.前置 = ['KP-G-999']; }],
-    ['说法无出处', (e) => { delete e.说法[0].出处; }],
+    ['依据无出处', (e) => { delete e.依据[0].出处; }],
+    ['没有出处', (e) => { delete e.出处; }],
+    ['内容超长', (e) => { e.内容 = '字'.repeat(71); }],
+    ['带内部编号', (e) => { e.内容 = '见 KP-G-010'; }],
     ['适用条件不对', (e) => { e.适用条件 = '所有人'; }],
     ['时期格缺', (e) => { delete e.适用时期.平台; }],
     ['时期格值不对', (e) => { e.适用时期.准备 = '选学'; }],
     ['未审核', (e) => { e.审核状态 = '草稿'; }],
-    ['主题不对', (e) => { e.主题 = '睡眠'; }],
-    ['要点过多', (e) => { e.讲解要点 = e.讲解要点.concat(['多的一条', '再多一条']); }]
+    ['主题不对', (e) => { e.主题 = '睡眠'; }]
   ];
   for (const [name, mutate] of cases) {
     const bad = { 说明: 'x', 课程显示名: 'x', 课程原名: 'x', 主题顺序: knowledge.TOPICS, 条目: (() => { const e = clone(base); mutate(e); return e; })() };
@@ -179,16 +187,19 @@ test('show 写入已学；重复 show 不重复记；撤销最近一条（复习
   assert.strictEqual(ok(['know', 'stats', '--data-dir', dir], { BWH_NOW: NOW }).已学, 2);
 });
 
-test('show 回复稿：原文逐字带出处、要点、理由、收尾「已记进你的学习记录」；主题请求层=主题请求', (root) => {
+test('show 回复稿：标题、内容、出处和面板逐字相同，不带理由；收尾「已记进你的学习记录」；主题请求层=主题请求', (root) => {
   const dir = path.join(root, 'K4');
   setup(dir);
   const r = show(dir, 'KP-G-001', NOW, ['--理由', '起步第一条']);
   const e = KB.byId.get('KP-G-001');
-  assert.strictEqual(r.条目.说法[0].原文, e.说法[0].原文, '说法原文一字不改');
-  assert.ok(r.回复稿.some((l) => l.includes(e.说法[0].原文.slice(0, 12))), '回复稿里引用原文');
-  assert.ok(r.回复稿.join('\n').includes('为什么讲这个：起步第一条'));
-  assert.ok(r.回复稿.join('\n').endsWith('已记进你的学习记录。'));
-  assert.ok(!r.回复稿.join('\n').includes('免责'), '知识卡不带免责声明');
+  assert.deepStrictEqual(r.回复稿, ['【' + e.标题 + '】', e.内容, e.出处, '已记进你的学习记录。']);
+  assert.strictEqual(knowLines(dir)[0].理由, '起步第一条', '理由只存进记录');
+  assert.strictEqual(r.条目.依据[0].原文, e.依据[0].原文, '依据原文随条目返回，用户追问时用');
+  ok(['view', '--data-dir', dir], { BWH_NOW: NOW });
+  const shown = h.viewFiles(dir).data.知识卡片.展示;
+  const se = KB.byId.get(shown.知识点);
+  assert.strictEqual(shown.内容, se.内容, '面板和对话用同一段内容');
+  assert.strictEqual(shown.出处, se.出处);
   // 主题请求
   const c = candidates(dir, NOW, ['--主题', '蛋白']);
   assert.ok(c.候选.length > 0, '讲讲蛋白相关：返回非空（B9.14）');
@@ -302,16 +313,11 @@ test('力量测试下降：退步命中 KP-G-037；首测不算；持平不算�
   ok(['exercise', 'add', '--data-dir', dir, '--记录', '测试|坐立|14', '--确认重复', 'true'], { BWH_NOW: NOW });
   assert.notStrictEqual(candidates(dir, NOW).候选[0].知识点, 'KP-G-037', '持平不算退步');
   ok(['exercise', 'add', '--data-dir', dir, '--记录', '测试|坐立|16', '--确认重复', 'true'], { BWH_NOW: NOW });
-  // 退步信号：037 带标签但前置链（012→007）没学 → 顺着前置链从第一条能讲的讲起，信号保留
+  // 退步信号：首讲 037 没有前置，直接讲到
   const c = candidates(dir, NOW);
-  assert.strictEqual(c.候选[0].知识点, 'KP-G-007', '链条从第一条能讲的讲起');
+  assert.strictEqual(c.候选[0].知识点, 'KP-G-037', '直接讲首讲');
   assert.strictEqual(c.候选[0].层, '及时');
-  show(dir, 'KP-G-007', NOW);
-  assert.strictEqual(candidates(dir, NOW).候选[0].知识点, 'KP-G-012', '接着讲链条下一条');
-  show(dir, 'KP-G-012', NOW);
-  const c3 = candidates(dir, NOW);
-  assert.strictEqual(c3.候选[0].知识点, 'KP-G-037', '链条走完讲到带标签的 037');
-  assert.strictEqual(c3.候选[0].理由, '力量测试有一项比上次退步了');
+  assert.strictEqual(c.候选[0].理由, '力量测试有一项比上次退步了');
 });
 
 test('记录中断后回来：隔 7 天以上命中 KP-G-045；不满 7 天不命中；都学过时改为复习且不计数（B9.9）', (root) => {
@@ -338,6 +344,9 @@ test('记录中断后回来：隔 7 天以上命中 KP-G-045；不满 7 天不�
   assert.ok(tag46, '046 应带「记录中断后回来」标签');
   if (tag46) show(dir, 'KP-G-046', '2026-12-15T10:02:00+08:00', ['--主题', '生活习惯', '--理由', '标签覆盖']);
   if (tag28) show(dir, 'KP-G-028', '2026-12-15T10:05:00+08:00', ['--主题', '体重与身体变化', '--理由', '标签覆盖']);
+  for (const e of KB.list.filter((x) => x.触发标签.includes('记录中断后回来') && !['KP-G-045', 'KP-G-046', 'KP-G-028'].includes(x.id))) {
+    show(dir, e.id, '2026-12-15T10:06:00+08:00', ['--主题', e.主题, '--理由', '标签覆盖']);
+  }
   const learnedBefore = ok(['know', 'stats', '--data-dir', dir], { BWH_NOW: '2026-12-15T10:10:00+08:00' }).已学;
   // 再中断一次回来（12-23 距 12-15 满 7 天以上；用户在这天有记录动作）
   ok(['weight', 'add', '--data-dir', dir, '--体重', '67.5', '--报数单位', 'kg', '--读数来源', '用户说'], { BWH_NOW: '2026-12-24T09:00:00+08:00' });
@@ -349,7 +358,7 @@ test('记录中断后回来：隔 7 天以上命中 KP-G-045；不满 7 天不�
   assert.strictEqual(stats.已学, learnedBefore, '复习不改变已学数（B9.9）');
 });
 
-test('体重连续 3 周不降：整 14～21 天窗口有记录且本周不低于前者才命中；只登记一次；漏一周照样判；已学 027 时依次讲 030、031（B9.7）', (root) => {
+test('体重连续 3 周不降：整 14～21 天窗口有记录且本周不低于前者才命中；只登记一次；漏一周照样判；直接讲 031', (root) => {
   const dir = path.join(root, 'K9');
   setup(dir);
   const w = (kg, when) => ok(['weight', 'add', '--data-dir', dir, '--体重', String(kg), '--报数单位', 'kg', '--读数来源', '用户说'], { BWH_NOW: when });
@@ -361,15 +370,10 @@ test('体重连续 3 周不降：整 14～21 天窗口有记录且本周不低�
   w(69.2, '2026-12-21T09:00:00+08:00');
   assert.notStrictEqual(candidates(dir, '2026-12-21T10:00:00+08:00').候选[0].知识点, 'KP-G-031', '本周平均仍低于 14～21 天前平均，不命中');
   // 12-28 再记 69.2：本周平均 69.2，14～21 天前窗口（12-07～12-14）平均 69.2 → 不低于 → 命中（不设容差，等于也算）
-  // 新用户没学过链条头 → 顺前置链从第一条能讲的讲起：031→030→027
   w(69.2, '2026-12-28T09:00:00+08:00');
   const c = candidates(dir, '2026-12-28T10:00:00+08:00');
-  assert.strictEqual(c.候选[0].知识点, 'KP-G-027', '平台命中，链条从 027 讲起');
+  assert.strictEqual(c.候选[0].知识点, 'KP-G-031', '平台命中，直接讲首讲 031');
   assert.strictEqual(c.候选[0].层, '及时');
-  show(dir, 'KP-G-027', '2026-12-28T10:05:00+08:00');
-  assert.strictEqual(candidates(dir, '2026-12-28T10:10:00+08:00').候选[0].知识点, 'KP-G-030', '接着 030');
-  show(dir, 'KP-G-030', '2026-12-28T10:15:00+08:00');
-  assert.strictEqual(candidates(dir, '2026-12-28T10:20:00+08:00').候选[0].知识点, 'KP-G-031', '链条走完讲首讲 031');
   show(dir, 'KP-G-031', '2026-12-28T10:25:00+08:00');
   assert.notStrictEqual(candidates(dir, '2026-12-28T10:30:00+08:00').候选[0].知识点, 'KP-G-031', '讲到信号目标，信号清掉');
   // 同一段平台只登记一次：再记一条持平，不重复命中其它条
@@ -377,26 +381,10 @@ test('体重连续 3 周不降：整 14～21 天窗口有记录且本周不低�
   assert.notStrictEqual(candidates(dir, '2026-12-29T10:00:00+08:00').候选[0] && candidates(dir, '2026-12-29T10:00:00+08:00').候选[0].知识点, 'KP-G-037', '不误触其它信号');
 });
 
-test('体重连续 3 周不降：已学 027 时登记该信号，接下来两次依次讲 030、031（B9.7 原口径）', (root) => {
-  const dir = path.join(root, 'K9b');
-  setup(dir);
-  // 学 027（用主题请求直取；027 无前置）
-  show(dir, 'KP-G-027', NOW, ['--主题', '体重与身体变化', '--理由', '铺链']);
-  const w2 = (kg, when) => ok(['weight', 'add', '--data-dir', dir, '--体重', String(kg), '--报数单位', 'kg', '--读数来源', '用户说'], { BWH_NOW: when });
-  w2(70.0, '2026-11-30T09:00:00+08:00');
-  w2(69.2, '2026-12-07T09:00:00+08:00');
-  w2(69.2, '2026-12-14T09:00:00+08:00');
-  w2(69.2, '2026-12-21T09:00:00+08:00');
-  w2(69.2, '2026-12-28T09:00:00+08:00');
-  const first = candidates(dir, '2026-12-28T10:00:00+08:00').候选[0];
-  assert.strictEqual(first.知识点, 'KP-G-030', '027 已学 → 先讲前置链上的 030');
-  show(dir, 'KP-G-030', '2026-12-28T10:10:00+08:00');
-  const second = candidates(dir, '2026-12-28T10:20:00+08:00').候选[0];
-  assert.strictEqual(second.知识点, 'KP-G-031', '030 讲完接着讲原来那条 031');
-  // 14～21 天前没有记录时不判、不补数：只有今天一条体重
+test('体重连续 3 周不降：14～21 天前没有记录时不判、不补数', (root) => {
   const dir3 = path.join(root, 'K9c');
   setup(dir3);
-  w2(69.2, '2026-12-28T09:00:00+08:00');
+  ok(['weight', 'add', '--data-dir', dir3, '--体重', '69.2', '--报数单位', 'kg', '--读数来源', '用户说'], { BWH_NOW: '2026-12-28T09:00:00+08:00' });
   assert.notStrictEqual(candidates(dir3, '2026-12-28T10:00:00+08:00').候选[0].知识点, 'KP-G-031', '窗口没记录不判');
 });
 
@@ -417,7 +405,7 @@ test('「记录中断后回来」和「体重连续 3 周不降」同时在时�
 
 // ---------- 时期与硬过滤（B4.1 / B4.2 / B9.6） ----------
 
-test('时期：格是「—」的不出现；维持期用户看不到只给减重的条目；增重用户可学的正好 25 条、012/036 不被不适用前置挡住', (root) => {
+test('时期：格是「—」的不出现；维持期用户看不到只给减重的条目；增重用户可学的正好 48 条、012/036 不被不适用前置挡住', (root) => {
   const dir = path.join(root, 'K11');
   // 维持期
   ok(profileArgs(dir, { 方向: '维持' }), { BWH_NOW: NOW });
@@ -435,14 +423,14 @@ test('时期：格是「—」的不出现；维持期用户看不到只给减�
     const e = KB.byId.get(x.知识点);
     assert.notStrictEqual(e.适用时期['准备'], '—', x.知识点 + ' 准备格是—');
   }
-  // 增重：硬过滤后可学条目正好 25（直接用过滤函数数）
+  // 增重：硬过滤后可学条目正好 48（直接用过滤函数数）
   const learned = new Set();
   const zengProfile = { 目标方向: '增重' };
   const count = KB.list.filter((e) => {
     // 复制 hardOk 的增重分支（模块内函数不导出，用行为等价断言）
-    return e.审核状态 === '审核通过（12-22，边用边改）' && e.库 === '通用' && e.适用条件 === '所有目标';
+    return !e.适用年龄 && e.库 === '通用' && e.适用条件 === '所有目标';
   }).length;
-  assert.strictEqual(count, 25, '增重可学的正好 25 条');
+  assert.strictEqual(count, 48, '增重（未满 65 岁）可学的正好 48 条');
   void zengProfile;
   void learned;
   // 增重用户行为：012（前置 007 只给减重 → 前置不适用）和 036（前置 003 减重维持 → 不适用）直接可学
@@ -504,7 +492,11 @@ test('老年用户按主题请求生活习惯时，排最前的是带「老年�
   assert.ok(c.候选.length > 0);
   const first = KB.byId.get(c.候选[0].知识点);
   assert.ok(first.重点标签.includes('老年'), '第一条应带「老年」标签，实际 ' + c.候选[0].知识点);
-  assert.strictEqual(c.候选[0].知识点, 'KP-G-047', '生活习惯里带老年标签的是 047');
+  assert.strictEqual(c.候选[0].知识点, 'KP-G-094', '65 岁及以上的睡眠时长');
+  // 没到 65 岁的用户看不到这一条
+  const dir2 = path.join(root, 'K13b');
+  setup(dir2);
+  assert.ok(!candidates(dir2, NOW, ['--主题', '生活习惯']).候选.some((x) => x.知识点 === 'KP-G-094'));
 });
 
 // ---------- 面板说明句与口径（B3.4 / B9.17） ----------
@@ -512,15 +504,31 @@ test('老年用户按主题请求生活习惯时，排最前的是带「老年�
 test('面板说明句：×× 从 config 现取；输出里没有活动系数；「升级」只指五级阶梯的用词红线在数据里（B9.17）', (root) => {
   const dir = path.join(root, 'K14');
   setup(dir);
-  const r = show(dir, 'KP-G-002', NOW, ['--主题', '能量', '--理由', '面板说明']);
-  const text = r.回复稿.join('\n');
-  const calc = JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'config', 'calc.json'), 'utf8'));
-  assert.ok(text.includes('BlueWeight 面板目前按每天缺口最多 ' + calc.最大缺口.值 + ' 千卡计算。'), '能量缺口的面板说明句按 config 拼（裁定② 2026-12-24：只说最大缺口，150/450 是档宽与门槛不是每日缺口）');
-  assert.ok(!text.includes('活动系数'), '不出现活动系数');
-  assert.ok(!/[^0-9]24[^0-9]|[^0-9]28[^0-9]/.test(text.replace(/150|450|1000|300|500/g, '')), '系数值 24/28 不出现');
-  // 运动分钟的面板说明
-  const r2 = show(dir, 'KP-G-038', NOW, ['--主题', '运动', '--理由', '面板说明']);
-  assert.ok(r2.回复稿.join('\n').includes('每周 150 分钟'), '150 从 exercise.json 来');
+  const r = show(dir, 'KP-G-038', NOW, ['--主题', '运动', '--理由', '面板说明']);
+  assert.ok(r.回复稿.includes('BlueWeight 面板目前按每周 150 分钟计算。有氧和力量合计。'), '150 从 exercise.json 来');
+  assert.ok(!r.回复稿.join('').includes('活动系数'));
+  const r2 = show(dir, 'KP-G-002', NOW, ['--主题', '能量', '--理由', '面板说明']);
+  assert.ok(!r2.回复稿.join('').includes('BlueWeight 面板目前'), '其余条目不带面板说明句');
+});
+
+// ---------- 记录页：每个主题学过几个、还剩几个（负责人 2026-12-24） ----------
+
+test('主题进度：只给个数不给标题；还剩只数适合这位用户的；学过加还剩对得上；全学完时还剩 0', (root) => {
+  const dir = path.join(root, 'K23');
+  setup(dir);
+  show(dir, 'KP-G-001', NOW);
+  ok(['view', '--data-dir', dir], { BWH_NOW: NOW });
+  const d = h.viewFiles(dir).data.知识卡片;
+  assert.strictEqual(d.记录, undefined, '面板数据不带学过的标题');
+  assert.deepStrictEqual(d.主题进度.map((x) => x.主题), knowledge.TOPICS);
+  assert.deepStrictEqual(d.主题进度[0], { 主题: '能量', 学过: 1, 还剩: 10 });
+  assert.strictEqual(d.主题进度.reduce((a, x) => a + x.学过 + x.还剩, 0), 94, '减重、未满 65 岁：95 条里去掉 1 条');
+  const dir2 = path.join(root, 'K23b');
+  ok(profileArgs(dir2, { 方向: '增重', 目标体重: '75' }), { BWH_NOW: NOW });
+  ok(['view', '--data-dir', dir2], { BWH_NOW: NOW });
+  const z = h.viewFiles(dir2).data.知识卡片.主题进度;
+  assert.ok(!z.some((x) => x.主题 === '能量'), '增重用户没有能量主题的条目，不列');
+  assert.strictEqual(z.reduce((a, x) => a + x.还剩, 0), 48);
 });
 
 // ---------- 派生重建一致（B9.19） ----------

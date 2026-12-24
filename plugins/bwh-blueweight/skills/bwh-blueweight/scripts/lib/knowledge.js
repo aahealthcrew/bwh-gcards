@@ -47,18 +47,19 @@ const WAYS = ['拍卡', '面板'];
 // 有过「记录」活动的类型（记录中断后回来 的隔档按这些算；建议/分析等系统写入不算用户记录）
 const ACTIVITY_TYPES = new Set(['饮食', '产品服用', '体重', '运动', '力量测试', '日确认', '知识']);
 const QUEUE_LEN = 3;
+const APPROVED = '审核通过（12-24）';
+// 版面约定：标题 ≤ 15 字、内容 ≤ 70 字、出处 ≤ 28 字（面板最窄屏幕一行约 23 字，内容最多 4 行、出处 1 行）
+const MAX_LEN = { 标题: 15, 内容: 70, 出处: 28 };
 const REVIEW_TITLE = '复习一下';
 const LEARNED_LINE = '已记进你的学习记录。';
 // 讲解规则（开发文档 B3）：随 show 返回给助手，不单独放细则文件
 const TEACH_RULES = [
-  '事实只来自返回给你的条目，原文逐字引用；可以换说法讲要点，但不加要点以外的事实，不另算数值。',
-  '几条说法的数值不一样时：先讲共同的道理，再并列各方说法，不说哪条更对；课程建议要说明是经验建议。',
-  '「为什么讲这个」只说一句，只用近况里的事实和状态词；不评价、不贴标签，不和体重变化快慢挂钩。',
-  '条目带了面板说明句时，按返回的原句放在末尾；活动系数不对用户说。',
-  '「可以怎么做」只指向现有的卡和功能，不说「明天」。',
+  '照返回的「回复稿」逐行发给用户，不增不减、不改写，前后不加自己的话。',
+  '用户追问原文或出处时，才给「依据」里的原文；追问这条的意思时，只在「内容」和「依据」的范围里解释，不加新事实、不另算数值。',
+  '「讲解限定」优先于一切；不评价、不贴标签，不和体重变化快慢挂钩。',
   '不提深蓝、浅蓝；问到用药统一回「这需要开药医生判断」；危险症状和自伤按常驻规则处理。',
   '问到条目以外的：「这张卡讲的是 ××，别的问题暂未覆盖。」（×× 换成这条的主题）。',
-  '「升级」只指运动五级阶梯；强度统一用低 / 中 / 高（引文保留原文）；及格线不拿用户的成绩去套。'
+  '「升级」只指运动五级阶梯；及格线不拿用户的成绩去套；活动系数不对用户说。'
 ];
 
 // —— 库与配置加载（进程内缓存；bw.js 一次命令一个进程，测试里 helpers 会清 require 缓存） ——
@@ -90,7 +91,7 @@ function validateBase(obj) {
   const ids = new Set();
   for (const e of list) {
     const id = e && e.id;
-    for (const k of ['id', '标题', '库', '主题', '阶段', '默认顺序', '审核状态', '适用时期', '适用条件', '面板摘要', '讲解要点', '讲解限定', '掌握标志']) {
+    for (const k of ['id', '标题', '库', '主题', '阶段', '默认顺序', '审核状态', '适用时期', '适用条件', '内容', '出处', '讲解限定']) {
       if (e[k] === undefined || e[k] === null || e[k] === '') add(id, '缺字段：' + k);
     }
     if (!id) continue;
@@ -105,17 +106,16 @@ function validateBase(obj) {
       const v = e.适用时期 ? e.适用时期[p] : undefined;
       if (!PERIOD_VALUES.includes(v)) add(id, '适用时期缺 ' + p + ' 格或值不对：' + v);
     }
-    if (e.审核状态 !== '审核通过（12-22，边用边改）') add(id, '审核状态不是「审核通过（12-22，边用边改）」：' + e.审核状态);
+    if (e.审核状态 !== APPROVED) add(id, '审核状态不是「' + APPROVED + '」：' + e.审核状态);
     if (!Array.isArray(e.前置)) add(id, '前置应为数组');
     for (const t of e.触发标签 || []) if (!ALL_TAGS.includes(t)) add(id, '触发标签不认识：' + t);
     for (const t of e.重点标签 || []) if (!FOCUS_TAGS.includes(t)) add(id, '重点标签不认识：' + t);
-    if (!e.面板摘要 || !e.面板摘要.原文 || !e.面板摘要.出处) add(id, '面板摘要缺原文或出处');
-    if (!Array.isArray(e.说法) || !e.说法.length) add(id, '没有说法');
-    for (const s of e.说法 || []) {
-      if (!s.原文 || !s.出处) { add(id, '说法缺原文或出处'); break; }
-      if (s.类型 !== '使用技巧' && !s.出处) add(id, '说法没有出处');
+    for (const k of Object.keys(MAX_LEN)) {
+      if (typeof e[k] === 'string' && e[k].length > MAX_LEN[k]) add(id, k + '超过 ' + MAX_LEN[k] + ' 字：' + e[k].length);
     }
-    if (!Array.isArray(e.讲解要点) || e.讲解要点.length < 2 || e.讲解要点.length > 4) add(id, '讲解要点应 2～4 条');
+    if (/KP-[A-Z]-\d/.test(String(e.标题) + e.内容 + e.出处)) add(id, '给用户看的文字里有内部编号');
+    if (!Array.isArray(e.依据) || !e.依据.length || e.依据.some((s) => !s || !s.原文 || !s.出处)) add(id, '依据缺原文或出处');
+    if (e.适用年龄 && !(typeof e.适用年龄.最小 === 'number')) add(id, '适用年龄缺「最小」');
     if (e.面板说明 && !e.面板说明.参数) add(id, '面板说明缺参数名');
   }
   for (const e of list) {
@@ -158,7 +158,7 @@ function validateSelection(obj, kb) {
     for (const id of ids || []) {
       const e = kb.byId.get(id);
       if (!e) errors.push(label + ' 里的 id 不存在：' + id);
-      else if (e.审核状态 !== '审核通过（12-22，边用边改）') errors.push(label + ' 里有未审核通过的 id：' + id);
+      else if (e.审核状态 !== APPROVED) errors.push(label + ' 里有未审核通过的 id：' + id);
     }
   };
   checkIds('起步包', obj.起步包);
@@ -391,16 +391,27 @@ function replayPath(all, skillDir, nowIsoStr, sel) {
 }
 
 // —— 硬过滤（B4.1）——
+// 适用年龄：没有出生年份就当不符合
+function ageOk(entry, profile, nowIsoStr) {
+  if (!entry.适用年龄) return true;
+  if (!profile || typeof profile.出生年份 !== 'number') return false;
+  return Number(String(nowIsoStr).slice(0, 4)) - profile.出生年份 >= entry.适用年龄.最小;
+}
+// 目标对得上（不看时期、不看学没学过）
+function goalOk(entry, profile) {
+  const 方向 = profile ? profile.目标方向 : null;
+  if (方向 === '增重') return entry.适用条件 === '所有目标';
+  if (entry.适用条件 === '只给减重目标') return 方向 === '减重';
+  if (entry.适用条件 === '减重和维持') return 方向 === '减重' || 方向 === '维持';
+  return true;
+}
 function hardOk(entry, profile, 时期, learned, base) {
-  if (entry.审核状态 !== '审核通过（12-22，边用边改）') return false;
+  if (entry.审核状态 !== APPROVED) return false;
   if (entry.库 !== '通用') return false;
-  if (profile && profile.目标方向 === '增重') {
-    if (entry.适用条件 !== '所有目标') return false;
-  } else {
-    if (entry.适用条件 === '只给减重目标' && (!profile || profile.目标方向 !== '减重')) return false;
-    if (entry.适用条件 === '减重和维持' && (!profile || (profile.目标方向 !== '减重' && profile.目标方向 !== '维持'))) return false;
-    if (时期 && entry.适用时期[时期] === '—') return false;
-  }
+  if (!ageOk(entry, profile, timeLib.nowIso())) return false;
+  if (!goalOk(entry, profile)) return false;
+  // 增重没有时期划分，不看时期格
+  if (!(profile && profile.目标方向 === '增重') && 时期 && entry.适用时期[时期] === '—') return false;
   if (learned.has(entry.id)) return false;
   return true;
 }
@@ -644,33 +655,28 @@ function faceSentence(entry, skillDir) {
   return s;
 }
 
-// —— 条目的用户可见形状（出处显示名替换；说法原文一字不动） ——
+// —— 条目的返回形状（内容、出处给用户看；依据是原文，用户问到时才给） ——
 function entryForDisplay(base, e) {
   return {
     知识点: e.id,
     标题: e.标题,
     主题: e.主题,
     阶段: e.阶段,
-    摘要: displayName(base, e.面板摘要.原文),
-    摘要出处: displayName(base, e.面板摘要.出处),
-    说法: (e.说法 || []).map((s) => ({ 原文: s.原文, 出处: displayName(base, s.出处), 类型: s.类型, 适用人群: s.适用人群 })),
-    讲解要点: e.讲解要点.slice(),
-    讲解限定: e.讲解限定,
-    掌握标志: e.掌握标志
+    内容: e.内容,
+    出处: displayName(base, e.出处),
+    依据: e.依据.map((s) => ({ 原文: s.原文, 出处: displayName(base, s.出处), 类型: s.类型 })),
+    讲解限定: e.讲解限定
   };
 }
 
-// —— 回复骨架（B5）——
+// —— 回复骨架：标题、内容、出处，和面板逐字相同；理由只存进记录，不对用户说 ——
 function buildReply(base, e, ctxInfo) {
   const lines = [];
   if (ctxInfo.层 === '复习') lines.push(REVIEW_TITLE);
   lines.push('【' + e.标题 + '】');
-  for (const s of e.说法) lines.push('「' + s.原文 + '」——' + s.出处);
-  for (const p of e.讲解要点) lines.push('· ' + p);
-  if (ctxInfo.理由) lines.push('为什么讲这个：' + ctxInfo.理由 + '。');
-  lines.push('想跟着做的话：记饮食把饭拍给我、运动和体重各有各的卡，健康面板能看到你的进度。');
-  const face = ctxInfo.面板说明句;
-  if (face) lines.push(face);
+  lines.push(e.内容);
+  lines.push(e.出处);
+  if (ctxInfo.面板说明句) lines.push(ctxInfo.面板说明句);
   if (ctxInfo.层 !== '复习') lines.push(LEARNED_LINE);
   return lines;
 }
@@ -814,7 +820,7 @@ function knowShow(ctx, opts) {
   store.append(knowledgeFile(ctx.dataDir), [rec]);
 
   const disp = entryForDisplay(base, entry);
-  const reply = buildReply(base, disp, { 层: picked.层, 理由: a.has(opts, '理由') ? a.one(opts, '理由') : picked.理由, 面板说明句: faceSentence(entry, ctx.skillDir) });
+  const reply = buildReply(base, disp, { 层: picked.层, 面板说明句: faceSentence(entry, ctx.skillDir) });
   return {
     写入: rec.id,
     条目: disp,
@@ -903,7 +909,10 @@ function knowStats(ctx, opts) {
   }
   const topicsAll = Object.keys(perTopic).sort((x, y) => perTopic[y] - perTopic[x] || x.localeCompare(y));
   const parts = topicsAll.map((t) => t + ' ' + perTopic[t] + ' 个');
-  const doneTopics = topicsAll.filter((t) => base.list.filter((e) => e.主题 === t).length === perTopic[t]);
+  const all = q.withStatus(q.loadData(ctx.dataDir).records);
+  const now = timeLib.nowIso();
+  const progress = topicProgress(base, replayPath(all, ctx.skillDir, now, loadSelection(ctx.skillDir)), currentProfile(all), now);
+  const doneTopics = progress.filter((x) => x.学过 > 0 && x.还剩 === 0).map((x) => x.主题);
   let sentence = learnedIds.size
     ? '已经学了 ' + learnedIds.size + ' 个知识点' + (parts.length ? '：' + parts.join('、') : '') + '。'
     : '还没有学过知识点。';
@@ -944,6 +953,18 @@ function knowUndo(ctx, opts) {
   return { 撤销了: old.id, 撤销的知识点: old.知识点, 文件: 'data/知识.jsonl' };
 }
 
+// —— 各主题学过几个、还剩几个（记录页用；只数适合这位用户的） ——
+// 还剩 = 目标和年龄对得上、还没学的；已到维持期的，维持格是「—」的不再算（以后也轮不到）
+function topicProgress(base, path, profile, nowIsoStr) {
+  return TOPICS.map((t) => {
+    const list = base.list.filter((e) => e.主题 === t);
+    const 学过 = list.filter((e) => path.已学.has(e.id)).length;
+    const 还剩 = list.filter((e) => !path.已学.has(e.id) && e.库 === '通用' && goalOk(e, profile) && ageOk(e, profile, nowIsoStr) &&
+      !(path.时期 === '维持' && e.适用时期.维持 === '—')).length;
+    return { 主题: t, 学过, 还剩 };
+  }).filter((x) => x.学过 + x.还剩 > 0);
+}
+
 // —— 面板数据块（B6；view.js 调）——
 function panelBlock(all, path, profile, skillDir, nowIsoStr, sel, 服务Info) {
   const base = loadBase(skillDir);
@@ -954,29 +975,15 @@ function panelBlock(all, path, profile, skillDir, nowIsoStr, sel, 服务Info) {
     if (!c) return null;
     const e = base.byId.get(c.知识点);
     if (!e) return null;
-    return { 知识点: e.id, 标题: e.标题, 摘要: displayName(base, e.面板摘要.原文), 出处: displayName(base, e.面板摘要.出处), 层: c.层, 信号标签: c.信号标签 || null, 信号目标: c.信号目标 || null, 理由: c.理由 || null };
+    return { 知识点: e.id, 标题: e.标题, 主题: e.主题, 内容: e.内容, 出处: displayName(base, e.出处), 层: c.层, 信号标签: c.信号标签 || null, 信号目标: c.信号目标 || null, 理由: c.理由 || null };
   };
   const 展示 = first ? Object.assign(showN(first), { 来源 }) : null;
   const upcoming = ranking.候选.filter((c) => !first || c.知识点 !== first.知识点).slice(0, 3).map(showN).filter(Boolean);
-  const recordsByTopic = {};
-  for (const t of TOPICS) {
-    const ids = Array.from(path.已学).map((id) => base.byId.get(id)).filter((e) => e && e.主题 === t);
-    if (ids.length) recordsByTopic[t] = ids.sort((a, b) => a.默认顺序 - b.默认顺序).map((e) => ({ 知识点: e.id, 标题: e.标题 }));
-  }
-  const total = base.list.length;
-  const perTopicTotal = {};
-  for (const t of TOPICS) perTopicTotal[t] = base.list.filter((e) => e.主题 === t).length;
-  const counts = {};
-  for (const t of Object.keys(recordsByTopic)) counts[t] = recordsByTopic[t].length;
   return {
     展示,
     接下来: upcoming,
     已学数: path.已学.size,
-    总数: total,
-    各主题: counts,
-    各主题总数: perTopicTotal,
-    学完的主题: TOPICS.filter((t) => perTopicTotal[t] > 0 && counts[t] === perTopicTotal[t]),
-    记录: recordsByTopic,
+    主题进度: topicProgress(base, path, profile, nowIsoStr),
     服务: 服务Info || null
   };
 }
